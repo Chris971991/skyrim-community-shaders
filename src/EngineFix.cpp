@@ -1,17 +1,23 @@
 ﻿#include "EngineFix.h"
 
 #include "EngineFixes/EffectShaderNoDecalsFix.h"
+#include "EngineFixes/EmptyOverlayCullFix.h"
+#include "EngineFixes/LightListSearchFix.h"
 #include "EngineFixes/ShadowmapCascadeCullingFix.h"
 #include "EngineFixes/ShadowmapCascadeRasterizerFix.h"
 
 const std::vector<EngineFix*>& EngineFix::GetOnPostPostLoadFixesList()
 {
 	static EffectShaderNoDecalsFix effectShaderNoDecalsFix;
+	static EmptyOverlayCullFix emptyOverlayCullFix;  // Dovakarn: from upstream #3050
+	static LightListSearchFix lightListSearchFix;    // Dovakarn: from upstream #3031
 	static ShadowmapCascadeCullingFix shadowmapCascadeCullingFix;
 	static ShadowmapRasterizerFix shadowmapRasterizerFix;
 
 	static std::vector<EngineFix*> fixes = {
 		&effectShaderNoDecalsFix,
+		&emptyOverlayCullFix,
+		&lightListSearchFix,
 		&shadowmapCascadeCullingFix,
 		&shadowmapRasterizerFix
 	};
