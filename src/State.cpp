@@ -7,6 +7,7 @@
 #include "Deferred.h"
 #include "DovakarnPerf.h"
 #include "DovakarnUpscale.h"
+#include "Features/HairSpecular.h"
 #include "FeatureIssues.h"
 #include "Profiler.h"
 #include "Features/CSEditor.h"
@@ -227,6 +228,10 @@ void State::Reset()
 	if (DovakarnPerf::Settings before{}; DovakarnPerf::Poll(before)) {
 		logger::info("[Dovakarn] switches file read again: {}", DovakarnPerf::Describe(DovakarnPerf::settings));
 		DovakarnUpscale::Load();  // cs-upscale's [Upscale] section (FSR sizing changes at the next FSR context creation)
+		// Debug A/B aid: [Debug] HairSpecularEnabled=0/1 sets Hair Specular's own Enabled (the Graphics "Hair shine" row's
+		// setting, normally read once at start); -1 or missing leaves it
+		if (const int hair = GetPrivateProfileIntA("Debug", "HairSpecularEnabled", -1, DovakarnPerf::kPath); hair >= 0 && globals::features::hairSpecular.loaded)
+			globals::features::hairSpecular.settings.Enabled = hair != 0;
 		if (before.pixelShadersNoO3 != DovakarnPerf::settings.pixelShadersNoO3) {
 			// The compiled Lighting and Effect shaders were built with the other flags: drop them, so they come back from
 			// the disk cache file of the new flags (or are compiled into it)
