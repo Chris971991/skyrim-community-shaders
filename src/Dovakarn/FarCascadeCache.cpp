@@ -160,6 +160,11 @@ namespace DovakarnShadows::FarCascadeCache
 			void* accumulator = nullptr;
 			GroupState startState{};  // at the start of the far cascade's accumulator render
 			std::vector<HeldPass> held;  // refresh frame: moving casters, drawn after the copy
+			// Shapes of still references that were seen to move (animated parts of a static: wheels, banners, water
+			// wheels; measured 19/12: something at the plains spot moved every frame). They are treated as moving from the
+			// next refresh on, so they cannot keep the cache refreshing. Emptied with the scene (a cell change) and when big.
+			std::unordered_set<const RE::BSGeometry*> volatileShapes;
+			uint32_t movedLogged = 0;
 			ID3D11DepthStencilView* savedDSV = nullptr;
 			uint32_t newStill = 0;
 
@@ -646,8 +651,10 @@ namespace DovakarnShadows::FarCascadeCache
 			s.reasons[reason]++;
 			if (reason == kGrowth)
 				s.lastGrowthRefreshTick = now;
-			if (reason == kScene || reason == kRefGone)
+			if (reason == kScene || reason == kRefGone) {
 				s.lastSceneRefreshTick = now;
+				s.volatileShapes.clear();  // shapes may have been freed and their addresses reused
+			}
 			// this refresh redraws everything there is now: earlier scene changes are covered
 			sceneChanged.store(false, std::memory_order_relaxed);
 			cachedRefGone.store(false, std::memory_order_relaxed);
@@ -761,6 +768,16 @@ namespace DovakarnShadows::FarCascadeCache
 				}
 				s.pendingRefresh = true;
 				s.pendingReason = kCasterMoved;
+				if (s.volatileShapes.size() < 4096)
+					s.volatileShapes.insert(geometry);
+				if (s.movedLogged < 8) {
+					s.movedLogged++;
+					const auto* ref = geometry->GetUserData();
+					const auto* base = ref ? ref->GetBaseObject() : nullptr;
+					logger::info("[Dovakarn shadows] far cascade cache: a cached {} moved: shape '{}', reference {:08X}, base {:08X} '{}'; it is treated as moving from now on",
+						static_cast<int>(Classify(a_pass)), geometry->name.c_str(), ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0,
+						base ? base->GetName() : "");
+				}
 				s.drawnStill++;
 				return false;
 			}
@@ -784,7 +801,7 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 		if (geometry) {
 			const auto kind = Classify(a_pass);
-			if (IsStill(kind) && Insert(geometry)) {
+			if (IsStill(kind) && !s.volatileShapes.contains(geometry) && Insert(geometry)) {
 				s.cachedCount++;
 				s.drawnStill++;
 				if (kind != CasterKind::NoRef)
