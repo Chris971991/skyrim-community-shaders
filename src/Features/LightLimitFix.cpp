@@ -10,6 +10,9 @@
 #include "Utils/ExternalEmittance.h"
 
 #include "DovakarnPerf.h"
+#include "DovakarnShadows.h"
+#include "Dovakarn/FarCascadeCache.h"
+#include "Dovakarn/ShadowStats.h"
 
 #include <numbers>
 #include <xmmintrin.h>
@@ -1017,6 +1020,22 @@ namespace
 template <int N>
 void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
+	// Dovakarn: sun cascade passes (DovakarnShadows.h): counters, and still casters already in the far cascade cache
+	if (DovakarnShadows::currentCascade >= 0) {
+		if (DovakarnShadows::settings.shadowStats)
+			DovakarnShadows::CountPass(a_pass, a_technique, N);
+		switch (DovakarnShadows::FarCascadeCache::ActionFor(a_pass)) {
+		case DovakarnShadows::FarCascadeCache::PassAction::Skip:
+			return;
+		case DovakarnShadows::FarCascadeCache::PassAction::DrawIntoCacheToo:
+			DovakarnShadows::FarCascadeCache::BindCacheTarget();
+			func(a_pass, a_technique, a_alphaTest, a_renderFlags);
+			DovakarnShadows::FarCascadeCache::BindShadowTarget();
+			break;
+		default:
+			break;
+		}
+	}
 	if (a_pass && DovakarnPerf::settings.prefetchPassObjects)
 		PrefetchPassObjects(a_pass);
 	if (a_pass && DovakarnPerf::settings.prefetchNextPass)

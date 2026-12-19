@@ -1,5 +1,7 @@
 #include "ShadowmapCascadeRasterizerFix.h"
 
+#include "Dovakarn/ShadowStats.h"
+
 void ShadowmapRasterizerFix::Install()
 {
 	// This function is called once per cascade to begin the updating and rendering process
@@ -31,7 +33,11 @@ void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCas
 	//Emplace
 	std::memcpy(*gRasterStates, shadowmapRasterStates[cascade], sizeof(RasterStateArray));
 
+	// Dovakarn: cascade index and timing for the shadow counters and the far cascade cache
+	const uint32_t dovakarnCascade = DovakarnShadows::CascadeIndexOf(light, arg1, cascade);
+	DovakarnShadows::BeginCascade(light, dovakarnCascade);
 	func(light, arg1, arg2, flags);
+	DovakarnShadows::EndCascade(light, dovakarnCascade);
 
 	//Restore
 	if (cascade == numCascades - 1)

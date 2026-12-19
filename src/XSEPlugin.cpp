@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"
@@ -88,6 +89,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Deferred::Hooks::Install();
 				Hooks::Install();
 				EngineFix::InstallOnPostPostLoadFixes();
+				DovakarnShadows::InstallGroupSiteHook();
 				FrameAnnotations::OnPostPostLoad();
 
 				auto shaderCache = globals::shaderCache;
