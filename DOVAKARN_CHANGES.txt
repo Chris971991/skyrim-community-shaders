@@ -112,19 +112,23 @@ default; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-1
   main thread, its passes by call site and kind of caster (static, tree, no reference, actor, other reference,
   skinned), how often the same mesh and the same draw repeat, the pre-pass time and the cascade camera.
 - [Perf] FarCascadeCache=1 (src/Dovakarn/FarCascadeCache.cpp, design in its header comment): the far cascade's camera
-  is frozen (with its frustum widened by FarCascadeMargin, default 0.15) until the view could leave it, the sun turns
-  more than FarCascadeSunDegrees (0.25), FarCascadeCacheSeconds (4) pass, or still casters move or appear in numbers.
-  On a refresh frame still casters (STAT and TREE references, land and LOD) are drawn into our own depth texture as
-  well; in between, the shadow map slice starts as a copy of it and those casters are skipped. Anything not cached is
-  drawn as before. Falls back to no margin if widening the frustum does not widen the shadow map (logged).
+  is frozen with its frustum widened by FarCascadeMargin (default 0.15) sideways and in depth, for as long as the area
+  the engine wants this frame (its own frustum, moved by its own camera move) fits inside the frozen one, the sun turns
+  less than FarCascadeSunDegrees (0.25), FarCascadeCacheSeconds (4) have not passed, and still casters do not move or
+  appear in numbers. On a refresh frame still casters (STAT and TREE references, land and LOD) draw into the slice and
+  every other caster is held back; a hook on BSShaderAccumulator::FinishAccumulatingPreResolveDepth (vtable 0x2A,
+  chained with FrameAnnotations' hook on the same slot) then copies the slice into our own depth texture once and draws
+  the held casters. In between, the slice starts as a copy of that texture and the cached casters are skipped.
+  Anything not cached is drawn as before.
 - What keeps a cached shadow honest: the cache is copied into the slice right after the engine clears it (a hook on
   the accumulator call in the shadow map render, AE id 107604 +0x167), before any pass of any of the pass draw's 13
   callers; a cached reference unloading (TESObjectLoadedEvent) or a static or tree attaching or
   detaching with its cell (TESCellAttachDetachEvent, also land and object LOD swaps; actors are ignored) forces a refresh, bursts merged within 0.1 s; a cached
   caster whose world transform changes at all is drawn and forces a refresh. FarCascadeCacheTrees=0 leaves trees out
   (their far shadows otherwise hold their wind sway between refreshes).
-- Self-checks that switch the cache off with a log line: the engine rebinding its own target during a draw into the
-  cache, the far cascade's world-to-shadow matrix changing on a frame that reused the frozen camera, a far cascade the
-  engine does not clear first, bDirShadowMapFullViewPort=0. Costs one depth texture the size of a shadow map slice.
-- The switches are re-read from the file while the game runs (every 30 frames, when its write time changes); a change
+- Self-checks that switch the cache off with a log line: the far cascade's accumulator not a plain
+  BSShaderAccumulator, its depth target changing between the start of the render and the copy, held casters still
+  waiting at the end of the cascade (drawn then), the far cascade's world-to-shadow matrix changing on a frame that
+  reused the frozen camera, a far cascade the engine does not clear first, bDirShadowMapFullViewPort=0. Costs one depth
+  texture the size of a shadow map slice.- The switches are re-read from the file while the game runs (every 30 frames, when its write time changes); a change
   rebuilds the cache on the next frame.
