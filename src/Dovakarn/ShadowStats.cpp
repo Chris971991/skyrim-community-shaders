@@ -244,7 +244,11 @@ namespace DovakarnShadows
 
 		void LogAndReset(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascades)
 		{
-			LogCullInput(a_light);
+			// Tracing aid only, its own switch: the walk is a hitch every 600 frames, so never on during a reading. The
+			// roots are the lists' own references (36643 takes a reference as it adds them, read in Ghidra), and the walk runs on the main
+			// thread after this frame's update, so no cell or reference detaches under it.
+			if (settings.logSunCullInput)
+				LogCullInput(a_light);
 			for (uint32_t c = 0; c < a_cascades && c < kMaxCascades; ++c) {
 				auto& s = sums[c];
 				if (s.frames == 0)
