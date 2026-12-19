@@ -222,6 +222,17 @@ void State::Reset()
 {
 	globals::profiler->EndFrame();
 
+	// Dovakarn: LiveReload (debug) re-reads the switches file when it changes, for an A/B inside one game run
+	if (DovakarnPerf::Settings before{}; DovakarnPerf::Poll(before)) {
+		logger::info("[Dovakarn] switches changed: {}", DovakarnPerf::Describe(DovakarnPerf::settings));
+		if (before.pixelShadersNoO3 != DovakarnPerf::settings.pixelShadersNoO3) {
+			// The compiled Lighting and Effect shaders were built with the other flags: drop them, so they come back from
+			// the disk cache file of the new flags (or are compiled into it)
+			globals::shaderCache->Clear(RE::BSShader::Type::Lighting);
+			globals::shaderCache->Clear(RE::BSShader::Type::Effect);
+		}
+	}
+
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while
 	// one of those is open, or while frame annotations want its markers. Switched here, between frames.

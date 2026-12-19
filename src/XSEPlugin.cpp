@@ -54,11 +54,9 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	InitializeLog();
 	logger::info("Loaded {} {}", Plugin::NAME, Plugin::VERSION.string());
 	DovakarnPerf::Load();
-	logger::info("[Dovakarn] ParticleLightShaderGate={} PrefetchNextPass={} ProfilerOnlyWhenVisible={} PrefetchPassObjects={} LogParticleLights={}",
-		DovakarnPerf::settings.particleLightShaderGate, DovakarnPerf::settings.prefetchNextPass, DovakarnPerf::settings.profilerOnlyWhenVisible,
-		DovakarnPerf::settings.prefetchPassObjects, DovakarnPerf::settings.logParticleLights);
+	logger::info("[Dovakarn] {}", DovakarnPerf::Describe(DovakarnPerf::settings));
 	SKSE::Init(a_skse);
-	SKSE::AllocTrampoline(1 << 10);
+	SKSE::AllocTrampoline(1 << 11);
 	return Load();
 }
 
