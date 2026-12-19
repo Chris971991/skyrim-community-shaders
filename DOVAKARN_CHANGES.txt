@@ -100,3 +100,21 @@ Upscaling served, and a dynamic resolution option (2026-12-19, branch dovakarn/u
 - Measuring aid: exported variables DovakarnUpscaleOverride (-1 none, 0 TAA, 1-4 FSR at that quality mode, 10 FSR
   with dynamic resolution) and DovakarnUpscaleScale / Behind / FrameMs (read only), so a tool can flip the mode in a
   running game for a same-run A/B (applied at the start of Main_UpdateJitter; -1 restores the player's setting).
+
+Sun shadow counters and a cached far cascade (2026-12-19, branch dovakarn/shadows on top of dovakarn/next; both off by
+default; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-12-19.md).
+- New hooks (AE 1.6.1170 only, each call site checked to be an E8 call before it is patched): the geometry-group pass
+  draw (BSBatchRenderer geometry group render, AE id 107630 +0xFD, a call no other hook saw), and the sun shadow
+  pre-pass (AE id 108489 +0x6F). ShadowmapCascadeRasterizerFix's cascade thunk now calls DovakarnShadows::BeginCascade /
+  EndCascade around the cascade render (the cascade index comes from the descriptor pointer), and LightLimitFix's pass
+  thunk sends sun cascade passes through the counters and the cache first.
+- [Perf] ShadowStats=1 (src/Dovakarn/ShadowStats.cpp): every 600 frames, the log gets each cascade's render time on the
+  main thread, its passes by call site and kind of caster (static, tree, no reference, actor, other reference,
+  skinned), how often the same mesh and the same draw repeat, the pre-pass time and the cascade camera.
+- [Perf] FarCascadeCache=1 (src/Dovakarn/FarCascadeCache.cpp, design in its header comment): the far cascade's camera
+  is frozen (with its frustum widened by FarCascadeMargin, default 0.15) until the view could leave it, the sun turns
+  more than FarCascadeSunDegrees (0.25), FarCascadeCacheSeconds (4) pass, or still casters move or appear in numbers.
+  On a refresh frame still casters (STAT and TREE references, land and LOD) are drawn into our own depth texture as
+  well; in between, the shadow map slice starts as a copy of it and those casters are skipped. Anything not cached is
+  drawn as before. Falls back to no margin if widening the frustum does not widen the shadow map (logged).
+- The switches are re-read from the file while the game runs (every 30 frames, when its write time changes).
