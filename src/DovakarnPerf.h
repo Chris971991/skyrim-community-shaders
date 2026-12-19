@@ -10,15 +10,19 @@
 //   PrefetchNextPass=1          ; prefetch the next render pass's property and geometry while this one draws
 //   ProfilerOnlyWhenVisible=1   ; run the GPU/CPU pass profiler only while CS's menu or overlay is open
 //   PrefetchPassObjects=1       ; prefetch this pass's mesh renderer data, material, alpha property and skin
-//   ThirdRenderPassSite=1       ; AE: also run the pass hook on the third batch-renderer call site (upstream #2746)
-//   LightListSearchFix=1        ; answer AddLight's "already listed" case with a vector search (upstream #3031)
-//   LightAttachGate=1           ; skip the per-frame attach walk of unchanged dynamic lights (upstream #3032)
-//   EmptyOverlayCull=1          ; draw nothing for RaceMenu overlay slots still on the transparent default (upstream #3050)
+//   ThirdRenderPassSite=0       ; AE: also run the pass hook on the third batch-renderer call site (upstream #2746)
+//   LightListSearchFix=0        ; answer AddLight's "already listed" case with a vector search (upstream #3031)
+//   LightAttachGate=0           ; skip the per-frame attach walk of unchanged dynamic lights (upstream #3032)
+//   EmptyOverlayCull=0          ; draw nothing for RaceMenu overlay slots still on the transparent default (upstream #3050)
 //   PixelShadersNoO3=0          ; compile Lighting and Effect pixel shaders without FXC /O3 (upstream #3196, #3380)
-//   SkinWetnessOncePerFrame=1   ; Skin feature: work out each actor's wetness once a frame, not once a draw
+//   SkinWetnessOncePerFrame=0   ; Skin feature: work out each actor's wetness once a frame, not once a draw
 //   LogParticleLights=0         ; debug: log particle lights queued per frame every 600 frames
 //   LiveReload=0                ; debug: re-read this file when it changes, while the game runs (A/B in one run)
-// A missing file or key means the default shown.
+// A missing file or key means the default shown. The 2026-12-19 switches default off in the DLL: players' file is written
+// by the launcher's Graphics "Faster rendering" row, which names each key it turns on (and off), so a switch reaches
+// players only once it is measured, seen in game and added to that row.
+// LiveReload copies the whole struct from the render thread between frames while hooks on other threads read single
+// bools from it: a read during the copy sees the old or the new value of that bool, never anything else (debug only).
 
 #include <Windows.h>
 
@@ -32,12 +36,12 @@ namespace DovakarnPerf
 		bool prefetchNextPass = true;
 		bool profilerOnlyWhenVisible = true;
 		bool prefetchPassObjects = true;
-		bool thirdRenderPassSite = true;
-		bool lightListSearchFix = true;
-		bool lightAttachGate = true;
-		bool emptyOverlayCull = true;
+		bool thirdRenderPassSite = false;
+		bool lightListSearchFix = false;
+		bool lightAttachGate = false;
+		bool emptyOverlayCull = false;
 		bool pixelShadersNoO3 = false;
-		bool skinWetnessOncePerFrame = true;
+		bool skinWetnessOncePerFrame = false;
 		bool logParticleLights = false;
 		bool liveReload = false;
 
@@ -58,12 +62,12 @@ namespace DovakarnPerf
 		s.prefetchNextPass = get("PrefetchNextPass", true);
 		s.profilerOnlyWhenVisible = get("ProfilerOnlyWhenVisible", true);
 		s.prefetchPassObjects = get("PrefetchPassObjects", true);
-		s.thirdRenderPassSite = get("ThirdRenderPassSite", true);
-		s.lightListSearchFix = get("LightListSearchFix", true);
-		s.lightAttachGate = get("LightAttachGate", true);
-		s.emptyOverlayCull = get("EmptyOverlayCull", true);
+		s.thirdRenderPassSite = get("ThirdRenderPassSite", false);
+		s.lightListSearchFix = get("LightListSearchFix", false);
+		s.lightAttachGate = get("LightAttachGate", false);
+		s.emptyOverlayCull = get("EmptyOverlayCull", false);
 		s.pixelShadersNoO3 = get("PixelShadersNoO3", false);
-		s.skinWetnessOncePerFrame = get("SkinWetnessOncePerFrame", true);
+		s.skinWetnessOncePerFrame = get("SkinWetnessOncePerFrame", false);
 		s.logParticleLights = get("LogParticleLights", false);
 		s.liveReload = get("LiveReload", false);
 		return s;
