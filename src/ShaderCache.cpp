@@ -1,3 +1,4 @@
+#include "DovakarnPerf.h"
 #include "ShaderCache.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
@@ -1283,10 +1284,23 @@ namespace SIE
 			mapBufferConsts("PerGeometry", bufferSizes[2]);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass)
+		// Dovakarn: Lighting and Effect pixel shaders compiled without FXC /O3 (PixelShadersNoO3) are kept in their own
+		// cache files, so turning the switch either way never loads a shader built with the other flags, and each way's
+		// files stay for the next time
+		bool CompilesWithoutO3(RE::BSShader::Type a_type, ShaderClass a_class)
+		{
+			return DovakarnPerf::settings.pixelShadersNoO3 && a_class == ShaderClass::Pixel &&
+			       (a_type == RE::BSShader::Type::Lighting || a_type == RE::BSShader::Type::Effect) && !globals::state->IsDeveloperMode() &&
+			       !globals::state->enablePartialPrecision.load(std::memory_order_relaxed) &&
+			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
+		}
+
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
-			const std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			if (a_withoutO3)
+				suffix += L"-noO3";
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -1357,9 +1371,10 @@ namespace SIE
 			}
 
 			const auto type = shader.shaderType.get();
+			const bool withoutO3 = CompilesWithoutO3(type, shaderClass);  // Dovakarn: read once, for the file and the flags
 
 			// check diskcache
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass);
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3);
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {
@@ -1451,6 +1466,11 @@ namespace SIE
 			}
 			if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed)) {
 				flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
+			}
+			if (withoutO3) {
+				// Dovakarn (upstream #3196, #3380): FXC /O3 makes Lighting and Effect pixel shaders 3-4x slower to compile and
+				// their Lighting GPU time 6-13% longer (it flattens branches the driver would keep); the driver optimises the DXBC
+				flags = (flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
 			}
 			if (useDiskCache) {
 				flags |= D3DCOMPILE_SKIP_VALIDATION;
