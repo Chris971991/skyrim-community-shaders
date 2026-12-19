@@ -94,6 +94,9 @@ Upscaling served, and a dynamic resolution option (2026-12-19, branch dovakarn/u
   later means the card is behind the CPU. When the card is behind most frames and the frame time is over the target
   (TargetFps, else Display Tweaks' FramerateLimit, else the screen's refresh rate), the scale steps down toward the
   target (at most 0.1 at a time, every half second); when the card is idle most frames for 3 s it steps up 0.05.
+  Each step down is checked 1.5 s later: a frame no faster than before means the processor, not the card, held it
+  back (seen 19/12 at Dovakarn's test spot: the scale swung 0.6-1.0 chasing a frame rate the processor could not
+  reach), so the step is undone and no step down is tried for 10 s, doubling up to 80 s while that keeps happening.
   Clamped to MinScale..MaxScale, in steps of 1/40. FSR's resources are sized for the full screen while it is on
   (src/Features/Upscaling/FidelityFX.cpp CreateFSRResources), so the scale can move without recreating them.
   [Upscale] keys in CommunityShaders_Dovakarn.ini: DynamicResolution=0, TargetFps=0, MinScale=0.5, MaxScale=1.0, Log=0.
