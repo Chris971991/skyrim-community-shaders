@@ -101,6 +101,14 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				// Now validate disk cache after features have had a chance to modify their state
 				shaderCache->ValidateDiskCache();
 
+				// Dovakarn: record what this cache is built for now, not only once the whole build has finished
+				// (kDataLoaded). Without it a start closed or crashed during a full build left no Info.ini, and the next
+				// start deleted everything that start had compiled and began again from nothing: on a slower PC, a build
+				// at every launch. Every feature's state is final here (features disable themselves in PostPostLoad,
+				// above); the kDataLoaded write stays.
+				if (shaderCache->IsDiskCache())
+					shaderCache->WriteDiskCacheInfo();
+
 				if (shaderCache->UseFileWatcher())
 					shaderCache->StartFileWatcher();
 			}
