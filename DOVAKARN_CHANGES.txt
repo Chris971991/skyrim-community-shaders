@@ -137,6 +137,7 @@ default; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-1
   are remembered and drawn as moving casters from then on (at most 4096, forgotten on a scene refresh).
 - The switches are re-read from the file while the game runs (every 30 frames, when its write time changes); a change
   rebuilds the cache on the next frame.
-- With ShadowStats=1 the log also gets what the sun's caster cull starts from: the per-thread root lists it walks, the
+- With LogSunCullInput=1 (a tracing aid, off by default, never on during a reading: it walks the scene every 600 frames)
+  the log also gets what the sun's caster cull starts from: the per-thread root lists it walks, the
   shapes under them (hidden, zero bound, outside the cull planes, casting shadows) and the culler's state and planes, to
   trace the sun casters a staff time change dropped (20/12).

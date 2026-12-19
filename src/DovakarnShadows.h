@@ -24,6 +24,7 @@ namespace DovakarnShadows
 	struct Settings
 	{
 		bool shadowStats = false;
+		bool logSunCullInput = false;  // tracing aid only: walks the scene every 600 frames (a hitch); never on in a reading
 		bool farCascadeCache = false;
 		float farCascadeCacheSeconds = 4.0f;
 		float farCascadeMargin = 0.15f;
@@ -46,6 +47,7 @@ namespace DovakarnShadows
 	inline void Load()
 	{
 		settings.shadowStats = GetPrivateProfileIntA("Perf", "ShadowStats", 0, kIniPath) != 0;
+		settings.logSunCullInput = GetPrivateProfileIntA("Perf", "LogSunCullInput", 0, kIniPath) != 0;
 		settings.farCascadeCache = GetPrivateProfileIntA("Perf", "FarCascadeCache", 0, kIniPath) != 0;
 		settings.farCascadeCacheSeconds = ReadFloat("FarCascadeCacheSeconds", "4", 0.1f, 60.0f, 4.0f);
 		settings.farCascadeMargin = ReadFloat("FarCascadeMargin", "0.15", 0.02f, 0.5f, 0.15f);
