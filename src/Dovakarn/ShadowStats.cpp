@@ -284,17 +284,8 @@ namespace DovakarnShadows
 				if (currentCascade >= 0) {
 					if (settings.shadowStats)
 						CountPass(a_pass, a_technique, 4);
-					switch (FarCascadeCache::ActionFor(a_pass)) {
-					case FarCascadeCache::PassAction::Skip:
+					if (FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags, reinterpret_cast<FarCascadeCache::DrawFn>(func.address())))
 						return;
-					case FarCascadeCache::PassAction::DrawIntoCacheToo:
-						FarCascadeCache::BindCacheTarget();
-						func(a_pass, a_technique, a_alphaTest, a_renderFlags);
-						FarCascadeCache::BindShadowTarget();
-						break;
-					default:
-						break;
-					}
 				}
 				func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 			}
@@ -332,7 +323,7 @@ namespace DovakarnShadows
 		{
 			static void thunk(void* a_camera, void* a_accumulator, uint32_t a_flags)
 			{
-				FarCascadeCache::OnAccumulateStart();
+				FarCascadeCache::OnAccumulateStart(a_accumulator);
 				func(a_camera, a_accumulator, a_flags);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

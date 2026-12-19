@@ -1032,17 +1032,10 @@ void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::B
 	if (DovakarnShadows::currentCascade >= 0) {
 		if (DovakarnShadows::settings.shadowStats)
 			DovakarnShadows::CountPass(a_pass, a_technique, N);
-		switch (DovakarnShadows::FarCascadeCache::ActionFor(a_pass)) {
-		case DovakarnShadows::FarCascadeCache::PassAction::Skip:
+		// a held-back pass is drawn later straight through func (shadow passes need nothing else from this thunk)
+		if (DovakarnShadows::FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags,
+				reinterpret_cast<DovakarnShadows::FarCascadeCache::DrawFn>(func.address())))
 			return;
-		case DovakarnShadows::FarCascadeCache::PassAction::DrawIntoCacheToo:
-			DovakarnShadows::FarCascadeCache::BindCacheTarget();
-			func(a_pass, a_technique, a_alphaTest, a_renderFlags);
-			DovakarnShadows::FarCascadeCache::BindShadowTarget();
-			break;
-		default:
-			break;
-		}
 	}
 	if constexpr (N == 1) {
 		if (renderPass1IsNewSite && !DovakarnPerf::settings.thirdRenderPassSite) {
