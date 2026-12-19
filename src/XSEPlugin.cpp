@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
@@ -61,6 +62,8 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	logger::info("[Dovakarn] Upscale: DynamicResolution={} TargetFps={} MinScale={:.2f} MaxScale={:.2f} Log={}",
 		DovakarnUpscale::settings.dynamicResolution, DovakarnUpscale::settings.targetFps, DovakarnUpscale::settings.minScale,
 		DovakarnUpscale::settings.maxScale, DovakarnUpscale::settings.log);
+	DovakarnFrameGen::Load();
+	logger::info("[Dovakarn] Frame generation: {}", DovakarnFrameGen::Describe());
 	SKSE::Init(a_skse);
 	SKSE::AllocTrampoline(1 << 11);
 	return Load();

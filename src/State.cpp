@@ -6,6 +6,7 @@
 
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "Features/HairSpecular.h"
 #include "FeatureIssues.h"
@@ -228,6 +229,8 @@ void State::Reset()
 	if (DovakarnPerf::Settings before{}; DovakarnPerf::Poll(before)) {
 		logger::info("[Dovakarn] switches file read again: {}", DovakarnPerf::Describe(DovakarnPerf::settings));
 		DovakarnUpscale::Load();  // cs-upscale's [Upscale] section (FSR sizing changes at the next FSR context creation)
+		DovakarnFrameGen::Load();
+		logger::info("[Dovakarn] Frame generation: {}", DovakarnFrameGen::Describe());
 		// Debug A/B aid: [Debug] HairSpecularEnabled=0/1 sets Hair Specular's own Enabled (the Graphics "Hair shine" row's
 		// setting, normally read once at start); -1 or missing leaves it
 		if (const int hair = GetPrivateProfileIntA("Debug", "HairSpecularEnabled", -1, DovakarnPerf::kPath); hair >= 0 && globals::features::hairSpecular.loaded)
