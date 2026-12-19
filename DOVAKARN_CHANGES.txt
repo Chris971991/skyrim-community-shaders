@@ -117,4 +117,14 @@ default; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-1
   On a refresh frame still casters (STAT and TREE references, land and LOD) are drawn into our own depth texture as
   well; in between, the shadow map slice starts as a copy of it and those casters are skipped. Anything not cached is
   drawn as before. Falls back to no margin if widening the frustum does not widen the shadow map (logged).
-- The switches are re-read from the file while the game runs (every 30 frames, when its write time changes).
+- What keeps a cached shadow honest: the cache is copied into the slice right after the engine clears it (a hook on
+  the accumulator call in the shadow map render, AE id 107604 +0x167), before any pass of any of the pass draw's 13
+  callers; a cached reference unloading (TESObjectLoadedEvent) or any cell attaching or detaching
+  (TESCellAttachDetachEvent, also land and object LOD swaps) forces a refresh, bursts merged within 0.1 s; a cached
+  caster whose world transform changes at all is drawn and forces a refresh. FarCascadeCacheTrees=0 leaves trees out
+  (their far shadows otherwise hold their wind sway between refreshes).
+- Self-checks that switch the cache off with a log line: the engine rebinding its own target during a draw into the
+  cache, the far cascade's world-to-shadow matrix changing on a frame that reused the frozen camera, a far cascade the
+  engine does not clear first, bDirShadowMapFullViewPort=0. Costs one depth texture the size of a shadow map slice.
+- The switches are re-read from the file while the game runs (every 30 frames, when its write time changes); a change
+  rebuilds the cache on the next frame.
