@@ -84,7 +84,7 @@ namespace DovakarnPerf
 
 	// Debug (LiveReload=1): once every 30 frames, from the render thread between frames (State::Reset), look at the
 	// file's last write time and read it again when it changed, so one game run can flip a switch back and forth for an
-	// A/B. Returns the settings that were in force before when something changed, so the caller can act on a switch
+	// A/B. Returns true when the file changed (a_before = the settings that were in force before), so the caller can act on a switch
 	// that needs more than a flag (PixelShadersNoO3 drops the compiled Lighting and Effect pixel shaders).
 	inline bool Poll(Settings& a_before)
 	{
@@ -100,11 +100,9 @@ namespace DovakarnPerf
 		if (CompareFileTime(&data.ftLastWriteTime, &last) == 0)
 			return false;
 		last = data.ftLastWriteTime;
-		const Settings next = Read();
-		if (next == settings)
-			return false;
+		// Every change of the file answers true, also when only another section changed (cs-upscale's [Upscale] reloads too)
 		a_before = settings;
-		settings = next;
+		settings = Read();
 		return true;
 	}
 }
