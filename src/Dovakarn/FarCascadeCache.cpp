@@ -25,7 +25,9 @@
 //      skinned) into the shadow map as usual and remembers it with its world transform. Every other caster is held
 //      back. When the accumulator has drawn its depth passes (BSShaderAccumulator::FinishAccumulatingPreResolveDepth,
 //      vtable index 0x2A, hooked), the slice holds the still casters only: it is copied into our texture once, then
-//      the held-back casters are drawn into the slice.
+//      the held-back casters are drawn into the slice (from copies of their passes, then the technique is ended as the
+//      engine's range render ends it). A moving caster whose group is drawn in other depth or stencil state than the
+//      start of the render (one accumulator group switches it) is drawn at once instead, and that refresh is not kept.
 //   3. A reuse frame starts the slice as a copy of our texture (right after the engine clears it, before any pass),
 //      and skips each remembered still caster that has not moved. Anything not remembered (it came into view, or
 //      loaded since) or that moved is drawn as usual, so a frame never loses a shadow: at worst it draws more.
@@ -62,14 +64,33 @@ namespace DovakarnShadows::FarCascadeCache
 		};
 		static_assert(sizeof(RE::NiTransform) == 0x34);
 
+		// A held pass is drawn from a COPY of the engine's pass: the batch renderer gives its lists back after each range
+		// (BSBatchRenderer_ClearPassLists, called from the range render 0x1414b4fe0), so the engine's pass objects are
+		// not ours to rely on once the accumulator's depth passes return. What the pass points to (shader, property,
+		// geometry, light array) belongs to the scene, which nothing changes in the middle of the render.
 		struct HeldPass
 		{
-			RE::BSRenderPass* pass;
+			alignas(8) std::byte pass[sizeof(RE::BSRenderPass)];
 			uint32_t technique;
 			bool alphaTest;
 			uint32_t renderFlags;
 			DrawFn draw;
 		};
+
+		// The depth and stencil state a group of passes is drawn with: set by the accumulator around a group (0x1414b3d50
+		// switches depth mode and depth bias for one group), not by the pass draw. A held pass is drawn later only if the
+		// state it would have had and the state at the replay agree.
+		struct GroupState
+		{
+			uint32_t depthMode, stencilMode, stencilRef, depthBias;
+			bool operator==(const GroupState&) const = default;
+		};
+
+		GroupState CurrentGroupState()
+		{
+			const auto& r = globals::game::shadowState->GetRuntimeData();
+			return { static_cast<uint32_t>(r.depthStencilDepthMode), r.depthStencilStencilMode, r.stencilRef, r.rasterStateDepthBiasMode };
+		}
 
 		enum class Mode : uint8_t
 		{
@@ -129,7 +150,9 @@ namespace DovakarnShadows::FarCascadeCache
 			bool targetsOk = false;
 			bool sealed = false;  // refresh frame: the still casters are copied into the cache, everything after draws as usual
 			bool copied = false;  // ... and the copy was made
+			bool tainted = false;  // refresh frame: a moving caster had to be drawn before the copy (it is in the image)
 			void* accumulator = nullptr;
+			GroupState startState{};  // at the start of the far cascade's accumulator render
 			std::vector<HeldPass> held;  // refresh frame: moving casters, drawn after the copy
 			ID3D11DepthStencilView* savedDSV = nullptr;
 			uint32_t newStill = 0;
@@ -142,6 +165,7 @@ namespace DovakarnShadows::FarCascadeCache
 
 			// statistics since the last log
 			uint64_t frames = 0, refreshFrames = 0, reuseFrames = 0, skipped = 0, drawnStill = 0, drawnNew = 0, drawnOther = 0, heldBack = 0;
+			uint64_t taintedRefreshes = 0;
 			uint64_t reasons[kReasonCount]{};
 		};
 
@@ -377,12 +401,20 @@ namespace DovakarnShadows::FarCascadeCache
 			return same;
 		}
 
+		// Draws the held passes through the pass draw, then ends the technique the way the range render does
+		// (BSBatchRenderer end technique, AE 107653: restores the last shader's technique and clears the pass draw's
+		// technique and material cache), so whatever the engine draws next starts from the same place as without us.
 		void DrawHeld()
 		{
 			auto& s = *state;
-			for (const auto& h : s.held)
-				h.draw(h.pass, h.technique, h.alphaTest, h.renderFlags);
+			if (s.held.empty())
+				return;
+			for (auto& h : s.held)
+				h.draw(reinterpret_cast<RE::BSRenderPass*>(h.pass), h.technique, h.alphaTest, h.renderFlags);
 			s.held.clear();
+			using EndTechnique_t = void();
+			static REL::Relocation<EndTechnique_t*> endTechnique{ REL::ID(107653) };
+			endTechnique();
 		}
 
 		// Refresh frame, the accumulator's depth passes are drawn: the slice holds the still casters only.
@@ -399,6 +431,10 @@ namespace DovakarnShadows::FarCascadeCache
 					s.disabled = true;
 					s.valid = false;
 				}
+			}
+			if (!s.held.empty() && !(CurrentGroupState() == s.startState)) {
+				// Drawn anyway (never lose a shadow), but in a state they would not have had: this image is not kept.
+				s.tainted = true;
 			}
 			DrawHeld();
 		}
@@ -603,6 +639,7 @@ namespace DovakarnShadows::FarCascadeCache
 		s.targetsOk = false;
 		s.sealed = false;
 		s.copied = false;
+		s.tainted = false;
 		s.accumulator = nullptr;
 		s.held.clear();
 		const uint32_t count = a_light ? a_light->GetRuntimeData().shadowmapDescriptors.size() : 0;
@@ -643,6 +680,9 @@ namespace DovakarnShadows::FarCascadeCache
 			return;
 		}
 		s.accumulator = a_accumulator;
+		s.startState = CurrentGroupState();
+		if (s.held.capacity() < 1024)
+			s.held.reserve(1024);
 		if (!CaptureTargets()) {
 			s.valid = false;
 			s.mode = Mode::Off;
@@ -707,10 +747,19 @@ namespace DovakarnShadows::FarCascadeCache
 				return false;  // into the slice now, into the cache with the copy
 			}
 		}
-		// Moving (or not rememberable): held back until the still casters are copied.
-		if (!a_draw)
+		// Moving (or not rememberable): held back until the still casters are copied, unless its group is drawn with other
+		// depth or stencil state than the replay will have; then it is drawn now, lands in the image, and the image is not kept.
+		if (!a_draw || !(CurrentGroupState() == s.startState)) {
+			s.tainted = true;
+			s.drawnOther++;
 			return false;
-		s.held.push_back({ a_pass, a_technique, a_alphaTest, a_renderFlags, a_draw });
+		}
+		auto& h = s.held.emplace_back();
+		std::memcpy(h.pass, a_pass, sizeof(h.pass));
+		h.technique = a_technique;
+		h.alphaTest = a_alphaTest;
+		h.renderFlags = a_renderFlags;
+		h.draw = a_draw;
 		s.heldBack++;
 		return true;
 	}
@@ -723,11 +772,18 @@ namespace DovakarnShadows::FarCascadeCache
 		s.activeCascade = false;
 		s.prepared = false;  // the far cascade is done for this frame
 		if (!s.held.empty()) {
-			// The depth pass call never came for this accumulator: draw what was held back now rather than lose it.
-			logger::warn("[Dovakarn shadows] far cascade cache off: {} held-back casters were still waiting at the end of the far cascade", s.held.size());
+			// The depth pass call never came for this accumulator (another mod replaced it?). Draw what was held back only
+			// if the slice is still the bound depth target and the state still matches; otherwise those shadows are lost
+			// for this one frame. Either way the cache turns itself off.
+			const bool drawable = s.targetsOk && BoundDepthIsSlice() && CurrentGroupState() == s.startState;
+			logger::warn("[Dovakarn shadows] far cascade cache off: {} held-back casters were still waiting at the end of the far cascade; {}",
+				s.held.size(), drawable ? "drawn there" : "the shadows of moving things in the far cascade were lost for one frame");
 			s.disabled = true;
 			s.valid = false;
-			DrawHeld();
+			if (drawable)
+				DrawHeld();
+			else
+				s.held.clear();
 		}
 		if (s.mode == Mode::Off) {
 			refreshing.store(false, std::memory_order_relaxed);
@@ -743,7 +799,9 @@ namespace DovakarnShadows::FarCascadeCache
 			s.valid = false;
 		}
 		if (s.mode == Mode::Refresh) {
-			if (s.copied && !s.disabled) {
+			if (s.tainted)
+				s.taintedRefreshes++;
+			if (s.copied && !s.disabled && !s.tainted) {
 				s.frozenLightTransform = descriptor.lightTransform;
 				std::sort(s.refreshRefs.begin(), s.refreshRefs.end());
 				s.refreshRefs.erase(std::unique(s.refreshRefs.begin(), s.refreshRefs.end()), s.refreshRefs.end());
@@ -773,14 +831,14 @@ namespace DovakarnShadows::FarCascadeCache
 			if (s.reasons[i])
 				reasons += fmt::format("{}{} {}", reasons.empty() ? "" : ", ", kReasonNames[i], s.reasons[i]);
 		const auto& fz = FrozenFrustum();
-		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} refresh, {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
+		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} refresh ({} not kept: a moving caster drawn in other depth state), {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
 					 "new still drawn {:.0f}, moving drawn {:.0f}, held back {:.0f}; cached casters {}; frozen l {:.0f} r {:.0f} t {:.0f} b {:.0f} n {:.0f} f {:.0f}; "
 					 "margin {:.2f}, sun {:.2f} deg, max {:.1f} s{}",
-			s.frames, s.refreshFrames, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
+			s.frames, s.refreshFrames, s.taintedRefreshes, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
 			s.skipped / f, s.drawnStill / f, s.drawnNew / f, s.drawnOther / f, s.heldBack / f, s.cachedCount,
 			fz.fLeft, fz.fRight, fz.fTop, fz.fBottom, fz.fNear, fz.fFar,
 			settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.disabled ? " (turned itself off, see above)" : "");
-		s.frames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = 0;
+		s.frames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = 0;
 		std::fill(std::begin(s.reasons), std::end(s.reasons), 0ull);
 	}
 }
