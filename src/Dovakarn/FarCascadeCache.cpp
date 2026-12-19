@@ -29,8 +29,8 @@
 //
 // What could leave a stale (ghost) shadow, and what stops it:
 //   - a cached caster that goes away (its reference unloads, is disabled or deleted, its cell detaches): an event sink
-//     (TESObjectLoadedEvent unloaded for a cached reference, any TESCellAttachDetachEvent, which also covers land and
-//     object LOD swapping with full models) asks for a refresh; a burst is merged into one refresh within 0.1 s.
+//     (TESObjectLoadedEvent unloaded for a cached reference, a static or tree attaching or detaching with its cell
+//     (TESCellAttachDetachEvent), which also covers land and object LOD swapping with full models) asks for a refresh; a burst is merged into one refresh within 0.1 s.
 //   - a cached caster that moves (any change of its world transform): drawn where it is and refreshed next frame.
 //   - a pass drawn through one of the engine's other calls of the pass draw (107644 has 13 callers, four are hooked):
 //     never skipped, and the cache is copied into the slice right after the engine clears it (the accumulator call
@@ -137,6 +137,7 @@ namespace DovakarnShadows::FarCascadeCache
 		// Scene events (any thread) -> the render thread.
 		std::atomic<bool> sceneChanged{ false };
 		std::atomic<bool> cachedRefGone{ false };
+		std::atomic<bool> refreshing{ false };  // a refresh frame is drawing: its new reference list is not swapped in yet
 		std::mutex cachedRefsLock;
 		std::vector<RE::FormID> cachedRefs;  // sorted; the references in the current cache
 		bool sinksAdded = false;
@@ -148,15 +149,29 @@ namespace DovakarnShadows::FarCascadeCache
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
 			{
 				if (a_event && !a_event->loaded) {
-					std::lock_guard lock{ cachedRefsLock };
-					if (std::binary_search(cachedRefs.begin(), cachedRefs.end(), a_event->formID))
+					// While a refresh is drawing, the list it is building is not checked here: any unload counts then
+					// (one frame, so at most one extra refresh), whichever thread sends the event.
+					if (refreshing.load(std::memory_order_relaxed)) {
 						cachedRefGone.store(true, std::memory_order_relaxed);
+					} else {
+						std::lock_guard lock{ cachedRefsLock };
+						if (std::binary_search(cachedRefs.begin(), cachedRefs.end(), a_event->formID))
+							cachedRefGone.store(true, std::memory_order_relaxed);
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
-			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
+			// Sent once per REFERENCE that attaches or detaches with its cell, actors and spawned objects included. Only
+			// statics and trees matter here (a whole cell coming or going, which is also when land and object LOD swap
+			// with full models): actors and other movers are never cached, and in a busy town they would refresh the
+			// cache every 0.1 s.
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* a_event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
 			{
-				sceneChanged.store(true, std::memory_order_relaxed);
+				if (a_event && a_event->reference) {
+					const auto* base = a_event->reference->GetBaseObject();
+					if (base && (base->GetFormType() == RE::FormType::Static || base->GetFormType() == RE::FormType::Tree))
+						sceneChanged.store(true, std::memory_order_relaxed);
+				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
@@ -452,6 +467,7 @@ namespace DovakarnShadows::FarCascadeCache
 		auto& s = *state;
 		s.prepared = true;
 		s.mode = Mode::Off;
+		refreshing.store(false, std::memory_order_relaxed);
 		const bool lastFrozen = s.lastFrozen;
 		s.lastFrozen = false;
 
@@ -538,6 +554,7 @@ namespace DovakarnShadows::FarCascadeCache
 			s.fill = 0;
 			s.cachedCount = 0;
 			s.mode = Mode::Refresh;
+			refreshing.store(true, std::memory_order_relaxed);
 			s.refreshFrames++;
 		} else {
 			ApplyFrozenCamera(camera);
@@ -670,6 +687,7 @@ namespace DovakarnShadows::FarCascadeCache
 		s.activeCascade = false;
 		s.prepared = false;  // the far cascade is done for this frame
 		if (s.mode == Mode::Off) {
+			refreshing.store(false, std::memory_order_relaxed);
 			ReleaseTargets();
 			return;
 		}
@@ -705,6 +723,7 @@ namespace DovakarnShadows::FarCascadeCache
 				s.valid = s.halfSize > 0;
 			}
 		}
+		refreshing.store(false, std::memory_order_relaxed);  // after the new list is in
 		ReleaseTargets();
 		s.mode = Mode::Off;
 	}
