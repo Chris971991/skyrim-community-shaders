@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "DovakarnUpscale.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
 #include "Globals.h"
@@ -57,6 +58,10 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	logger::info("[Dovakarn] ParticleLightShaderGate={} PrefetchNextPass={} ProfilerOnlyWhenVisible={} PrefetchPassObjects={} LogParticleLights={}",
 		DovakarnPerf::settings.particleLightShaderGate, DovakarnPerf::settings.prefetchNextPass, DovakarnPerf::settings.profilerOnlyWhenVisible,
 		DovakarnPerf::settings.prefetchPassObjects, DovakarnPerf::settings.logParticleLights);
+	DovakarnUpscale::Load();
+	logger::info("[Dovakarn] Upscale: DynamicResolution={} TargetFps={} MinScale={:.2f} MaxScale={:.2f} Log={}",
+		DovakarnUpscale::settings.dynamicResolution, DovakarnUpscale::settings.targetFps, DovakarnUpscale::settings.minScale,
+		DovakarnUpscale::settings.maxScale, DovakarnUpscale::settings.log);
 	SKSE::Init(a_skse);
 	SKSE::AllocTrampoline(1 << 10);
 	return Load();

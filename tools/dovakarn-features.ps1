@@ -10,12 +10,18 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look).
 # Screen-Space Shadows is a core feature (the Nexus download has it too); it is served because Dovakarn changed it (its
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
-$features = @('Wetness Effects', 'Skylighting', 'Terrain Blending', 'Terrain Variation', 'Screen Space GI', 'Screen-Space Shadows')
+# Upscaling: its FSR 3.1 upscaler is built into the plugin (MIT, AMD FidelityFX SDK); only its INI and shaders are served.
+# Never its Streamline folder (NVIDIA's DLSS and Reflex: their licences are the server owner's to accept first; with that
+# folder added later, the same plugin uses DLSS on RTX cards by itself) or its FidelityFX folder (FSR frame generation
+# through a D3D12 swap chain: not offered, measured to halve the real frame rate on a main-thread bound PC).
+$features = @('Wetness Effects', 'Skylighting', 'Terrain Blending', 'Terrain Variation', 'Screen Space GI', 'Screen-Space Shadows', 'Upscaling')
+$skip = @('Upscaling\Streamline\', 'Upscaling\FidelityFX\')
 foreach ($f in $features) {
   $src = Join-Path $root "features\$f\Shaders"
   if (-not (Test-Path $src)) { throw "$f has no Shaders folder at $src" }
   foreach ($file in Get-ChildItem $src -Recurse -File) {
     $rel = $file.FullName.Substring($src.Length + 1)
+    if ($skip | Where-Object { $rel.StartsWith($_) }) { continue }
     $dest = Join-Path $Out "Shaders\$rel"
     New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
     Copy-Item $file.FullName $dest -Force

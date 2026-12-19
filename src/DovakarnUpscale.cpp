@@ -1,0 +1,182 @@
+// Dovakarn fork of Community Shaders 1.8.3 (GPL-3.0): dynamic resolution for the FSR upscaler. See DovakarnUpscale.h.
+// Modified by the Dovakarn team, 2026-12-19.
+
+#include "DovakarnUpscale.h"
+
+#include <Windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <winrt/base.h>
+
+extern "C"
+{
+	__declspec(dllexport) volatile int DovakarnUpscaleOverride = -1;
+	__declspec(dllexport) volatile float DovakarnUpscaleScale = 1.0f;
+	__declspec(dllexport) volatile float DovakarnUpscaleBehind = 0.0f;
+	__declspec(dllexport) volatile float DovakarnUpscaleFrameMs = 0.0f;
+}
+
+namespace DovakarnUpscale
+{
+	namespace
+	{
+		constexpr auto kIni = ".\\Data\\SKSE\\Plugins\\CommunityShaders_Dovakarn.ini";
+		constexpr int kQueries = 4;
+
+		float ReadFloat(const char* a_section, const char* a_key, float a_default, const char* a_path)
+		{
+			char buf[64]{};
+			GetPrivateProfileStringA(a_section, a_key, "", buf, sizeof(buf), a_path);
+			if (!buf[0])
+				return a_default;
+			char* end = nullptr;
+			const float v = std::strtof(buf, &end);
+			return (end != buf && std::isfinite(v)) ? v : a_default;
+		}
+
+		// Display Tweaks' frame rate limit (its custom file wins over its own), 0 when none
+		float DisplayTweaksLimit()
+		{
+			const float custom = ReadFloat("Render", "FramerateLimit", -1.0f, ".\\Data\\SKSE\\Plugins\\SSEDisplayTweaks_custom.ini");
+			if (custom >= 0.0f)
+				return custom;
+			return std::max(0.0f, ReadFloat("Render", "FramerateLimit", 0.0f, ".\\Data\\SKSE\\Plugins\\SSEDisplayTweaks.ini"));
+		}
+
+		winrt::com_ptr<ID3D11Query> queries[kQueries];
+		bool issued[kQueries]{};
+		uint64_t frame = 0;
+		LARGE_INTEGER qpf{};
+		LARGE_INTEGER lastFrame{};
+		LARGE_INTEGER lastChange{};
+		LARGE_INTEGER lastDown{};
+		LARGE_INTEGER lastLog{};
+		float scale = 1.0f;
+		float behind = 0.0f;   // share of recent frames the card was still on the previous frame
+		float frameMs = 0.0f;  // smoothed frame time
+		float targetFps = 60.0f;
+		bool targetKnown = false;
+		uint32_t changes = 0;
+
+		double Seconds(const LARGE_INTEGER& a_from, const LARGE_INTEGER& a_to)
+		{
+			return qpf.QuadPart ? double(a_to.QuadPart - a_from.QuadPart) / double(qpf.QuadPart) : 0.0;
+		}
+	}
+
+	void Load()
+	{
+		settings.dynamicResolution = GetPrivateProfileIntA("Upscale", "DynamicResolution", 0, kIni) != 0;
+		settings.targetFps = std::max(0.0f, ReadFloat("Upscale", "TargetFps", 0.0f, kIni));
+		settings.minScale = std::clamp(ReadFloat("Upscale", "MinScale", 0.5f, kIni), 0.33f, 1.0f);
+		settings.maxScale = std::clamp(ReadFloat("Upscale", "MaxScale", 1.0f, kIni), settings.minScale, 1.0f);
+		settings.log = GetPrivateProfileIntA("Upscale", "Log", 0, kIni) != 0;
+		scale = settings.maxScale;
+		DovakarnUpscaleScale = scale;
+		QueryPerformanceFrequency(&qpf);
+	}
+
+	bool SizeForDynamic()
+	{
+		return settings.dynamicResolution;
+	}
+
+	int OverrideFixedMode()
+	{
+		const int o = DovakarnUpscaleOverride;
+		return (o >= 0 && o <= 4) ? o : -1;
+	}
+
+	bool DynamicInUse(bool a_fsrActive)
+	{
+		const int o = DovakarnUpscaleOverride;
+		return settings.dynamicResolution && a_fsrActive && (o == -1 || o == 10);
+	}
+
+	float DynamicScale()
+	{
+		return scale;
+	}
+
+	void OnSceneSubmitted(ID3D11Device* a_device, ID3D11DeviceContext* a_context, double a_refreshRate, bool a_fsrActive)
+	{
+		if (!a_device || !a_context)
+			return;
+
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		const float ms = lastFrame.QuadPart ? float(Seconds(lastFrame, now) * 1000.0) : 0.0f;
+		lastFrame = now;
+
+		const bool active = DynamicInUse(a_fsrActive);
+		if (!active && !settings.log)
+			return;
+
+		// The card is behind when last frame's marker is still pending now that this frame's scene is submitted
+		const int idx = int(frame % kQueries), prev = int((frame + kQueries - 1) % kQueries);
+		bool sample = false, wasBehind = false;
+		if (frame > 0 && issued[prev] && queries[prev]) {
+			const HRESULT hr = a_context->GetData(queries[prev].get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			sample = SUCCEEDED(hr);
+			wasBehind = hr == S_FALSE;
+		}
+		if (!queries[idx]) {
+			D3D11_QUERY_DESC desc{ D3D11_QUERY_EVENT, 0 };
+			a_device->CreateQuery(&desc, queries[idx].put());
+		}
+		if (queries[idx]) {
+			a_context->End(queries[idx].get());
+			issued[idx] = true;
+		}
+		frame++;
+
+		// A frame over a quarter of a second is a load or a hitch, not the card: it never moves the scale
+		if (sample && ms > 0.0f && ms < 250.0f) {
+			behind = behind * 0.9f + (wasBehind ? 0.1f : 0.0f);
+			frameMs = frameMs > 0.0f ? frameMs * 0.9f + ms * 0.1f : ms;
+		}
+		DovakarnUpscaleBehind = behind;
+		DovakarnUpscaleFrameMs = frameMs;
+
+		if (!targetKnown) {
+			float t = settings.targetFps;
+			if (t <= 0.0f)
+				t = DisplayTweaksLimit();
+			if (t <= 0.0f)
+				t = float(a_refreshRate > 0.0 ? a_refreshRate : 60.0);
+			targetFps = std::clamp(t, 20.0f, 360.0f);
+			targetKnown = true;
+			logger::info("[Dovakarn] Dynamic resolution: {} (target {:.0f} FPS, scale {:.2f} to {:.2f})", settings.dynamicResolution ? "on" : "off",
+				targetFps, settings.minScale, settings.maxScale);
+		}
+
+		if (active && frameMs > 0.0f && Seconds(lastChange, now) >= 0.5) {
+			const float targetMs = 1000.0f / targetFps;
+			float next = scale;
+			if (behind > 0.6f && frameMs > targetMs * 1.04f) {
+				// The card holds the frame back: shrink by the pixels it needs (render time follows the pixel count), at
+				// most 0.1 a step
+				next = std::max(scale * std::sqrt(targetMs / frameMs), scale - 0.1f);
+				lastDown = now;
+			} else if (behind < 0.2f && Seconds(lastDown, now) >= 3.0) {
+				// The card waits for the processor: give it pixels back slowly
+				next = scale + 0.05f;
+			}
+			next = std::clamp(std::round(next * 40.0f) / 40.0f, settings.minScale, settings.maxScale);
+			if (std::abs(next - scale) >= 0.01f) {
+				scale = next;
+				lastChange = now;
+				changes++;
+			}
+		}
+		DovakarnUpscaleScale = scale;
+
+		if (settings.log && Seconds(lastLog, now) >= 10.0) {
+			lastLog = now;
+			logger::info("[Dovakarn] Upscale: scale {:.3f}, frame {:.2f} ms (target {:.2f}), card behind on {:.0f}% of frames, {} changes, dynamic {}",
+				scale, frameMs, 1000.0f / targetFps, behind * 100.0f, changes, active ? "in use" : "not in use");
+			changes = 0;
+		}
+	}
+}

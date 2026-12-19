@@ -2,6 +2,7 @@
 
 #include <directx/d3dx12.h>
 
+#include "../../DovakarnUpscale.h"
 #include "../../State.h"
 #include "../../Utils/FileSystem.h"
 #include "../HDRDisplay.h"
@@ -273,6 +274,13 @@ void FidelityFX::CreateFSRResources()
 	uint32_t displayHeight = (uint32_t)screenSize.y;
 	uint32_t renderWidth = (uint32_t)renderSize.x;
 	uint32_t renderHeight = (uint32_t)renderSize.y;
+
+	// Dovakarn: dynamic resolution (or the A/B test switch) may raise the render size up to the screen's at run time, and
+	// FSR refuses a render size above the one its context was made for
+	if (DovakarnUpscale::SizeForDynamic() || DovakarnUpscaleOverride != -1) {
+		renderWidth = displayWidth;
+		renderHeight = displayHeight;
+	}
 
 	FfxFsr3ContextDescription contextDescription;
 	contextDescription.maxRenderSize.width = renderWidth;
