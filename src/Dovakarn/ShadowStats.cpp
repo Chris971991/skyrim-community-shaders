@@ -251,7 +251,7 @@ namespace DovakarnShadows
 		if (!shape)
 			return;
 		const uint64_t mesh = Mix(reinterpret_cast<uint64_t>(shape->vertexBuffer), reinterpret_cast<uint64_t>(shape->indexBuffer));
-		const auto* property = a_pass->shaderProperty;
+		auto* property = a_pass->shaderProperty;  // GetBaseMaterial is not const in CommonLib
 		const uint64_t draw = Mix(Mix(mesh, a_technique), reinterpret_cast<uint64_t>(property ? property->GetBaseMaterial() : nullptr));
 
 		const uint32_t meshCount = fr.meshes.Add(mesh, fr.stamp);

@@ -54,16 +54,16 @@ namespace DovakarnShadows
 	inline bool Poll()
 	{
 		static uint32_t frames = 0;
-		static FILETIME last{};
+		static FILETIME lastWrite{};
 		if (++frames % 30 != 0)
 			return false;
 		WIN32_FILE_ATTRIBUTE_DATA data{};
 		if (!GetFileAttributesExA(kIniPath, GetFileExInfoStandard, &data))
 			return false;
-		if (CompareFileTime(&data.ftLastWriteTime, &last) == 0)
+		if (CompareFileTime(&data.ftLastWriteTime, &lastWrite) == 0)
 			return false;
-		const bool first = last.dwLowDateTime == 0 && last.dwHighDateTime == 0;
-		last = data.ftLastWriteTime;
+		const bool first = lastWrite.dwLowDateTime == 0 && lastWrite.dwHighDateTime == 0;
+		lastWrite = data.ftLastWriteTime;
 		Load();
 		return !first;
 	}
