@@ -95,15 +95,15 @@ namespace DovakarnPerf
 		if (!settings.liveReload)
 			return false;
 		static std::uint32_t frames = 0;
-		static FILETIME last{};
+		static FILETIME lastWrite{};
 		if (++frames % 30 != 0)
 			return false;
 		WIN32_FILE_ATTRIBUTE_DATA data{};
 		if (!GetFileAttributesExA(kPath, GetFileExInfoStandard, &data))
 			return false;
-		if (CompareFileTime(&data.ftLastWriteTime, &last) == 0)
+		if (CompareFileTime(&data.ftLastWriteTime, &lastWrite) == 0)
 			return false;
-		last = data.ftLastWriteTime;
+		lastWrite = data.ftLastWriteTime;
 		// Every change of the file answers true, also when only another section changed (cs-upscale's [Upscale] reloads too)
 		a_before = settings;
 		settings = Read();
