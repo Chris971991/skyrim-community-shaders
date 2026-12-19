@@ -13,6 +13,7 @@
 //   FarCascadeMargin=0.15  ; the far cascade covers this much more ground each way, so the camera can move that far
 //                          ; before a redraw (its shadows get that much coarser: 0.15 = 15% larger texels)
 //   FarCascadeSunDegrees=0.25 ; how far the sun may turn before a redraw (the far cascade lags the near one by at most this)
+//   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 // A missing file or key means the default shown. The file is re-read when it changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
@@ -27,6 +28,7 @@ namespace DovakarnShadows
 		float farCascadeCacheSeconds = 4.0f;
 		float farCascadeMargin = 0.15f;
 		float farCascadeSunDegrees = 0.25f;
+		bool farCascadeCacheTrees = true;
 	};
 
 	inline float ReadFloat(const char* a_key, const char* a_default, float a_min, float a_max, float a_fallback)
@@ -48,6 +50,7 @@ namespace DovakarnShadows
 		settings.farCascadeCacheSeconds = ReadFloat("FarCascadeCacheSeconds", "4", 0.1f, 60.0f, 4.0f);
 		settings.farCascadeMargin = ReadFloat("FarCascadeMargin", "0.15", 0.02f, 0.5f, 0.15f);
 		settings.farCascadeSunDegrees = ReadFloat("FarCascadeSunDegrees", "0.25", 0.01f, 2.0f, 0.25f);
+		settings.farCascadeCacheTrees = GetPrivateProfileIntA("Perf", "FarCascadeCacheTrees", 1, kIniPath) != 0;
 	}
 
 	// Re-reads the file when its write time changes. Call once a frame from the render thread.

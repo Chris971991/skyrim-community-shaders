@@ -198,9 +198,11 @@ namespace DovakarnShadows
 	{
 		currentCascade = static_cast<int>(a_cascade);
 		if (a_cascade == 0) {
-			if (Poll())
+			if (Poll()) {
+				FarCascadeCache::SettingsChanged();
 				logger::info("[Dovakarn shadows] settings re-read: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f}",
 					settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds);
+			}
 		}
 		FarCascadeCache::BeginCascade(a_light, a_cascade);
 		if (!settings.shadowStats || !runtimeOk || a_cascade >= kMaxCascades)
@@ -322,6 +324,19 @@ namespace DovakarnShadows
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// The shadow map render (AE 107604) calls the accumulator render (106436) at +0x167, right after it has bound and
+		// cleared the target (BSGraphics ApplyRenderTargets, when the descriptor's clearRenderTarget is set) and before any
+		// pass is drawn. The far cascade cache copies its image into the slice here.
+		struct ShadowMap_RenderAccumulator
+		{
+			static void thunk(void* a_camera, void* a_accumulator, uint32_t a_flags)
+			{
+				FarCascadeCache::OnAccumulateStart();
+				func(a_camera, a_accumulator, a_flags);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	void InstallGroupSiteHook()
@@ -343,12 +358,16 @@ namespace DovakarnShadows
 			stl::write_thunk_call<GroupSite_RenderPassImmediately>(site);
 		}
 		const auto prePass = REL::ID(108489).address() + 0x6F;
+		const auto accumulate = REL::ID(107604).address() + 0x167;
 		const bool prePassHooked = *reinterpret_cast<const uint8_t*>(prePass) == 0xE8;
-		if (!prePassHooked)
-			logger::warn("[Dovakarn shadows] shadow pre-pass call site is not a call: far cascade cache off");
-		else
+		const bool accumulateHooked = *reinterpret_cast<const uint8_t*>(accumulate) == 0xE8;
+		if (!prePassHooked || !accumulateHooked) {
+			logger::warn("[Dovakarn shadows] shadow pre-pass or shadow map render call site is not a call: far cascade cache off");
+		} else {
 			stl::write_thunk_call<PrePass_RenderCascade>(prePass);
-		FarCascadeCache::Install(prePassHooked);
+			stl::write_thunk_call<ShadowMap_RenderAccumulator>(accumulate);
+		}
+		FarCascadeCache::Install(prePassHooked && accumulateHooked);
 		logger::info("[Dovakarn shadows] installed: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f}",
 			settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds);
 	}

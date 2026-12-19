@@ -26,6 +26,18 @@
 //      since) or that moved is drawn as usual, so a frame never loses a shadow: at worst it draws more.
 // Drawing everything into the frozen camera is always correct, which is the fallback for anything unexpected.
 // The near cascade is never touched.
+//
+// What could leave a stale (ghost) shadow, and what stops it:
+//   - a cached caster that goes away (its reference unloads, is disabled or deleted, its cell detaches): an event sink
+//     (TESObjectLoadedEvent unloaded for a cached reference, any TESCellAttachDetachEvent, which also covers land and
+//     object LOD swapping with full models) asks for a refresh; a burst is merged into one refresh within 0.1 s.
+//   - a cached caster that moves (any change of its world transform): drawn where it is and refreshed next frame.
+//   - a pass drawn through one of the engine's other calls of the pass draw (107644 has 13 callers, four are hooked):
+//     never skipped, and the cache is copied into the slice right after the engine clears it (the accumulator call
+//     in the shadow map render, AE 107604 +0x167), before any pass, so nothing drawn is overwritten.
+// Self-checks that turn the cache off with a log line: the engine rebinding its own target during a draw into the
+// cache (checked after each one), the far cascade's world-to-shadow matrix changing on a frame that reused the frozen
+// camera, a slice that the engine does not clear.
 
 namespace DovakarnShadows::FarCascadeCache
 {
@@ -40,10 +52,10 @@ namespace DovakarnShadows::FarCascadeCache
 		struct Entry
 		{
 			const RE::BSGeometry* geometry;
-			float translate[3];
-			float rotateRow0[3];
+			RE::NiTransform world;  // compared whole (rotation, position, scale)
 			uint32_t stamp;
 		};
+		static_assert(sizeof(RE::NiTransform) == 0x34);
 
 		enum class Mode : uint8_t
 		{
@@ -61,9 +73,13 @@ namespace DovakarnShadows::FarCascadeCache
 			kGrowth,
 			kCasterMoved,
 			kTarget,
+			kScene,
+			kRefGone,
 			kReasonCount
 		};
-		constexpr const char* kReasonNames[kReasonCount] = { "first", "age", "sun", "camera moved", "new casters", "caster moved", "cascade changed" };
+		constexpr const char* kReasonNames[kReasonCount] = { "first", "age", "sun", "camera moved", "new casters", "caster moved", "cascade changed",
+			"cells attached or detached", "a cached reference unloaded" };
+		constexpr double kMinSecondsBetweenSceneRefreshes = 0.1;
 
 		// Camera bytes frozen: local and world transforms (0x48..0xB0), world-to-camera, frustum, port (0x110..0x188).
 		constexpr std::ptrdiff_t kXformBegin = 0x48, kXformEnd = 0xB0, kDataBegin = 0x110, kDataEnd = 0x188;
@@ -82,6 +98,9 @@ namespace DovakarnShadows::FarCascadeCache
 			bool widenFails = false;  // widening the frustum did not widen the shadow map: cache with no margin
 
 			std::byte frozenXform[kXformEnd - kXformBegin]{};
+			REX::W32::XMFLOAT4X4 frozenLightTransform{};  // the refresh frame's world-to-shadow matrix: reuse frames must match it
+			int64_t lastSceneRefreshTick = 0;
+			std::vector<RE::FormID> refreshRefs;  // references drawn into the cache on this refresh frame
 			std::byte frozenData[kDataEnd - kDataBegin]{};
 			RE::NiPoint3 sun0{};
 			RE::NiPoint3 pos0{};
@@ -114,6 +133,50 @@ namespace DovakarnShadows::FarCascadeCache
 			uint64_t frames = 0, refreshFrames = 0, reuseFrames = 0, skipped = 0, drawnStill = 0, drawnNew = 0, drawnOther = 0;
 			uint64_t reasons[kReasonCount]{};
 		};
+
+		// Scene events (any thread) -> the render thread.
+		std::atomic<bool> sceneChanged{ false };
+		std::atomic<bool> cachedRefGone{ false };
+		std::mutex cachedRefsLock;
+		std::vector<RE::FormID> cachedRefs;  // sorted; the references in the current cache
+		bool sinksAdded = false;
+
+		struct SceneSink final :
+			public RE::BSTEventSink<RE::TESObjectLoadedEvent>,
+			public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
+		{
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
+			{
+				if (a_event && !a_event->loaded) {
+					std::lock_guard lock{ cachedRefsLock };
+					if (std::binary_search(cachedRefs.begin(), cachedRefs.end(), a_event->formID))
+						cachedRefGone.store(true, std::memory_order_relaxed);
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
+			{
+				sceneChanged.store(true, std::memory_order_relaxed);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		SceneSink sceneSink;
+
+		void AddSinks()
+		{
+			if (sinksAdded)
+				return;
+			if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
+				holder->AddEventSink<RE::TESObjectLoadedEvent>(&sceneSink);
+				holder->AddEventSink<RE::TESCellAttachDetachEvent>(&sceneSink);
+				sinksAdded = true;
+			}
+		}
+
+		inline bool IsStill(CasterKind a_kind)
+		{
+			return a_kind == CasterKind::Static || a_kind == CasterKind::NoRef || (a_kind == CasterKind::Tree && settings.farCascadeCacheTrees);
+		}
 
 		State* state = nullptr;
 		double ticksPerSecond = 1;
@@ -153,13 +216,7 @@ namespace DovakarnShadows::FarCascadeCache
 				if (e.stamp != s.stamp) {
 					e.stamp = s.stamp;
 					e.geometry = a_geometry;
-					const auto& w = a_geometry->world;
-					e.translate[0] = w.translate.x;
-					e.translate[1] = w.translate.y;
-					e.translate[2] = w.translate.z;
-					e.rotateRow0[0] = w.rotate.entry[0][0];
-					e.rotateRow0[1] = w.rotate.entry[0][1];
-					e.rotateRow0[2] = w.rotate.entry[0][2];
+					std::memcpy(&e.world, &a_geometry->world, sizeof(RE::NiTransform));
 					++s.fill;
 					return true;
 				}
@@ -170,10 +227,7 @@ namespace DovakarnShadows::FarCascadeCache
 
 		inline bool Unmoved(const Entry& a_entry, const RE::BSGeometry* a_geometry)
 		{
-			const auto& w = a_geometry->world;
-			return a_entry.translate[0] == w.translate.x && a_entry.translate[1] == w.translate.y && a_entry.translate[2] == w.translate.z &&
-			       a_entry.rotateRow0[0] == w.rotate.entry[0][0] && a_entry.rotateRow0[1] == w.rotate.entry[0][1] &&
-			       a_entry.rotateRow0[2] == w.rotate.entry[0][2];
+			return std::memcmp(&a_entry.world, &a_geometry->world, sizeof(RE::NiTransform)) == 0;
 		}
 
 		// Half width in world units of an orthographic world-to-shadow matrix: its 3x3 part is S*R with
@@ -393,6 +447,7 @@ namespace DovakarnShadows::FarCascadeCache
 			if (!settings.farCascadeCache)
 				return;  // never turned on: nothing to keep
 			state = new State();
+			AddSinks();
 		}
 		auto& s = *state;
 		s.prepared = true;
@@ -423,8 +478,13 @@ namespace DovakarnShadows::FarCascadeCache
 		const RE::NiPoint3 pos = camera->world.translate;
 
 		uint32_t reason = kReasonCount;
+		const bool sceneDue = static_cast<double>(now - s.lastSceneRefreshTick) / ticksPerSecond >= kMinSecondsBetweenSceneRefreshes;
 		if (!s.valid)
 			reason = kFirst;
+		else if (sceneDue && cachedRefGone.load(std::memory_order_relaxed))
+			reason = kRefGone;
+		else if (sceneDue && sceneChanged.load(std::memory_order_relaxed))
+			reason = kScene;
 		else if (s.pendingRefresh && (s.pendingReason != kGrowth || static_cast<double>(now - s.lastGrowthRefreshTick) / ticksPerSecond >= kMinSecondsBetweenGrowthRefreshes))
 			reason = s.pendingReason;
 		else if (s.cascadeAtRefresh != a_cascade || FrustumChanged(camera, Margin()))
@@ -460,6 +520,12 @@ namespace DovakarnShadows::FarCascadeCache
 			s.reasons[reason]++;
 			if (reason == kGrowth)
 				s.lastGrowthRefreshTick = now;
+			if (reason == kScene || reason == kRefGone)
+				s.lastSceneRefreshTick = now;
+			// this refresh redraws everything there is now: earlier scene changes are covered
+			sceneChanged.store(false, std::memory_order_relaxed);
+			cachedRefGone.store(false, std::memory_order_relaxed);
+			s.refreshRefs.clear();
 			FreezeCamera(camera, Margin());
 			s.sun0 = sun;
 			s.pos0 = pos;
@@ -489,10 +555,34 @@ namespace DovakarnShadows::FarCascadeCache
 		state->targetsCaptured = false;
 		state->targetsOk = false;
 		const uint32_t count = a_light ? a_light->GetRuntimeData().shadowmapDescriptors.size() : 0;
-		if (count < 2 || a_cascade != count - 1)
+		if (count < 2 || a_cascade != count - 1) {
 			state->activeCascade = false;
-		else
-			state->activeCascade = true;
+			return;
+		}
+		state->activeCascade = true;
+		if (state->mode != Mode::Off && !a_light->GetRuntimeData().shadowmapDescriptors[a_cascade].clearRenderTarget) {
+			// The slice is not cleared before this cascade draws: the cache cannot stand in for it.
+			logger::warn("[Dovakarn shadows] far cascade cache off: the engine does not clear the far cascade's shadow map here");
+			state->disabled = true;
+			state->valid = false;
+			state->mode = Mode::Off;
+		}
+	}
+
+	void SettingsChanged()
+	{
+		if (state) {
+			// A refresh already decided this frame used the old settings: refresh again on the next frame.
+			state->pendingRefresh = true;
+			state->pendingReason = kFirst;
+		}
+	}
+
+	void OnAccumulateStart()
+	{
+		if (!state || !state->activeCascade || state->mode == Mode::Off || state->targetsCaptured)
+			return;
+		StartDrawing();
 	}
 
 	PassAction ActionFor(const RE::BSRenderPass* a_pass)
@@ -521,7 +611,7 @@ namespace DovakarnShadows::FarCascadeCache
 				return PassAction::Draw;
 			}
 			const auto kind = Classify(a_pass);
-			if (kind == CasterKind::Static || kind == CasterKind::Tree || kind == CasterKind::NoRef) {
+			if (IsStill(kind)) {
 				s.drawnNew++;
 				if (++s.newStill > std::max<uint32_t>(64, s.cachedCount / 5) && !s.pendingRefresh) {
 					s.pendingRefresh = true;
@@ -535,9 +625,12 @@ namespace DovakarnShadows::FarCascadeCache
 
 		// Refresh frame
 		const auto kind = Classify(a_pass);
-		if ((kind == CasterKind::Static || kind == CasterKind::Tree || kind == CasterKind::NoRef) && Insert(geometry)) {
+		if (IsStill(kind) && Insert(geometry)) {
 			s.cachedCount++;
 			s.drawnStill++;
+			if (kind != CasterKind::NoRef)
+				if (const auto* ref = geometry->GetUserData())
+					s.refreshRefs.push_back(ref->GetFormID());
 			return PassAction::DrawIntoCacheToo;
 		}
 		s.drawnOther++;
@@ -553,7 +646,20 @@ namespace DovakarnShadows::FarCascadeCache
 	void BindShadowTarget()
 	{
 		auto& s = *state;
-		globals::d3d::context->OMSetRenderTargets(s.savedNumRTV, s.savedRTV, s.savedDSV);
+		auto* context = globals::d3d::context;
+		// Our target was bound behind the engine's state tracking: if the draw rebound the engine's own target, the
+		// caster went into the shadow map and not the cache, so this cache would lose it. Turn the cache off.
+		ID3D11DepthStencilView* bound = nullptr;
+		context->OMGetRenderTargets(0, nullptr, &bound);
+		const bool ours = bound == s.cacheDSV.get();
+		if (bound)
+			bound->Release();
+		if (!ours && !s.disabled) {
+			logger::warn("[Dovakarn shadows] far cascade cache off: the engine changed the depth target during a draw into the cache");
+			s.disabled = true;
+			s.valid = false;
+		}
+		context->OMSetRenderTargets(s.savedNumRTV, s.savedRTV, s.savedDSV);
 	}
 
 	void EndCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
@@ -570,8 +676,22 @@ namespace DovakarnShadows::FarCascadeCache
 		if (!s.targetsCaptured)
 			StartDrawing();  // nothing was drawn through our hooks: the slice still needs its still casters (Reuse)
 
-		if (s.mode == Mode::Refresh && s.targetsOk) {
-			const auto& descriptor = a_light->GetRuntimeData().shadowmapDescriptors[a_cascade];
+		const auto& descriptor = a_light->GetRuntimeData().shadowmapDescriptors[a_cascade];
+		if (s.mode == Mode::Reuse && s.targetsOk && std::memcmp(&descriptor.lightTransform, &s.frozenLightTransform, sizeof(s.frozenLightTransform)) != 0) {
+			// The frozen camera did not hold (something set the camera after us): the cached image is for another view.
+			logger::warn("[Dovakarn shadows] far cascade cache off: the far cascade's world-to-shadow matrix changed on a reuse frame");
+			s.disabled = true;
+			s.valid = false;
+		}
+		if (s.mode == Mode::Refresh && s.targetsOk && !s.disabled) {
+			s.frozenLightTransform = descriptor.lightTransform;
+			std::sort(s.refreshRefs.begin(), s.refreshRefs.end());
+			s.refreshRefs.erase(std::unique(s.refreshRefs.begin(), s.refreshRefs.end()), s.refreshRefs.end());
+			{
+				std::lock_guard lock{ cachedRefsLock };
+				cachedRefs.swap(s.refreshRefs);
+			}
+			s.refreshRefs.clear();
 			s.halfSize = HalfSizeOf(descriptor.lightTransform);
 			const float grow = 1.0f + Margin();
 			if (s.vanillaHalfSize > 0 && std::fabs(s.halfSize / s.vanillaHalfSize - grow) > 0.05f * grow) {

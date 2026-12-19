@@ -25,6 +25,11 @@ namespace DovakarnShadows::FarCascadeCache
 	// runs once a frame, so the decision is always made again.
 	void Prepare(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, bool a_newFrame);
 	void BeginCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
+	// The shadow map render (AE 107604) has bound and cleared the slice and is about to draw: the cache is copied in here,
+	// before any pass of any of the pass draw's callers.
+	void OnAccumulateStart();
+	// The [Perf] file was re-read: rebuild the cache on the next frame.
+	void SettingsChanged();
 	void EndCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
 	PassAction ActionFor(const RE::BSRenderPass* a_pass);
 	void BindCacheTarget();
