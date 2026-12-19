@@ -94,6 +94,9 @@ Upscaling served, and a dynamic resolution option (2026-12-19, branch dovakarn/u
   later means the card is behind the CPU. When the card is behind most frames and the frame time is over the target
   (TargetFps, else Display Tweaks' FramerateLimit, else the screen's refresh rate), the scale steps down toward the
   target (at most 0.1 at a time, every half second); when the card is idle most frames for 3 s it steps up 0.05.
+  Each step down is checked 1.5 s later: a frame no faster than before means the processor, not the card, held it
+  back (seen 19/12 at Dovakarn's test spot: the scale swung 0.6-1.0 chasing a frame rate the processor could not
+  reach), so the step is undone and no step down is tried for 10 s, doubling up to 80 s while that keeps happening.
   Clamped to MinScale..MaxScale, in steps of 1/40. FSR's resources are sized for the full screen while it is on
   (src/Features/Upscaling/FidelityFX.cpp CreateFSRResources), so the scale can move without recreating them.
   [Upscale] keys in CommunityShaders_Dovakarn.ini: DynamicResolution=0, TargetFps=0, MinScale=0.5, MaxScale=1.0, Log=0.
@@ -140,3 +143,81 @@ default; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-1
 - With ShadowStats=1 the log also gets what the sun's caster cull starts from: the per-thread root lists it walks, the
   shapes under them (hidden, zero bound, outside the cull planes, casting shadows) and the culler's state and planes, to
   trace the sun casters a staff time change dropped (20/12).
+
+Upstream CPU work ported, and a live switch reload (2026-12-19, branch dovakarn/next: our 1.8.3 fork with dovakarn/perf,
+menus, contact-shadows, cache-keep, upscale and shadows merged). None changes the picture. Each new switch is in
+CommunityShaders_Dovakarn.ini [Perf] and is OFF when its key is missing (unlike the older four, which are on): a player
+gets one only once the launcher's Faster rendering row writes it, after it was measured better in our workshop.
+- ThirdRenderPassSite  (src/Features/LightLimitFix.cpp, Install)
+  BSBatchRenderer::RenderPassImmediately has three call sites in 1.6.1170, and CS 1.8.3 hooked two. The third
+  (Address Library 107673 + 0x1EE) now runs the same thunk, so its passes get the particle-light gate and the prefetches
+  too. Off: that site calls the engine function straight through, as before.
+- LightListSearchFix  (src/EngineFixes/LightListSearchFix.*, src/Utils/PointerSearch.h; ported from upstream 7626656c)
+  BSShaderPropertyLightData::AddLight (107777) walks the object's light list one entry at a time to see if the light is
+  already there. When the list's fence is -1 (no ordering to keep) the search is done with AVX2 (a scalar loop on CPUs
+  without it) and an already-present light returns at once, with no side effect, as the engine's own path does. The
+  function's first 45 bytes are compared with 1.6.1170's before the hook goes in; any other build is left alone.
+- LightAttachGate  (src/Features/LightLimitFix/LightAttach.*, LightAttachGate.h; ported from upstream 7610f9d3)
+  ShadowSceneNode::ProcessQueuedLights (106335 + 0x6E2) walks the scene every frame for each dynamic light to attach
+  it to the objects in its reach. The gate remembers each plain light's state (a 20-value signature) and skips the walk
+  while it has not changed, with a staggered full walk at least every 600 frames, and after every loading screen.
+  Shadow lights and menu 3D are never gated. Another plugin's hook on that call (Shadow Scene Node Crash Fix) stays
+  as the next link, so its guard still runs on every walk.
+- EmptyOverlayCull  (src/EngineFixes/EmptyOverlayCullFix.*; ported from upstream f7466f02)
+  RaceMenu's overlay slots (18 body/hand/feet/face slots on our setup) are meshes drawn with the default blank overlay
+  texture. They are now skipped at BSLightingShaderProperty's vtable 0x2A when the texture is RaceMenu's default
+  (sDefaultTexture from skee64.ini, else textures\actors\character\overlays\default.dds). Chains with True PBR's hook.
+- PixelShadersNoO3  (src/ShaderCache.cpp, CompilesWithoutO3 / GetDiskPath / CompileShader)
+  Lighting and Effect pixel shaders are compiled with D3DCOMPILE_SKIP_OPTIMIZATION instead of OPTIMIZATION_LEVEL3, into
+  their own cache files (suffix -noO3), so both kinds stay on disk. Not in dev mode, partial precision or avoid flow
+  control. A LiveReload flip drops the compiled Lighting and Effect shaders so they rebuild with the new flags.
+- SkinWetnessOncePerFrame  (src/Features/Skin.*)
+  Skin::GetWetness keeps each actor's wetness for the frame, so the fade runs once a frame and not once per pass. Only
+  matters with the Skin feature loaded (Dovakarn does not serve it).
+- LiveReload (debug, off)  (src/DovakarnPerf.h Poll, src/State.cpp Reset)
+  Every 30 frames the render thread looks at the file's write time and re-reads every section when it changed, so one
+  game run can flip a switch back and forth for an A/B. A [Debug] HairSpecularEnabled key, when present, turns Hair
+  Specular on or off the same way (measuring aid only).
+- Measured (RTX 4090, 7950X3D, 3440x1440, Dovakarn workshop, one game run per A/B, switch flipped every 8 s ABBA):
+  - each alone at the fixed test spot outside Whiterun at night (graphics-card bound): no FPS change beyond noise
+    (ThirdRenderPassSite +0.18 ms processor, LightListSearchFix noise, LightAttachGate -0.03 ms a frame, EmptyOverlayCull
+    none); PixelShadersNoO3 cost the graphics card +0.06 ms, so it stays off;
+  - the five processor ones together at Whiterun's gate at night (processor bound): 115.8 to 118.7 FPS, processor time
+    a frame -0.20 ms (standard error 0.11): promising, not proven. All stay off until a longer reading proves them.
+  - Hair Specular (not ours, served since this branch): graphics card +0.005 ms (standard error 0.016): free.
+
+Frame generation switches (2026-12-19, src/DovakarnFrameGen.h, src/Features/Upscaling.cpp FrameLimiter and
+ShouldUseFrameGenerationThisFrame). All off by default; [Upscale] in CommunityShaders_Dovakarn.ini, re-read with LiveReload.
+- FrameGenSkipLatencyWait=1: with frame generation on, the main thread no longer waits on the swap chain's latency object
+  after Present. FidelityFX's object fires only once the previous frame (generated and real) is on screen, so CPU work and
+  presentation ran one after the other. FidelityFX still holds the main thread until the previous interpolation is done.
+- FrameGenNoHalfRefreshCap=1: with frame generation on, the frame limiter no longer busy-waits real frames down to half
+  the refresh rate (50 real frames on a 100 Hz screen).
+- FrameGenOverride=-1/0/1 (measuring aid): turns frame generation off or on in a running game where the D3D12 proxy was
+  made at start.
+- No maximum-latency key: FidelityFX's frame interpolation swap chain honours SetMaximumFrameLatency only without
+  interpolation (FrameInterpolationSwapchainDX12.cpp, its Present against presentInterpolated).
+
+Grass collision without the whole-scene-graph walk (2026-12-20, branch dovakarn/cs-grass on top of dovakarn/next;
+src/Features/GrassCollision.cpp, namespace DovakarnGrass; switches in src/DovakarnPerf.h). Off by default; the same
+upload to the graphics card, so the same look. Findings: Dovakarn workspace local-tools/rea-findings/cs-grass-2026-12-20.md.
+- Why: GrassCollision::QueueCollisions runs on the main thread every frame. For each actor within 2048 units of the
+  camera it walked the actor's whole third-person scene graph (RE::BSVisit::TraverseScenegraphCollision, which also
+  copies its std::function at every node) to find the few nodes holding a collision object (the ragdoll bones), and for
+  each worked out the shape's radius again (two RTTI casts and six virtual projections). At Whiterun's gate with 40
+  characters that was 0.7 ms a frame, 180 of its 284 profile samples in the walk itself.
+- GrassCollisionCache=1: a full walk (same order) records the path from the actor's root to each node with a collision
+  object: each node's child slot, its children array capacity and non-empty count, and whether it held a collision
+  object. The following frames follow only that path through the live tree and read the collision objects there.
+  Nothing is held between frames except slot numbers and raw pointers used only as keys, so nothing is kept alive and
+  nothing freed is ever read. A full walk is done again every GrassCollisionRefreshFrames frames (default 8; a crowd's
+  first walks are spread over those frames), at once when the actor's root changes, and at once when anything on the
+  path differs (an empty slot, a children array resized or refilled, a collision object gone or new on the path). Only
+  a collision object attached off the path, under a node whose children did not change, waits for the next full walk.
+  Each shape's radius is kept with the collision object, rigid body, Havok body and shape it came from and worked out
+  again when any of them changes; the centre is read from the body every frame, as before. Actors no longer gathered
+  are forgotten; turning the switch or grass collision off forgets them all.
+- Measuring aids: LogGrassCollision=1 logs, every 600 frames, the function's main-thread time a frame, the shapes
+  uploaded, the actors, full walks (and those forced by a changed path), nodes visited on full and path walks.
+  GrassCollisionVerify=1 (with both of the others) also runs the full walk every frame, outside the timing, and counts
+  the frames whose upload differs from it.

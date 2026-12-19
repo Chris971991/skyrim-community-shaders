@@ -58,6 +58,13 @@ namespace DovakarnUpscale
 		float targetFps = 60.0f;
 		bool targetKnown = false;
 		uint32_t changes = 0;
+		// A step down is checked 1.5 s later: when the frame did not get faster the card was not what held it back (the
+		// processor was), so the step is undone and no step down is tried again for a while (10 s, doubling up to 80 s)
+		bool checking = false;
+		LARGE_INTEGER checkFrom{};
+		float checkScale = 1.0f, checkFrameMs = 0.0f;
+		LARGE_INTEGER holdUntil{};
+		double holdSeconds = 10.0;
 
 		double Seconds(const LARGE_INTEGER& a_from, const LARGE_INTEGER& a_to)
 		{
@@ -154,11 +161,29 @@ namespace DovakarnUpscale
 		if (active && frameMs > 0.0f && Seconds(lastChange, now) >= 0.5) {
 			const float targetMs = 1000.0f / targetFps;
 			float next = scale;
-			if (behind > 0.6f && frameMs > targetMs * 1.04f) {
+			bool startedCheck = false;
+			if (checking) {
+				if (Seconds(checkFrom, now) >= 1.5) {
+					checking = false;
+					if (frameMs > checkFrameMs * 0.97f) {
+						// No faster at the lower scale: the processor holds the frame back, so the picture goes back
+						next = checkScale;
+						holdUntil.QuadPart = now.QuadPart + LONGLONG(holdSeconds * double(qpf.QuadPart));
+						holdSeconds = std::min(holdSeconds * 2.0, 80.0);
+					} else {
+						holdSeconds = 10.0;
+					}
+				}
+			} else if (behind > 0.6f && frameMs > targetMs * 1.04f && now.QuadPart >= holdUntil.QuadPart) {
 				// The card holds the frame back: shrink by the pixels it needs (render time follows the pixel count), at
-				// most 0.1 a step
+				// most 0.1 a step, and check 1.5 s later that the step paid
 				next = std::max(scale * std::sqrt(targetMs / frameMs), scale - 0.1f);
 				lastDown = now;
+				checking = true;
+				checkFrom = now;
+				checkScale = scale;
+				checkFrameMs = frameMs;
+				startedCheck = true;
 			} else if (behind < 0.2f && Seconds(lastDown, now) >= 3.0) {
 				// The card waits for the processor: give it pixels back slowly
 				next = scale + 0.05f;
@@ -168,6 +193,8 @@ namespace DovakarnUpscale
 				scale = next;
 				lastChange = now;
 				changes++;
+			} else if (startedCheck) {
+				checking = false;  // the step rounded to nothing: nothing to check
 			}
 		}
 		DovakarnUpscaleScale = scale;

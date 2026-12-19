@@ -2,6 +2,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "HDRDisplay.h"
 #include "Hooks.h"
@@ -1145,14 +1146,18 @@ void Upscaling::FrameLimiter()
 	if (d3d12SwapChainActive) {
 		// Use frame latency waitable object if available for better frame pacing
 		HANDLE waitableObject = GetFrameLatencyWaitableObject();
+		const bool frameGeneration = ShouldUseFrameGenerationThisFrame();
 
 		// Wait for the next frame presentation slot
-		WaitForSingleObject(waitableObject, INFINITE);
+		// Dovakarn: [Upscale] FrameGenSkipLatencyWait=1 leaves the pacing to FidelityFX's present thread with frame generation on
+		if (!(frameGeneration && DovakarnFrameGen::settings.skipLatencyWait))
+			WaitForSingleObject(waitableObject, INFINITE);
 
-		if (settings.frameLimitMode) {
+		// Dovakarn: [Upscale] FrameGenNoHalfRefreshCap=1 drops the half-refresh busy-wait with frame generation on
+		if (settings.frameLimitMode && !(frameGeneration && DovakarnFrameGen::settings.noHalfRefreshCap)) {
 			static constexpr int64_t kNanosecondsPerSecond = 1000000000LL;
 			static constexpr double kFrameGenerationRateScale = 0.5;
-			const double frameRateScale = ShouldUseFrameGenerationThisFrame() ? kFrameGenerationRateScale : 1.0;
+			const double frameRateScale = frameGeneration ? kFrameGenerationRateScale : 1.0;
 			int64_t targetFrameTimeNS = int64_t(static_cast<double>(kNanosecondsPerSecond) / (refreshRate * frameRateScale));
 			int64_t targetFrameTicks = (targetFrameTimeNS * qpf.QuadPart) / kNanosecondsPerSecond;
 
@@ -1243,7 +1248,9 @@ bool Upscaling::ShouldUseFrameGenerationThisFrame() const
 	auto* ui = globals::game::ui;
 	auto* state = globals::state;
 	const bool menuOpen = (ui && ui->GameIsPaused()) || (state && state->IsMainOrLoadingMenuOpen(ui));
-	return IsFrameGenerationDx12PathActive() && settings.frameGenerationMode && (settings.frameGenerationAllowInMenus || !menuOpen);
+	// Dovakarn: [Upscale] FrameGenOverride 0/1 (measuring aid) turns it off or on where the proxy exists
+	const bool wanted = DovakarnFrameGen::settings.forced >= 0 ? DovakarnFrameGen::settings.forced == 1 : settings.frameGenerationMode != 0;
+	return IsFrameGenerationDx12PathActive() && wanted && (settings.frameGenerationAllowInMenus || !menuOpen);
 }
 
 bool Upscaling::IsUpscalingActive() const
