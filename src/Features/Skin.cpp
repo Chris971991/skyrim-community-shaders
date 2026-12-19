@@ -1,4 +1,6 @@
 #include "Skin.h"
+
+#include "DovakarnPerf.h"
 #include <DirectXTex.h>
 
 #include "Deferred.h"
@@ -348,6 +350,15 @@ float4 Skin::GetWetness(RE::BSGeometry* geometry)
 	float4 wetness = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	if (auto userData = geometry->GetUserData())
 		if (auto actor = userData->As<RE::Character>()) {
+			// Dovakarn: once per actor per frame. Besides the work (three actor-value reads, IsDead, IsInWater, a water
+			// height and two map lookups for each of the actor's 10 to 20 draws), the fade below then steps once a frame as
+			// WetFadeTime says, instead of once a draw (an actor drawn in 15 pieces dried 15 times faster).
+			const bool oncePerFrame = DovakarnPerf::settings.skinWetnessOncePerFrame;
+			const uint32_t frameNow = globals::state->frameCount;
+			if (oncePerFrame) {
+				if (auto done = wetnessThisFrame.find(actor->AsReference()->formID); done != wetnessThisFrame.end() && done->second.first == frameNow)
+					return done->second.second;
+			}
 			const float positionZ = actor->GetPositionZ();
 			wetness.z = positionZ;
 			if (settings.UseDynamicWetness && isDynamicWetnessAvailable) {
@@ -429,6 +440,12 @@ float4 Skin::GetWetness(RE::BSGeometry* geometry)
 				}
 			} else {
 				actorWetnessMap.emplace(actorFormID, wetness);
+			}
+
+			if (oncePerFrame) {
+				if (wetnessThisFrame.size() > 1024)
+					wetnessThisFrame.clear();
+				wetnessThisFrame[actorFormID] = { frameNow, wetness };
 			}
 		}
 	return wetness;

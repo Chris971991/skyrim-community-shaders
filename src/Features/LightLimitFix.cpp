@@ -10,6 +10,7 @@
 #include "Utils/ExternalEmittance.h"
 
 #include "DovakarnPerf.h"
+#include "LightLimitFix/LightAttach.h"
 #include "DovakarnShadows.h"
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowStats.h"
@@ -383,6 +384,7 @@ void LightLimitFix::PostPostLoad()
 {
 	particleLightConfigs.Load();
 	Hooks::Install();
+	LightAttach::Install();  // Dovakarn: from upstream #3032, switch [Perf] LightAttachGate
 }
 
 void LightLimitFix::DataLoaded()
@@ -1017,6 +1019,12 @@ namespace
 	}
 }
 
+namespace
+{
+	// Dovakarn: true on AE, where RenderPass1 sits on the call site 1.8.3 never hooked (see Install)
+	bool renderPass1IsNewSite = false;
+}
+
 template <int N>
 void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 {
@@ -1034,6 +1042,12 @@ void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::B
 			break;
 		default:
 			break;
+		}
+	}
+	if constexpr (N == 1) {
+		if (renderPass1IsNewSite && !DovakarnPerf::settings.thirdRenderPassSite) {
+			func(a_pass, a_technique, a_alphaTest, a_renderFlags);
+			return;
 		}
 	}
 	if (a_pass && DovakarnPerf::settings.prefetchPassObjects)
@@ -1063,10 +1077,15 @@ void LightLimitFix::Hooks::Install()
 	stl::write_thunk_call<ValidLight2>(REL::RelocationID(100997, 107784).address() + REL::Relocate(0x139, 0x12A));
 	stl::write_thunk_call<ValidLight3>(REL::RelocationID(101296, 108283).address() + REL::Relocate(0xB7, 0x7E));
 
-	stl::write_thunk_call<RenderPass1>(REL::RelocationID(100877, 107667).address() + REL::Relocate(0x1E5, 0xED));
+	// Dovakarn (from upstream #2746): on AE the batch renderer calls RenderPassImmediately (AE id 107644) from three
+	// places, 107673 +0x1EE (SE 100877's twin), 107642 +0x28F and 107667 +0xED (SE 100871's twin). 1.8.3 hooked only the
+	// last two on AE, so passes drawn through the first never had their particle lights checked or their objects
+	// prefetched. Checked on 1.6.1170 (all three are E8 calls to 0x1414f3dc0). The new site's thunk passes straight
+	// through while [Perf] ThirdRenderPassSite=0.
+	stl::write_thunk_call<RenderPass1>(REL::RelocationID(100877, 107673).address() + REL::Relocate(0x1E5, 0x1EE));
 	stl::write_thunk_call<RenderPass2>(REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
-	if (REL::Module::IsSE())
-		stl::write_thunk_call<RenderPass3>(REL::RelocationID(100871, 107661).address() + 0xEE);
+	stl::write_thunk_call<RenderPass3>(REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+	renderPass1IsNewSite = REL::Module::IsAE();
 	stl::detour_thunk<BSGeometry_Destroy>(REL::RelocationID(69535, 70936));
 
 	logger::info("[LLF] Installed hooks");

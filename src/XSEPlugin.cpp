@@ -1,5 +1,6 @@
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "DovakarnUpscale.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -55,11 +56,13 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	InitializeLog();
 	logger::info("Loaded {} {}", Plugin::NAME, Plugin::VERSION.string());
 	DovakarnPerf::Load();
-	logger::info("[Dovakarn] ParticleLightShaderGate={} PrefetchNextPass={} ProfilerOnlyWhenVisible={} PrefetchPassObjects={} LogParticleLights={}",
-		DovakarnPerf::settings.particleLightShaderGate, DovakarnPerf::settings.prefetchNextPass, DovakarnPerf::settings.profilerOnlyWhenVisible,
-		DovakarnPerf::settings.prefetchPassObjects, DovakarnPerf::settings.logParticleLights);
+	logger::info("[Dovakarn] {}", DovakarnPerf::Describe(DovakarnPerf::settings));
+	DovakarnUpscale::Load();
+	logger::info("[Dovakarn] Upscale: DynamicResolution={} TargetFps={} MinScale={:.2f} MaxScale={:.2f} Log={}",
+		DovakarnUpscale::settings.dynamicResolution, DovakarnUpscale::settings.targetFps, DovakarnUpscale::settings.minScale,
+		DovakarnUpscale::settings.maxScale, DovakarnUpscale::settings.log);
 	SKSE::Init(a_skse);
-	SKSE::AllocTrampoline(1 << 10);
+	SKSE::AllocTrampoline(1 << 11);
 	return Load();
 }
 
@@ -102,6 +105,14 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Now validate disk cache after features have had a chance to modify their state
 				shaderCache->ValidateDiskCache();
+
+				// Dovakarn: record what this cache is built for now, not only once the whole build has finished
+				// (kDataLoaded). Without it a start closed or crashed during a full build left no Info.ini, and the next
+				// start deleted everything that start had compiled and began again from nothing: on a slower PC, a build
+				// at every launch. Every feature's state is final here (features disable themselves in PostPostLoad,
+				// above); the kDataLoaded write stays.
+				if (shaderCache->IsDiskCache())
+					shaderCache->WriteDiskCacheInfo();
 
 				if (shaderCache->UseFileWatcher())
 					shaderCache->StartFileWatcher();

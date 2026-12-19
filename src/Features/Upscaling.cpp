@@ -2,6 +2,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "DovakarnUpscale.h"
 #include "HDRDisplay.h"
 #include "Hooks.h"
 #include "State.h"
@@ -911,6 +912,10 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA) {
 		float resolutionScaleBase = 1.0f / ffxFsr3GetUpscaleRatioFromQualityMode((FfxFsr3QualityMode)settings.qualityMode);
 
+		// Dovakarn: with dynamic resolution on, the render scale follows the graphics card (DovakarnUpscale.h)
+		if (DovakarnUpscale::DynamicInUse(upscaleMethod == UpscaleMethod::kFSR))
+			resolutionScaleBase = DovakarnUpscale::DynamicScale();
+
 		auto renderWidth = static_cast<int>(screenWidth * resolutionScaleBase);
 		auto renderHeight = static_cast<int>(screenHeight * resolutionScaleBase);
 
@@ -1654,8 +1659,36 @@ void Upscaling::ApplySharpening()
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 }
 
+// Dovakarn: the in-run A/B test switch (DovakarnUpscaleOverride, DovakarnUpscale.h) puts the method and quality mode it
+// names in place of the settings' own for as long as it is set, and puts them back when it returns to -1
+static void ApplyDovakarnOverride(Upscaling::Settings& a_settings)
+{
+	static bool saved = false;
+	static Upscaling::Settings original{};
+	const int o = DovakarnUpscaleOverride;
+	const bool known = o == 0 || (o >= 1 && o <= 4) || o == 10;
+	if (!known) {
+		if (saved) {
+			a_settings.upscaleMethod = original.upscaleMethod;
+			a_settings.upscaleMethodNoDLSS = original.upscaleMethodNoDLSS;
+			a_settings.qualityMode = original.qualityMode;
+			saved = false;
+		}
+		return;
+	}
+	if (!saved) {
+		original = a_settings;
+		saved = true;
+	}
+	const auto method = (uint)(o == 0 ? Upscaling::UpscaleMethod::kTAA : Upscaling::UpscaleMethod::kFSR);
+	a_settings.upscaleMethod = method;
+	a_settings.upscaleMethodNoDLSS = method;
+	a_settings.qualityMode = (o >= 1 && o <= 4) ? (uint)o : original.qualityMode;
+}
+
 void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 {
+	ApplyDovakarnOverride(globals::features::upscaling.settings);
 	globals::features::upscaling.ConfigureTAA();
 	func(a_state);
 	globals::features::upscaling.ConfigureUpscaling(a_state);
@@ -1663,6 +1696,10 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 
 void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 {
+	// Dovakarn: the scene's GPU work is all submitted here; the dynamic resolution controller samples the card
+	DovakarnUpscale::OnSceneSubmitted(globals::d3d::device, globals::d3d::context, globals::features::upscaling.refreshRate,
+		globals::features::upscaling.GetUpscaleMethod() == UpscaleMethod::kFSR);
+
 	globals::features::upscaling.PostDisplay();
 
 	// For non-Frame Gen HDR: redirect kFRAMEBUFFER.RTV to UI texture before vanilla UI renders

@@ -1,3 +1,4 @@
+#include "DovakarnPerf.h"
 #include "ShaderCache.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
@@ -1283,10 +1284,23 @@ namespace SIE
 			mapBufferConsts("PerGeometry", bufferSizes[2]);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass)
+		// Dovakarn: Lighting and Effect pixel shaders compiled without FXC /O3 (PixelShadersNoO3) are kept in their own
+		// cache files, so turning the switch either way never loads a shader built with the other flags, and each way's
+		// files stay for the next time
+		bool CompilesWithoutO3(RE::BSShader::Type a_type, ShaderClass a_class)
+		{
+			return DovakarnPerf::settings.pixelShadersNoO3 && a_class == ShaderClass::Pixel &&
+			       (a_type == RE::BSShader::Type::Lighting || a_type == RE::BSShader::Type::Effect) && !globals::state->IsDeveloperMode() &&
+			       !globals::state->enablePartialPrecision.load(std::memory_order_relaxed) &&
+			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
+		}
+
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
-			const std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			if (a_withoutO3)
+				suffix += L"-noO3";
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -1357,9 +1371,10 @@ namespace SIE
 			}
 
 			const auto type = shader.shaderType.get();
+			const bool withoutO3 = CompilesWithoutO3(type, shaderClass);  // Dovakarn: read once, for the file and the flags
 
 			// check diskcache
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass);
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3);
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {
@@ -1452,6 +1467,11 @@ namespace SIE
 			if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed)) {
 				flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
 			}
+			if (withoutO3) {
+				// Dovakarn (upstream #3196, #3380): FXC /O3 makes Lighting and Effect pixel shaders 3-4x slower to compile and
+				// their Lighting GPU time 6-13% longer (it flattens branches the driver would keep); the driver optimises the DXBC
+				flags = (flags & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
+			}
 			if (useDiskCache) {
 				flags |= D3DCOMPILE_SKIP_VALIDATION;
 			}
@@ -1535,9 +1555,15 @@ namespace SIE
 					}
 				}
 
-				const HRESULT saveResult = D3DWriteBlobToFile(shaderBlob, diskPath.c_str(), true);
-				if (FAILED(saveResult)) {
+				// Dovakarn: written beside it first and moved into place whole, so a game closed or crashed mid-write never
+				// leaves a torn file that the next start would load (Info.ini is written at the start of a build now, so
+				// a build that stops part way keeps what it finished)
+				const std::wstring tempPath = diskPath + L".tmp";
+				const HRESULT saveResult = D3DWriteBlobToFile(shaderBlob, tempPath.c_str(), true);
+				if (FAILED(saveResult) || !MoveFileExW(tempPath.c_str(), diskPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
 					logger::error("Failed to save shader to {}", Util::WStringToString(diskPath));
+					std::error_code ec;
+					std::filesystem::remove(tempPath, ec);
 				} else {
 					logger::debug("Saved shader to {}", Util::WStringToString(diskPath));
 				}
@@ -2418,6 +2444,18 @@ namespace SIE
 
 		if (valid) {
 			logger::info("Using disk cache");
+			// Dovakarn: a start killed while saving a shader leaves its side file (see the save in CompileShader); the
+			// cache file itself is either the old one or the whole new one
+			std::error_code ec;
+			std::vector<std::filesystem::path> leftovers;
+			for (auto it = std::filesystem::recursive_directory_iterator(L"Data/ShaderCache", ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+				if (it->is_regular_file(ec) && it->path().extension() == L".tmp")
+					leftovers.push_back(it->path());
+			}
+			for (const auto& file : leftovers)
+				std::filesystem::remove(file, ec);
+			if (!leftovers.empty())
+				logger::info("Removed {} unfinished shader cache files", leftovers.size());
 		} else {
 			DeleteDiskCache();
 		}
@@ -2425,11 +2463,18 @@ namespace SIE
 
 	void ShaderCache::WriteDiskCacheInfo()
 	{
+		// Dovakarn: also written at the start of a build (XSEPlugin.cpp kPostPostLoad), when the folder may just have been
+		// deleted
+		std::error_code ec;
+		std::filesystem::create_directories(L"Data/ShaderCache", ec);
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		ini.SetValue("Cache", "PluginVersion", Plugin::VERSION.string().c_str());
 		globals::state->WriteDiskCacheInfo(ini);
-		ini.SaveFile(L"Data\\ShaderCache\\Info.ini");
+		if (ini.SaveFile(L"Data\\ShaderCache\\Info.ini") < 0) {
+			logger::error("Failed to save disk cache info");
+			return;
+		}
 		logger::info("Saved disk cache info (plugin version: {})", Plugin::VERSION.string());
 	}
 

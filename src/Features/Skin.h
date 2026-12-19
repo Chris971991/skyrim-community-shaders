@@ -125,6 +125,9 @@ struct Skin : Feature
 	eastl::unique_ptr<Texture2D> texSkinDetail = nullptr;
 	std::unordered_map<uint32_t, ExtraTextures> skinExtraTextures;
 	std::unordered_map<uint32_t, float4> actorWetnessMap;  // keyed by actor formID
+	// Dovakarn: each actor's wetness worked out once a frame ([Perf] SkinWetnessOncePerFrame): frame number and result,
+	// keyed by actor formID. GetWetness runs for every Lighting draw, 10 to 20 per actor, and its fade stepped once per draw.
+	std::unordered_map<uint32_t, std::pair<uint32_t, float4>> wetnessThisFrame;
 
 	/** @brief Packs current skin settings into a GPU constant buffer data structure. */
 	SkinData GetCommonBufferData();
