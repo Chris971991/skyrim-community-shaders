@@ -126,8 +126,125 @@ namespace DovakarnShadows
 				m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
 		}
 
+		// What the sun's caster cull starts from, for the time-change drop (a staff time change left 13-43 passes until a
+		// cell reload, 20/12). Engine layout (1.6.1170, Ghidra 108492/107132/76553/108496):
+		//   415016 job-thread count; 415017 per-thread root lists (BSTArray, 0x18 each) that both the sun cull and the
+		//   main cull walk; light +0x47 cull mode bit (mode 3 + bit), +0x580 cullers (one per thread), +0x590 count;
+		//   culler +0x3C NiFrustumPlanes (planes, active mask +0x9C), +0xAC custom planes (mask +0x10C), +0x11C..+0x11F
+		//   flags, +0x30198 cull mode, +0x301A0 compound frustum. NiAVObject +0xE4 world bound centre, +0xF0 radius,
+		//   +0xF4 flags.
+		struct CullWalk
+		{
+			const float* planes = nullptr;  // 6 planes of (normal, constant)
+			uint32_t mask = 0;
+			uint64_t nodes = 0, shapes = 0, hidden = 0, zeroRadius = 0, outside = 0, castFlag = 0, castInside = 0, flag12 = 0, flag20 = 0;
+		};
+
+		bool InsidePlanes(const CullWalk& a_walk, const float* a_center, float a_radius)
+		{
+			if (!a_walk.planes || !a_walk.mask)
+				return true;
+			for (uint32_t p = 0; p < 6; ++p) {
+				if (!(a_walk.mask & (1u << p)))
+					continue;
+				const float* pl = a_walk.planes + p * 4;
+				if (pl[0] * a_center[0] + pl[1] * a_center[1] + pl[2] * a_center[2] - pl[3] <= -a_radius)
+					return false;
+			}
+			return true;
+		}
+
+		void Walk(CullWalk& a_walk, RE::NiAVObject* a_object, uint32_t a_depth)
+		{
+			if (!a_object || a_depth > 24 || a_walk.nodes + a_walk.shapes > 400000)
+				return;
+			const auto flags = At<uint32_t>(a_object, 0xF4);
+			if (flags & 1) {
+				++a_walk.hidden;
+				return;
+			}
+			if (flags & (1u << 12))
+				++a_walk.flag12;
+			if (flags & (1u << 20))
+				++a_walk.flag20;
+			const float* center = &At<float>(a_object, 0xE4);
+			const float radius = At<float>(a_object, 0xF0);
+			if (auto* geometry = a_object->AsGeometry()) {
+				++a_walk.shapes;
+				if (radius == 0.0f)
+					++a_walk.zeroRadius;
+				const bool inside = InsidePlanes(a_walk, center, radius);
+				if (!inside)
+					++a_walk.outside;
+				auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get();
+				if (property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kCastShadows)) {
+					++a_walk.castFlag;
+					if (inside)
+						++a_walk.castInside;
+				}
+				return;
+			}
+			if (auto* node = a_object->AsNode()) {
+				++a_walk.nodes;
+				for (auto& child : node->GetChildren())
+					Walk(a_walk, child.get(), a_depth + 1);
+			}
+		}
+
+		void LogCullInput(RE::BSShadowDirectionalLight* a_light)
+		{
+			static REL::Relocation<uint32_t*> threadCount{ REL::ID(415016) };
+			static REL::Relocation<std::byte*> rootLists{ REL::ID(415017) };
+			auto** cullers = At<std::byte**>(a_light, 0x580);
+			const uint32_t cullerCount = At<uint32_t>(a_light, 0x590);
+			std::byte* culler = (cullers && cullerCount) ? cullers[0] : nullptr;
+			const uint32_t lists = std::min<uint32_t>(*threadCount, 64);
+			uint64_t roots = 0, rootsInside = 0, rootsZero = 0;
+			CullWalk walk;
+			if (culler) {
+				walk.planes = &At<float>(culler, 0xAC);
+				walk.mask = At<uint32_t>(culler, 0x10C);
+			}
+			for (uint32_t i = 0; i < lists; ++i) {
+				auto* list = rootLists.get() + i * 0x18;
+				auto** data = At<RE::NiAVObject**>(list, 0x00);
+				const uint32_t size = At<uint32_t>(list, 0x10);
+				for (uint32_t j = 0; data && j < size && j < 100000; ++j) {
+					auto* root = data[j];
+					if (!root)
+						continue;
+					++roots;
+					const float radius = At<float>(root, 0xF0);
+					if (radius == 0.0f)
+						++rootsZero;
+					if (InsidePlanes(walk, &At<float>(root, 0xE4), radius))
+						++rootsInside;
+					Walk(walk, root, 0);
+				}
+			}
+			logger::info("[Dovakarn shadows] sun cull input: light mode bit {} flag558 {} cullers {} sunUpdate {:.3f} moved {}; "
+						 "culler mode {} compound {} active {:#x} custom mask {:#x}/{:#x} flags {} {} {} {}; lists {} roots {} (inside custom planes {}, radius 0 {}); "
+						 "under them nodes {} shapes {} hidden {} radius-0 shapes {} shapes outside {} cast-shadow shapes {} (inside {}) flag12 {} flag20 {}",
+				At<uint8_t>(a_light, 0x47), At<uint8_t>(a_light, 0x558), cullerCount, At<float>(a_light, 0x5B0), At<uint32_t>(a_light, 0x5B4),
+				culler ? At<uint32_t>(culler, 0x30198) : 0, static_cast<const void*>(culler ? At<void*>(culler, 0x301A0) : nullptr),
+				culler ? At<uint32_t>(culler, 0x9C) : 0, culler ? At<uint32_t>(culler, 0x10C) : 0, culler ? At<uint32_t>(culler, 0x110) : 0,
+				culler ? At<uint8_t>(culler, 0x11C) : 0, culler ? At<uint8_t>(culler, 0x11D) : 0, culler ? At<uint8_t>(culler, 0x11E) : 0, culler ? At<uint8_t>(culler, 0x11F) : 0,
+				lists, roots, rootsInside, rootsZero,
+				walk.nodes, walk.shapes, walk.hidden, walk.zeroRadius, walk.outside, walk.castFlag, walk.castInside, walk.flag12, walk.flag20);
+			if (culler) {
+				const float* p = &At<float>(culler, 0xAC);
+				const float* q = &At<float>(culler, 0x3C);
+				logger::info("[Dovakarn shadows] sun cull planes: custom ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) "
+							 "({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}); camera planes ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) "
+							 "({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f}) ({:.3f} {:.3f} {:.3f} {:.0f})",
+					p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23],
+					q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[13], q[14], q[15], q[16], q[17], q[18], q[19], q[20], q[21], q[22], q[23]);
+			}
+		}
+
 		void LogAndReset(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascades)
 		{
+			LogCullInput(a_light);
 			for (uint32_t c = 0; c < a_cascades && c < kMaxCascades; ++c) {
 				auto& s = sums[c];
 				if (s.frames == 0)
