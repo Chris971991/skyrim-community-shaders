@@ -1555,9 +1555,15 @@ namespace SIE
 					}
 				}
 
-				const HRESULT saveResult = D3DWriteBlobToFile(shaderBlob, diskPath.c_str(), true);
-				if (FAILED(saveResult)) {
+				// Dovakarn: written beside it first and moved into place whole, so a game closed or crashed mid-write never
+				// leaves a torn file that the next start would load (Info.ini is written at the start of a build now, so
+				// a build that stops part way keeps what it finished)
+				const std::wstring tempPath = diskPath + L".tmp";
+				const HRESULT saveResult = D3DWriteBlobToFile(shaderBlob, tempPath.c_str(), true);
+				if (FAILED(saveResult) || !MoveFileExW(tempPath.c_str(), diskPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
 					logger::error("Failed to save shader to {}", Util::WStringToString(diskPath));
+					std::error_code ec;
+					std::filesystem::remove(tempPath, ec);
 				} else {
 					logger::debug("Saved shader to {}", Util::WStringToString(diskPath));
 				}
@@ -2438,6 +2444,18 @@ namespace SIE
 
 		if (valid) {
 			logger::info("Using disk cache");
+			// Dovakarn: a start killed while saving a shader leaves its side file (see the save in CompileShader); the
+			// cache file itself is either the old one or the whole new one
+			std::error_code ec;
+			std::vector<std::filesystem::path> leftovers;
+			for (auto it = std::filesystem::recursive_directory_iterator(L"Data/ShaderCache", ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+				if (it->is_regular_file(ec) && it->path().extension() == L".tmp")
+					leftovers.push_back(it->path());
+			}
+			for (const auto& file : leftovers)
+				std::filesystem::remove(file, ec);
+			if (!leftovers.empty())
+				logger::info("Removed {} unfinished shader cache files", leftovers.size());
 		} else {
 			DeleteDiskCache();
 		}
@@ -2445,11 +2463,18 @@ namespace SIE
 
 	void ShaderCache::WriteDiskCacheInfo()
 	{
+		// Dovakarn: also written at the start of a build (XSEPlugin.cpp kPostPostLoad), when the folder may just have been
+		// deleted
+		std::error_code ec;
+		std::filesystem::create_directories(L"Data/ShaderCache", ec);
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		ini.SetValue("Cache", "PluginVersion", Plugin::VERSION.string().c_str());
 		globals::state->WriteDiskCacheInfo(ini);
-		ini.SaveFile(L"Data\\ShaderCache\\Info.ini");
+		if (ini.SaveFile(L"Data\\ShaderCache\\Info.ini") < 0) {
+			logger::error("Failed to save disk cache info");
+			return;
+		}
 		logger::info("Saved disk cache info (plugin version: {})", Plugin::VERSION.string());
 	}
 

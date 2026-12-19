@@ -67,3 +67,16 @@ across far hillsides, under and beside trees, that no shadow map draws.
 - Measured at Dovakarn's test spot outside Whiterun (RTX 4090, 3440x1440, Ultra, noon): the far hillside smears gone
   with Contact shadows High and On, the near contact shadows under a cart and in a barn's openings unchanged, graphics
   card busy time a frame 8.46-8.47 ms with the fade against 8.46-8.53 ms without (unchanged).
+
+The shader cache survives a build that stops part way (2026-12-19, branch dovakarn/cache-keep on top of
+dovakarn/contact-shadows). Reported: Community Shaders rebuilding every shader at every launch on one player's PC.
+- Why, from the source: Info.ini (what the cache was built for) was written only at kDataLoaded once the whole build
+  had finished, and a start that finds no Info.ini deletes all of Data/ShaderCache (ValidateDiskCache). So a start that
+  was closed or crashed during a full build (several minutes on a slower PC: after an update, a new feature, the first
+  start with Community Shaders on) left no Info.ini, and the next start threw away everything it had compiled and began
+  again from nothing. A player who never sits through the whole build in one go rebuilds at every launch.
+- Fix: Info.ini is also written in kPostPostLoad, right after the cache is validated (or deleted) and every feature's
+  state is final (src/XSEPlugin.cpp), creating the folder first (ShaderCache::WriteDiskCacheInfo). Each compiled shader
+  is written to <file>.tmp and moved into place whole (MoveFileExW), so a kill mid-write never leaves a torn cache file
+  that a later start would load; a valid cache drops leftover .tmp files (ValidateDiskCache). Nothing else changes: the
+  same files, the same checks, the kDataLoaded write stays.
