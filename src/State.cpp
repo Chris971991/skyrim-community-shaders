@@ -6,6 +6,7 @@
 
 #include "Deferred.h"
 #include "DovakarnPerf.h"
+#include "DovakarnUpscale.h"
 #include "FeatureIssues.h"
 #include "Profiler.h"
 #include "Features/CSEditor.h"
@@ -225,6 +226,7 @@ void State::Reset()
 	// Dovakarn: LiveReload (debug) re-reads the switches file when it changes, for an A/B inside one game run
 	if (DovakarnPerf::Settings before{}; DovakarnPerf::Poll(before)) {
 		logger::info("[Dovakarn] switches file read again: {}", DovakarnPerf::Describe(DovakarnPerf::settings));
+		DovakarnUpscale::Load();  // cs-upscale's [Upscale] section (FSR sizing changes at the next FSR context creation)
 		if (before.pixelShadersNoO3 != DovakarnPerf::settings.pixelShadersNoO3) {
 			// The compiled Lighting and Effect shaders were built with the other flags: drop them, so they come back from
 			// the disk cache file of the new flags (or are compiled into it)

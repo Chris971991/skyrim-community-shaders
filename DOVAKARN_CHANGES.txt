@@ -80,3 +80,23 @@ dovakarn/contact-shadows). Reported: Community Shaders rebuilding every shader a
   is written to <file>.tmp and moved into place whole (MoveFileExW), so a kill mid-write never leaves a torn cache file
   that a later start would load; a valid cache drops leftover .tmp files (ValidateDiskCache). Nothing else changes: the
   same files, the same checks, the kDataLoaded write stays.
+
+Upscaling served, and a dynamic resolution option (2026-12-19, branch dovakarn/upscale on top of dovakarn/contact-shadows).
+- Upscaling (FSR 3.1, already compiled into the DLL from AMD's MIT FidelityFX SDK) is now one of the features Dovakarn
+  serves: Shaders\Features\Upscaling.ini and the Upscaling shader folder, without the Streamline (NVIDIA DLSS) and
+  FidelityFX (frame generation) DLL folders (tools/dovakarn-features.ps1 skips them). Without Streamline the feature
+  offers TAA and FSR only (upscaleMethodNoDLSS). Dropping NVIDIA's Streamline files into Upscaling\Streamline later
+  turns DLSS on with no code change.
+- Dynamic resolution (off by default): src/DovakarnUpscale.h/.cpp. While FSR is the method, ConfigureUpscaling
+  (src/Features/Upscaling.cpp) takes the render scale from DovakarnUpscale::DynamicScale() instead of the quality
+  mode's fixed one. The scale is steered from the graphics card's own lag: a ring of four D3D11 event queries, one
+  issued each frame when the 3D scene is done (MenuManagerDrawInterfaceStartHook); a query still pending one frame
+  later means the card is behind the CPU. When the card is behind most frames and the frame time is over the target
+  (TargetFps, else Display Tweaks' FramerateLimit, else the screen's refresh rate), the scale steps down toward the
+  target (at most 0.1 at a time, every half second); when the card is idle most frames for 3 s it steps up 0.05.
+  Clamped to MinScale..MaxScale, in steps of 1/40. FSR's resources are sized for the full screen while it is on
+  (src/Features/Upscaling/FidelityFX.cpp CreateFSRResources), so the scale can move without recreating them.
+  [Upscale] keys in CommunityShaders_Dovakarn.ini: DynamicResolution=0, TargetFps=0, MinScale=0.5, MaxScale=1.0, Log=0.
+- Measuring aid: exported variables DovakarnUpscaleOverride (-1 none, 0 TAA, 1-4 FSR at that quality mode, 10 FSR
+  with dynamic resolution) and DovakarnUpscaleScale / Behind / FrameMs (read only), so a tool can flip the mode in a
+  running game for a same-run A/B (applied at the start of Main_UpdateJitter; -1 restores the player's setting).
