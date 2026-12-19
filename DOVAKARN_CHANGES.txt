@@ -185,3 +185,27 @@ ShouldUseFrameGenerationThisFrame). All off by default; [Upscale] in CommunitySh
   made at start.
 - No maximum-latency key: FidelityFX's frame interpolation swap chain honours SetMaximumFrameLatency only without
   interpolation (FrameInterpolationSwapchainDX12.cpp, its Present against presentInterpolated).
+
+Grass collision without the whole-scene-graph walk (2026-12-20, branch dovakarn/cs-grass on top of dovakarn/next;
+src/Features/GrassCollision.cpp, namespace DovakarnGrass; switches in src/DovakarnPerf.h). Off by default; the same
+upload to the graphics card, so the same look. Findings: Dovakarn workspace local-tools/rea-findings/cs-grass-2026-12-20.md.
+- Why: GrassCollision::QueueCollisions runs on the main thread every frame. For each actor within 2048 units of the
+  camera it walked the actor's whole third-person scene graph (RE::BSVisit::TraverseScenegraphCollision, which also
+  copies its std::function at every node) to find the few nodes holding a collision object (the ragdoll bones), and for
+  each worked out the shape's radius again (two RTTI casts and six virtual projections). At Whiterun's gate with 40
+  characters that was 0.7 ms a frame, 180 of its 284 profile samples in the walk itself.
+- GrassCollisionCache=1: a full walk (same order) records the path from the actor's root to each node with a collision
+  object: each node's child slot, its children array capacity and non-empty count, and whether it held a collision
+  object. The following frames follow only that path through the live tree and read the collision objects there.
+  Nothing is held between frames except slot numbers and raw pointers used only as keys, so nothing is kept alive and
+  nothing freed is ever read. A full walk is done again every GrassCollisionRefreshFrames frames (default 8; a crowd's
+  first walks are spread over those frames), at once when the actor's root changes, and at once when anything on the
+  path differs (an empty slot, a children array resized or refilled, a collision object gone or new on the path). Only
+  a collision object attached off the path, under a node whose children did not change, waits for the next full walk.
+  Each shape's radius is kept with the collision object, rigid body, Havok body and shape it came from and worked out
+  again when any of them changes; the centre is read from the body every frame, as before. Actors no longer gathered
+  are forgotten; turning the switch or grass collision off forgets them all.
+- Measuring aids: LogGrassCollision=1 logs, every 600 frames, the function's main-thread time a frame, the shapes
+  uploaded, the actors, full walks (and those forced by a changed path), nodes visited on full and path walks.
+  GrassCollisionVerify=1 (with both of the others) also runs the full walk every frame, outside the timing, and counts
+  the frames whose upload differs from it.

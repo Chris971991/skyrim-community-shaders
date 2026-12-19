@@ -1,7 +1,7 @@
 #pragma once
 
 // Dovakarn fork of Community Shaders 1.8.3 (GPL-3.0): performance switches.
-// Modified by the Dovakarn team, 2026-10-18 and 2026-12-19. Every change in this fork is listed in DOVAKARN_CHANGES.txt.
+// Modified by the Dovakarn team, 2026-10-18, 2026-12-19 and 2026-12-20. Every change in this fork is listed in DOVAKARN_CHANGES.txt.
 //
 // Each change can be turned off without a rebuild, for A/B measuring or if a problem shows up:
 //   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini
@@ -16,7 +16,14 @@
 //   EmptyOverlayCull=0          ; draw nothing for RaceMenu overlay slots still on the transparent default (upstream #3050)
 //   PixelShadersNoO3=0          ; compile Lighting and Effect pixel shaders without FXC /O3 (upstream #3196, #3380)
 //   SkinWetnessOncePerFrame=0   ; Skin feature: work out each actor's wetness once a frame, not once a draw
+//   GrassCollisionCache=0       ; grass collision: walk only the remembered path to each actor's collision objects each
+//                               ; frame (full walk every GrassCollisionRefreshFrames frames, staggered, or at once when
+//                               ; the remembered path no longer matches), and remember each shape's radius
+//   GrassCollisionRefreshFrames=8 ; frames between an actor's full walks with GrassCollisionCache=1 (1-240)
 //   LogParticleLights=0         ; debug: log particle lights queued per frame every 600 frames
+//   LogGrassCollision=0         ; debug: log grass collision's main-thread time and counts every 600 frames
+//   GrassCollisionVerify=0      ; debug: with GrassCollisionCache=1 and LogGrassCollision=1 also run the full walk every
+//                               ; frame and count frames whose upload differs from it (costs a full walk, outside the timing)
 //   LiveReload=0                ; debug: re-read this file when it changes, while the game runs (A/B in one run)
 // A missing file or key means the default shown. The 2026-12-19 switches default off in the DLL: players' file is written
 // by the launcher's Graphics "Faster rendering" row, which names each key it turns on (and off), so a switch reaches
@@ -26,6 +33,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cstdint>
 
 namespace DovakarnPerf
@@ -42,7 +50,11 @@ namespace DovakarnPerf
 		bool emptyOverlayCull = false;
 		bool pixelShadersNoO3 = false;
 		bool skinWetnessOncePerFrame = false;
+		bool grassCollisionCache = false;
+		int grassCollisionRefreshFrames = 8;
 		bool logParticleLights = false;
+		bool logGrassCollision = false;
+		bool grassCollisionVerify = false;
 		bool liveReload = false;
 
 		bool operator==(const Settings&) const = default;
@@ -68,7 +80,11 @@ namespace DovakarnPerf
 		s.emptyOverlayCull = get("EmptyOverlayCull", false);
 		s.pixelShadersNoO3 = get("PixelShadersNoO3", false);
 		s.skinWetnessOncePerFrame = get("SkinWetnessOncePerFrame", false);
+		s.grassCollisionCache = get("GrassCollisionCache", false);
+		s.grassCollisionRefreshFrames = std::clamp(static_cast<int>(GetPrivateProfileIntA("Perf", "GrassCollisionRefreshFrames", 8, kPath)), 1, 240);
 		s.logParticleLights = get("LogParticleLights", false);
+		s.logGrassCollision = get("LogGrassCollision", false);
+		s.grassCollisionVerify = get("GrassCollisionVerify", false);
 		s.liveReload = get("LiveReload", false);
 		return s;
 	}
@@ -80,9 +96,11 @@ namespace DovakarnPerf
 	{
 		return std::format(
 			"ParticleLightShaderGate={} PrefetchNextPass={} ProfilerOnlyWhenVisible={} PrefetchPassObjects={} ThirdRenderPassSite={} "
-			"LightListSearchFix={} LightAttachGate={} EmptyOverlayCull={} PixelShadersNoO3={} SkinWetnessOncePerFrame={} LogParticleLights={} LiveReload={}",
+			"LightListSearchFix={} LightAttachGate={} EmptyOverlayCull={} PixelShadersNoO3={} SkinWetnessOncePerFrame={} "
+			"GrassCollisionCache={} GrassCollisionRefreshFrames={} LogParticleLights={} LogGrassCollision={} GrassCollisionVerify={} LiveReload={}",
 			s.particleLightShaderGate, s.prefetchNextPass, s.profilerOnlyWhenVisible, s.prefetchPassObjects, s.thirdRenderPassSite,
-			s.lightListSearchFix, s.lightAttachGate, s.emptyOverlayCull, s.pixelShadersNoO3, s.skinWetnessOncePerFrame, s.logParticleLights,
+			s.lightListSearchFix, s.lightAttachGate, s.emptyOverlayCull, s.pixelShadersNoO3, s.skinWetnessOncePerFrame,
+			s.grassCollisionCache, s.grassCollisionRefreshFrames, s.logParticleLights, s.logGrassCollision, s.grassCollisionVerify,
 			s.liveReload);
 	}
 

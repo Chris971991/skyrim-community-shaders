@@ -1,10 +1,13 @@
 #include "GrassCollision.h"
 
+#include "DovakarnPerf.h"
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "State.h"
 #include "Utils/ActorUtils.h"
 #include "Utils/D3D.h"
+
+#include <unordered_map>
 
 #define I18N_KEY_PREFIX "feature.grass_collision."
 
@@ -21,6 +24,345 @@ struct GrassCollisionActorCandidate
 	float sqDistance;
 };
 
+// Dovakarn (2026-12-20, [Perf] GrassCollisionCache, off by default): the grass collision list without walking every actor's
+// whole scene graph each frame. Upstream visits every node of each nearby actor's third-person 3D (hundreds of nodes, a
+// std::function copied at each) to find the few with a collision object (the ragdoll bones), and works out each shape's
+// radius again (two RTTI casts, six virtual projections). At Whiterun's gate with 40 characters that was 0.7 ms of the
+// main thread a frame (local-tools/rea-findings/eng-main-2026-12-19.md, section 6; cs-grass-2026-12-20.md).
+// With the switch on, a full walk records the path from the root to each node holding a collision object (child slot,
+// the node's children array size and capacity, whether it held a collision object); the next frames follow only that
+// path through the live tree, reading the collision objects found there, in the same order as the full walk. Nothing is
+// held between frames but raw pointers used as keys (never followed) and slot numbers, so nothing is kept alive and
+// nothing freed is read. A full walk is done again every GrassCollisionRefreshFrames frames (staggered per actor), at
+// once when the actor's root changes, and at once when anything on the path differs (a slot empty, a children array
+// resized or refilled, a collision object gone or new on the path). Only a collision object attached OFF the path,
+// under a node whose children did not change, waits for the next full walk (at most GrassCollisionRefreshFrames frames).
+// Each shape's radius is kept with the collision object, rigid body, Havok body and shape it came from, and worked out
+// again when any of them changes; the centre is read from the body every frame, as upstream. Same upload, same look:
+// GrassCollisionVerify=1 compares it with the full walk every frame.
+namespace DovakarnGrass
+{
+	struct WalkNode
+	{
+		std::uint16_t childIndex;  // slot in the parent's children array (0 for the root)
+		std::uint16_t capacity;    // the node's children array capacity, kNotNode when it is not a node
+		std::uint16_t count;       // the node's non-empty children
+		bool collision;            // the node had a collision object
+		std::uint32_t subtree;     // entries in this node's recorded subtree, itself included
+	};
+	static constexpr std::uint16_t kNotNode = 0xFFFF;
+
+	struct ShapeMemo
+	{
+		const void* collision = nullptr;
+		const void* body = nullptr;
+		const void* referenced = nullptr;
+		RE::hkpRigidBody* hkpRigid = nullptr;  // upstream's cast result, nullptr when upstream skips the object
+		const RE::hkpShape* shape = nullptr;
+		bool shapeKnown = false;
+		bool valid = false;
+		float radius = 0.0f;
+	};
+
+	struct ActorWalk
+	{
+		const RE::NiAVObject* root = nullptr;  // a key only, never followed
+		std::uint64_t nextFullWalk = 0;
+		std::uint64_t lastSeen = 0;
+		std::vector<WalkNode> nodes;  // recorded path, depth first, the root first
+		std::vector<ShapeMemo> memos;  // one per collision object, in walk order
+	};
+
+	struct Stats
+	{
+		std::uint64_t frames = 0;
+		std::uint64_t ticks = 0;
+		std::uint64_t actors = 0;
+		std::uint64_t shapes = 0;
+		std::uint64_t fullWalks = 0;
+		std::uint64_t forcedWalks = 0;
+		std::uint64_t fullNodes = 0;
+		std::uint64_t pathNodes = 0;
+		std::uint64_t verified = 0;
+		std::uint64_t mismatches = 0;
+	};
+
+	static std::unordered_map<std::uint32_t, ActorWalk> walks;
+	static std::uint64_t frame = 0;
+	static Stats stats{};
+
+	// Upstream's Util::GetShapeBound, with the casts and the radius kept while the objects they came from are the same
+	static bool ShapeBound(RE::bhkNiCollisionObject* a_object, ShapeMemo& a_memo, RE::NiPoint3& a_center, float& a_radius)
+	{
+		auto body = a_object->body.get();
+		RE::bhkRigidBody* bhkRigid = body ? body->AsBhkRigidBody() : nullptr;
+		if (!bhkRigid)
+			return false;
+		auto referenced = bhkRigid->referencedObject.get();
+		if (a_memo.collision != a_object || a_memo.body != bhkRigid || a_memo.referenced != referenced) {
+			a_memo = {};
+			a_memo.collision = a_object;
+			a_memo.body = bhkRigid;
+			a_memo.referenced = referenced;
+			RE::hkpRigidBody* hkpRigid = skyrim_cast<RE::hkpRigidBody*>(referenced);
+			a_memo.hkpRigid = (hkpRigid && !skyrim_cast<RE::hkpListShape*>(hkpRigid)) ? hkpRigid : nullptr;
+		}
+		if (!a_memo.hkpRigid)
+			return false;
+		const RE::hkpShape* shape = a_memo.hkpRigid->collidable.GetShape();
+		if (!a_memo.shapeKnown || a_memo.shape != shape) {
+			a_memo.shapeKnown = true;
+			a_memo.shape = shape;
+			a_memo.valid = Util::ExtractShapeBound(shape, a_memo.radius);
+		}
+		if (!a_memo.valid)
+			return false;
+		RE::hkVector4 massCenter;
+		bhkRigid->GetCenterOfMassWorld(massCenter);
+		float massTrans[4];
+		_mm_storeu_ps(massTrans, massCenter.quad);
+		a_center = RE::NiPoint3(massTrans[0], massTrans[1], massTrans[2]) * RE::bhkWorld::GetWorldScaleInverse();
+		a_radius = a_memo.radius;
+		return true;
+	}
+
+	// The full walk, in RE::BSVisit::TraverseScenegraphCollision's order (a node's collision object, then its children
+	// slot by slot, empty slots skipped), recording the nodes on the way to a collision object
+	template <class F>
+	static bool RecordWalk(RE::NiAVObject* a_object, std::uint16_t a_slot, std::vector<WalkNode>& a_nodes, F& a_visit)
+	{
+		++stats.fullNodes;
+		const std::size_t at = a_nodes.size();
+		a_nodes.push_back({});
+		const auto collision = a_object->collisionObject.get();
+		if (collision)
+			a_visit(static_cast<RE::bhkNiCollisionObject*>(collision));
+		bool keep = collision != nullptr;
+		std::uint16_t capacity = kNotNode, count = 0;
+		if (auto node = a_object->AsNode()) {
+			auto& children = node->GetChildren();
+			capacity = children.capacity();
+			count = children.size();
+			for (std::uint16_t i = 0; i < capacity; ++i) {
+				if (auto child = children[i].get())
+					keep |= RecordWalk(child, i, a_nodes, a_visit);
+			}
+		}
+		if (!keep) {
+			a_nodes.resize(at);
+			return false;
+		}
+		a_nodes[at] = { a_slot, capacity, count, collision != nullptr, static_cast<std::uint32_t>(a_nodes.size() - at) };
+		return true;
+	}
+
+	// Follows a recorded path through the live tree; false as soon as anything on it differs
+	template <class F>
+	static bool PathWalk(RE::NiAVObject* a_object, const std::vector<WalkNode>& a_nodes, std::size_t& a_at, F& a_visit)
+	{
+		++stats.pathNodes;
+		const WalkNode& n = a_nodes[a_at];
+		const std::size_t end = a_at + n.subtree;
+		++a_at;
+		const auto collision = a_object->collisionObject.get();
+		if ((collision != nullptr) != n.collision)
+			return false;
+		if (collision && !a_visit(static_cast<RE::bhkNiCollisionObject*>(collision)))
+			return false;
+		auto node = a_object->AsNode();
+		if (n.capacity == kNotNode)
+			return node == nullptr;
+		if (!node)
+			return false;
+		auto& children = node->GetChildren();
+		if (children.capacity() != n.capacity || children.size() != n.count)
+			return false;
+		while (a_at < end) {
+			auto child = children[a_nodes[a_at].childIndex].get();
+			if (!child || !PathWalk(child, a_nodes, a_at, a_visit))
+				return false;
+		}
+		return true;
+	}
+
+	// One actor's collision objects, in full-walk order, each handed to a_handle (a_shapes is the actor's output so far,
+	// emptied when a path walk is abandoned part way)
+	template <class H>
+	static void WalkActor(RE::ActorHandle a_handle, RE::NiAVObject* a_root, eastl::vector<float4>& a_shapes, H& a_handle_object)
+	{
+		const std::uint32_t id = a_handle.native_handle();
+		auto& walk = walks[id];
+		const bool first = walk.lastSeen == 0 && walk.root == nullptr;
+		walk.lastSeen = frame;
+		bool full = walk.root != a_root || frame >= walk.nextFullWalk;
+		if (!full && !walk.nodes.empty()) {
+			std::size_t at = 0, memo = 0;
+			auto visit = [&](RE::bhkNiCollisionObject* a_object) {
+				if (memo >= walk.memos.size())
+					return false;
+				a_handle_object(a_object, walk.memos[memo++]);
+				return true;
+			};
+			if (!PathWalk(a_root, walk.nodes, at, visit) || memo != walk.memos.size()) {
+				a_shapes.clear();
+				full = true;
+				++stats.forcedWalks;
+			}
+		}
+		if (full) {
+			++stats.fullWalks;
+			walk.root = a_root;
+			walk.nodes.clear();
+			walk.memos.clear();
+			auto visit = [&](RE::bhkNiCollisionObject* a_object) {
+				walk.memos.emplace_back();
+				a_handle_object(a_object, walk.memos.back());
+			};
+			RecordWalk(a_root, 0, walk.nodes, visit);
+			const std::uint64_t every = static_cast<std::uint64_t>(DovakarnPerf::settings.grassCollisionRefreshFrames);
+			// The first walks of a crowd are spread over the next frames, so the full walks never bunch on one frame
+			walk.nextFullWalk = frame + (first ? 1 + (id % every) : every);
+		}
+	}
+
+	// Upstream's QueueCollisions body from the sorted candidates on: per actor its collision shapes, largest first, at
+	// most MAX_COLLISIONS_PER_BOUNDING_BOX, as one bounding box, at most MAX_BOUNDING_BOXES. a_cached: the path walk
+	static void Gather(const eastl::vector<GrassCollisionActorCandidate>& a_candidates, const RE::NiPoint3& a_cameraPosition, bool a_cached,
+		eastl::vector<GrassCollision::BoundingBoxPacked>& a_boxes, eastl::vector<float4>& a_collisions)
+	{
+		using BoundingBoxPacked = GrassCollision::BoundingBoxPacked;
+		a_boxes.reserve(MAX_BOUNDING_BOXES);
+		a_collisions.reserve(MAX_COLLISIONS);
+
+		uint collisionIndexExtent = 0;
+		eastl::vector<float4> collisionShapes{};
+
+		for (const auto& actorCandidate : a_candidates) {
+			auto actor = actorCandidate.handle.get();
+			if (actor && actor->Is3DLoaded()) {
+				auto root = actor->Get3D(false);
+				if (!root)
+					continue;
+
+				float distance = std::sqrt(actorCandidate.sqDistance);
+
+				collisionShapes.clear();
+
+				auto addShape = [&](RE::NiPoint3 centerPos, float radius) {
+					if (radius < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
+						return;
+
+					centerPos -= a_cameraPosition;
+
+					float4 data{};
+					data.x = centerPos.x;
+					data.y = centerPos.y;
+					data.z = centerPos.z;
+					data.w = radius;
+
+					collisionShapes.push_back(data);
+				};
+
+				if (a_cached) {
+					++stats.actors;
+					auto handleObject = [&](RE::bhkNiCollisionObject* a_object, ShapeMemo& a_memo) {
+						RE::NiPoint3 centerPos;
+						float radius;
+						if (ShapeBound(a_object, a_memo, centerPos, radius))
+							addShape(centerPos, radius);
+					};
+					WalkActor(actorCandidate.handle, root, collisionShapes, handleObject);
+				} else {
+					RE::BSVisit::TraverseScenegraphCollision(root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
+						RE::NiPoint3 centerPos;
+						float radius;
+						if (Util::GetShapeBound(a_object, centerPos, radius))
+							addShape(centerPos, radius);
+						return RE::BSVisit::BSVisitControl::kContinue;
+					});
+				}
+
+				std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
+					return a.w > b.w;
+				});
+
+				BoundingBoxPacked boundingBox;
+
+				boundingBox.IndexStart = collisionIndexExtent;
+				boundingBox.IndexEnd = collisionIndexExtent;
+
+				uint boundingBoxCollisions = 0;
+
+				for (const auto& data : collisionShapes) {
+					a_collisions.push_back(data);
+
+					float2 pointMin(data.x - data.w, data.y - data.w);
+					float2 pointMax(data.x + data.w, data.y + data.w);
+
+					boundingBox.MinExtent.x = std::min(boundingBox.MinExtent.x, pointMin.x);
+					boundingBox.MinExtent.y = std::min(boundingBox.MinExtent.y, pointMin.y);
+
+					boundingBox.MaxExtent.x = std::max(boundingBox.MaxExtent.x, pointMax.x);
+					boundingBox.MaxExtent.y = std::max(boundingBox.MaxExtent.y, pointMax.y);
+
+					boundingBox.IndexEnd++;
+
+					boundingBoxCollisions++;
+
+					if (boundingBoxCollisions == MAX_COLLISIONS_PER_BOUNDING_BOX)
+						break;
+				}
+
+				if (boundingBox.IndexStart != boundingBox.IndexEnd) {
+					a_boxes.push_back(boundingBox);
+					collisionIndexExtent = boundingBox.IndexEnd;
+					if (a_boxes.size() == MAX_BOUNDING_BOXES)
+						break;
+				}
+			}
+		}
+	}
+
+	static bool Same(const eastl::vector<GrassCollision::BoundingBoxPacked>& a_boxes, const eastl::vector<float4>& a_collisions,
+		const eastl::vector<GrassCollision::BoundingBoxPacked>& b_boxes, const eastl::vector<float4>& b_collisions)
+	{
+		if (a_boxes.size() != b_boxes.size() || a_collisions.size() != b_collisions.size())
+			return false;
+		for (std::size_t i = 0; i < a_boxes.size(); ++i) {
+			const auto &a = a_boxes[i], &b = b_boxes[i];
+			if (a.MinExtent.x != b.MinExtent.x || a.MinExtent.y != b.MinExtent.y || a.MaxExtent.x != b.MaxExtent.x ||
+				a.MaxExtent.y != b.MaxExtent.y || a.IndexStart != b.IndexStart || a.IndexEnd != b.IndexEnd)
+				return false;
+		}
+		for (std::size_t i = 0; i < a_collisions.size(); ++i) {
+			const auto &a = a_collisions[i], &b = b_collisions[i];
+			if (a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w)
+				return false;
+		}
+		return true;
+	}
+
+	static bool loggedCache = false;  // GrassCollisionCache in the window being counted
+
+	// Every 600 frames, and at once (a part window) when GrassCollisionCache flips, so a window never mixes the two
+	static void Log(bool a_flush)
+	{
+		if (stats.frames < 600 && !(a_flush && stats.frames > 0))
+			return;
+		LARGE_INTEGER freq;
+		QueryPerformanceFrequency(&freq);
+		const double n = static_cast<double>(stats.frames);
+		logger::info("[Dovakarn] grass collision per frame over {} frames: main thread {:.1f} us, shapes uploaded {:.1f}; "
+					 "GrassCollisionCache={}: actors {:.1f}, full walks {:.2f} (forced by a changed path {:.2f}), nodes on full "
+					 "walks {:.0f}, nodes on path walks {:.0f}, actors remembered {}; verified frames {}, differing from the full walk {}",
+			stats.frames, 1e6 * static_cast<double>(stats.ticks) / static_cast<double>(freq.QuadPart) / n,
+			static_cast<double>(stats.shapes) / n, loggedCache, static_cast<double>(stats.actors) / n,
+			static_cast<double>(stats.fullWalks) / n, static_cast<double>(stats.forcedWalks) / n, static_cast<double>(stats.fullNodes) / n,
+			static_cast<double>(stats.pathNodes) / n, walks.size(), stats.verified, stats.mismatches);
+		stats = {};
+	}
+}
+
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	GrassCollision::Settings,
 	EnableGrassCollision,
@@ -36,8 +378,26 @@ void GrassCollision::DrawSettings()
 
 void GrassCollision::QueueCollisions()
 {
+	const auto& perf = DovakarnPerf::settings;
+	// Dovakarn: the remembered walks go when the switch (or grass collision) is turned off
+	if (!perf.grassCollisionCache || !settings.EnableGrassCollision) {
+		if (!DovakarnGrass::walks.empty())
+			DovakarnGrass::walks.clear();
+	}
+
 	if (!settings.EnableGrassCollision)
 		return;
+
+	// Dovakarn: LogGrassCollision times this function on the main thread (the verify walk below is left out)
+	LARGE_INTEGER start{};
+	if (perf.logGrassCollision) {
+		if (perf.grassCollisionCache != DovakarnGrass::loggedCache) {
+			DovakarnGrass::Log(true);
+			DovakarnGrass::loggedCache = perf.grassCollisionCache;
+		}
+		QueryPerformanceCounter(&start);
+	}
+	++DovakarnGrass::frame;
 
 	eastl::vector<GrassCollisionActorCandidate> actorCandidates{};
 	RE::NiPoint3 cameraPosition = Util::GetEyePosition();
@@ -68,82 +428,35 @@ void GrassCollision::QueueCollisions()
 	});
 
 	eastl::vector<BoundingBoxPacked> boundingBoxData{};
-	boundingBoxData.reserve(MAX_BOUNDING_BOXES);
-
 	eastl::vector<float4> collisionsData{};
-	collisionsData.reserve(MAX_COLLISIONS);
 
-	uint collisionIndexExtent = 0;
+	// Dovakarn: GrassCollisionCache=1 follows each actor's remembered path instead of walking its whole scene graph
+	DovakarnGrass::Gather(actorCandidates, cameraPosition, perf.grassCollisionCache, boundingBoxData, collisionsData);
 
-	for (const auto& actorCandidate : actorCandidates) {
-		auto actor = actorCandidate.handle.get();
-		if (actor && actor->Is3DLoaded()) {
-			auto root = actor->Get3D(false);
-			if (!root)
-				continue;
+	if (perf.grassCollisionCache) {
+		// Actors no longer gathered are forgotten (a returning actor gets a full walk)
+		std::erase_if(DovakarnGrass::walks, [](const auto& a_walk) { return a_walk.second.lastSeen != DovakarnGrass::frame; });
+	}
 
-			float distance = std::sqrt(actorCandidate.sqDistance);
-
-			eastl::vector<float4> collisionShapes{};
-
-			RE::BSVisit::TraverseScenegraphCollision(root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
-				RE::NiPoint3 centerPos;
-				float radius;
-				if (Util::GetShapeBound(a_object, centerPos, radius)) {
-					if (radius < distance * MIN_COLLISION_RADIUS_DISTANCE_SCALE)
-						return RE::BSVisit::BSVisitControl::kContinue;
-
-					centerPos -= cameraPosition;
-
-					float4 data{};
-					data.x = centerPos.x;
-					data.y = centerPos.y;
-					data.z = centerPos.z;
-					data.w = radius;
-
-					collisionShapes.push_back(data);
-				}
-				return RE::BSVisit::BSVisitControl::kContinue;
-			});
-
-			std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
-				return a.w > b.w;
-			});
-
-			BoundingBoxPacked boundingBox;
-
-			boundingBox.IndexStart = collisionIndexExtent;
-			boundingBox.IndexEnd = collisionIndexExtent;
-
-			uint boundingBoxCollisions = 0;
-
-			for (const auto& data : collisionShapes) {
-				collisionsData.push_back(data);
-
-				float2 pointMin(data.x - data.w, data.y - data.w);
-				float2 pointMax(data.x + data.w, data.y + data.w);
-
-				boundingBox.MinExtent.x = std::min(boundingBox.MinExtent.x, pointMin.x);
-				boundingBox.MinExtent.y = std::min(boundingBox.MinExtent.y, pointMin.y);
-
-				boundingBox.MaxExtent.x = std::max(boundingBox.MaxExtent.x, pointMax.x);
-				boundingBox.MaxExtent.y = std::max(boundingBox.MaxExtent.y, pointMax.y);
-
-				boundingBox.IndexEnd++;
-
-				boundingBoxCollisions++;
-
-				if (boundingBoxCollisions == MAX_COLLISIONS_PER_BOUNDING_BOX)
-					break;
-			}
-
-			if (boundingBox.IndexStart != boundingBox.IndexEnd) {
-				boundingBoxData.push_back(boundingBox);
-				collisionIndexExtent = boundingBox.IndexEnd;
-				if (boundingBoxData.size() == MAX_BOUNDING_BOXES)
-					break;
+	if (perf.logGrassCollision) {
+		LARGE_INTEGER end;
+		QueryPerformanceCounter(&end);
+		auto& stats = DovakarnGrass::stats;
+		++stats.frames;
+		stats.ticks += static_cast<std::uint64_t>(end.QuadPart - start.QuadPart);
+		stats.shapes += collisionsData.size();
+		if (perf.grassCollisionCache && perf.grassCollisionVerify) {
+			eastl::vector<BoundingBoxPacked> fullBoxes{};
+			eastl::vector<float4> fullCollisions{};
+			DovakarnGrass::Gather(actorCandidates, cameraPosition, false, fullBoxes, fullCollisions);
+			++stats.verified;
+			if (!DovakarnGrass::Same(boundingBoxData, collisionsData, fullBoxes, fullCollisions)) {
+				if (stats.mismatches++ == 0)
+					logger::info("[Dovakarn] grass collision: first upload differing from the full walk this window: boxes {} vs {}, shapes {} vs {}",
+						boundingBoxData.size(), fullBoxes.size(), collisionsData.size(), fullCollisions.size());
 			}
 		}
+		DovakarnGrass::Log(false);
 	}
 
 	queuedBoundingBoxes = std::move(boundingBoxData);
