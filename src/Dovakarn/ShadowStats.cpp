@@ -194,7 +194,15 @@ namespace DovakarnShadows
 		void LogCullInput(RE::BSShadowDirectionalLight* a_light)
 		{
 			static REL::Relocation<uint32_t*> threadCount{ REL::ID(415016) };
-			static REL::Relocation<std::byte*> rootLists{ REL::ID(415017) };
+			// 415017 holds a POINTER to the lists (36643 indexes "DAT + i * 3" as longlong*); in game 20/12 reading the
+			// variable itself as the array crashed on a junk root (0x100)
+			static REL::Relocation<std::byte**> rootListsVar{ REL::ID(415017) };
+			std::byte* rootLists = *rootListsVar;
+			if (!rootLists) {
+				logger::info("[Dovakarn shadows] sun cull input: no root lists this frame");
+				return;
+			}
+			const auto plausible = [](const void* a_p) { return reinterpret_cast<std::uintptr_t>(a_p) > 0x10000 && (reinterpret_cast<std::uintptr_t>(a_p) & 0x7) == 0; };
 			auto** cullers = At<std::byte**>(a_light, 0x580);
 			const uint32_t cullerCount = At<uint32_t>(a_light, 0x590);
 			std::byte* culler = (cullers && cullerCount) ? cullers[0] : nullptr;
@@ -206,12 +214,19 @@ namespace DovakarnShadows
 				walk.mask = At<uint32_t>(culler, 0x10C);
 			}
 			for (uint32_t i = 0; i < lists; ++i) {
-				auto* list = rootLists.get() + i * 0x18;
+				auto* list = rootLists + i * 0x18;
 				auto** data = At<RE::NiAVObject**>(list, 0x00);
 				const uint32_t size = At<uint32_t>(list, 0x10);
-				for (uint32_t j = 0; data && j < size && j < 100000; ++j) {
+				if (size == 0)
+					continue;
+				if (!plausible(data) || size > At<uint32_t>(list, 0x08)) {
+					logger::info("[Dovakarn shadows] sun cull input: list {} does not look like an array (data {}, size {}, capacity {}): stopped",
+						i, static_cast<const void*>(data), size, At<uint32_t>(list, 0x08));
+					return;
+				}
+				for (uint32_t j = 0; j < size && j < 100000; ++j) {
 					auto* root = data[j];
-					if (!root)
+					if (!plausible(root))
 						continue;
 					++roots;
 					const float radius = At<float>(root, 0xF0);
