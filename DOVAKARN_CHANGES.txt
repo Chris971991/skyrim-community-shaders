@@ -209,3 +209,6 @@ upload to the graphics card, so the same look. Findings: Dovakarn workspace loca
   uploaded, the actors, full walks (and those forced by a changed path), nodes visited on full and path walks.
   GrassCollisionVerify=1 (with both of the others) also runs the full walk every frame, outside the timing, and counts
   the frames whose upload differs from it.
+- Measured (RTX 4090, 7950X3D, Whiterun's gate with 40 characters, one game run, switch flipped every 12 s, 8 cycles):
+  the upload matched the full walk in all 4,740 frames checked (weapon changes included); the function's main-thread
+  time fell from 597 to 183 microseconds a frame; frame time median -0.55 ms (paired), faster in 7 of 8 cycles.
