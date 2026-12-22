@@ -38,7 +38,8 @@
 // its camera is frozen by the cache already, so its slice and matrix stay right for everything that stands still. Only
 // while the view stands still too (ViewHeldSinceFarGather): a turning view brings in ground the last gather had no
 // casters for, so then the cascade is gathered and drawn every frame (still ones from the cache as ever).
-// What stays: a moving body beyond the near cascade wears its shadow, and its own shade on itself, up to N-1 frames old.
+// What stays: a moving body beyond the near cascade wears its shadow, and its own shade on itself, up to N-1 frames old, and
+// never one it has moved more than 8 units from (ShadowRules.h, MoverWatch): then every frame is drawn.
 // [Perf] FarCascadeSkipEarly=1: a still caster in the cache gets its bit and nothing else (no passes built, none drawn).
 // Known limit: should the cache find at the draw that it cannot use its image after all (its texture has to be made
 // again, a self-check switches it off), the casters left out here are missing from the far shadows for that one frame.
@@ -119,6 +120,7 @@ namespace DovakarnShadows::Schedule
 			uint32_t maps = 0;
 			uint32_t usedFrame = 0;
 			uint32_t drawnFrame = 0;
+			int64_t drawnTicks = 0;
 			uint32_t slice = 0;
 			bool ownsSlice = false;  // the engine did not take the slice back after the last mask pass
 			bool drawn = false;      // its map holds this light's image
@@ -164,6 +166,9 @@ namespace DovakarnShadows::Schedule
 		// The far cascade's accumulator while it is gathered and something may be left out of it.
 		std::atomic<void*> farAccumulator{ nullptr };
 		float farMinRadius = 0;
+		// FarCascadeMinTexels never leaves out a caster of a larger radius than this, in units: a head, a shield or a hand is a
+		// shape of its own, and a coarse map (a small one, or a far shadow distance) must not take them off a body's shadow.
+		constexpr float kFarMinRadius = 8.0f;
 
 		bool installed = false;
 		bool inMaskPass = false;
@@ -224,6 +229,18 @@ namespace DovakarnShadows::Schedule
 		{
 			return farGathered && viewCamera && TurnSquared(farGatherRotate, viewCamera->world.rotate) <= kFarKeepTurn &&
 			       (viewCamera->world.translate - farGatherPos).SqrLength() <= kFarKeepMove * kFarKeepMove;
+		}
+
+		// The longest a local light's map is kept, whatever the frame rate: something in it that starts to move (a door, a thing
+		// picked up) is seen at its next draw, a tenth of a second at most.
+		int64_t KeepTicks()
+		{
+			static const int64_t ticks = [] {
+				LARGE_INTEGER f;
+				QueryPerformanceFrequency(&f);
+				return f.QuadPart / 10;
+			}();
+			return ticks;
 		}
 
 		constexpr float kLocalTurn = TurnLimit(1.0f);  // a light turned this far on the spot (a spotlight, a half dome) is drawn at once
@@ -290,7 +307,7 @@ namespace DovakarnShadows::Schedule
 				else if ((pos - slot->pos).SqrLength() > settings.localShadowMaxMove * settings.localShadowMaxMove ||
 						 TurnSquared(slot->rotate, ni->world.rotate) > kLocalTurn)
 					statRedraw[1]++;
-				else if (frame - slot->drawnFrame >= limit || (frame + a_channel) % limit == 0)
+				else if (frame - slot->drawnFrame >= limit || (frame + a_channel) % limit == 0 || Groups::Ticks() - slot->drawnTicks > KeepTicks())
 					statRedraw[cameIn && slot->still ? 5 : 3]++;
 				else
 					keep = true;
@@ -458,7 +475,7 @@ namespace DovakarnShadows::Schedule
 				const bool viewHeld = ViewHeldSinceFarGather();
 				if (!viewHeld)
 					statFarTurned++;
-				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewHeld);
+				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewCamera, viewHeld);
 				if (decision == FarCascadeCache::Decision::Keep) {
 					auto* culler = a_descriptor->cullingProcess;
 					kept.farPlaneMask = 0;  // no planes: every shape gets the bit
@@ -477,7 +494,7 @@ namespace DovakarnShadows::Schedule
 					farGatherPos = viewCamera->world.translate;
 				}
 				farGathered = viewCamera != nullptr;
-				farMinRadius = (settings.farCascadeMinTexels > 0 && a_descriptor->camera) ? settings.farCascadeMinTexels * FarTexel(*a_descriptor) * 0.5f : 0.0f;
+				farMinRadius = (settings.farCascadeMinTexels > 0 && a_descriptor->camera) ? std::min(kFarMinRadius, settings.farCascadeMinTexels * FarTexel(*a_descriptor) * 0.5f) : 0.0f;
 				if (farMinRadius > 0 || (settings.farCascadeSkipEarly && decision == FarCascadeCache::Decision::Reuse))
 					farAccumulator.store(a_descriptor->shaderAccumulator.get(), std::memory_order_relaxed);
 				func(a_light, a_descriptor, a_count, a_cullers, a_cullKind);
@@ -535,6 +552,7 @@ namespace DovakarnShadows::Schedule
 					const bool wasDrawn = slot->drawnFrame != 0;
 					slot->drawn = true;
 					slot->drawnFrame = frame;
+					slot->drawnTicks = Groups::Ticks();
 					slot->slice = descriptor.shadowmapIndex;
 					if (auto* ni = a_light->light.get()) {
 						slot->pos = ni->world.translate;

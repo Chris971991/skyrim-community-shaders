@@ -94,7 +94,8 @@ namespace DovakarnShadows::Groups
 	// The lit scene is drawn; the interface begins.
 	void SceneDone();
 	void InterfaceStart();
-	// Round the swap chain's Present. The end of it is the end of the frame: summed, and logged once a block.
+	// Round the swap chain's Present (from the start of the engine's end-of-frame call, where a frame limiter waits). The end
+	// of it is the end of the frame: summed, and logged once a block.
 	void PresentStart();
 	void PresentDone();
 	// Forget what was summed (the switches changed): the next log covers one setting only.

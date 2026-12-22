@@ -1,0 +1,308 @@
+// Dovakarn (GPL-3.0, 2026-12-23): tries the kept shadows' rules without the game. Built and run by itself:
+//   cl /nologo /std:c++20 /DNOMINMAX /EHsc /W4 /I src tools\dovakarn-tests\shadow-rules.cpp /Fe:shadow-rules.exe
+// in an empty folder: it writes its own Data\SKSE\Plugins\*.ini there. Exit code 0: all held.
+
+#include "Dovakarn/ShadowRules.h"
+#include "DovakarnShadows.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace DovakarnShadows;
+using Rules::V3;
+
+namespace
+{
+	int failed = 0, checked = 0;
+	void Check(bool a_held, const std::string& a_what)
+	{
+		++checked;
+		if (!a_held) {
+			++failed;
+			std::printf("FAILED: %s\n", a_what.c_str());
+		}
+	}
+	void Write(const char* a_path, const std::string& a_text)
+	{
+		std::filesystem::create_directories(std::filesystem::path(a_path).parent_path());
+		if (a_text.empty()) {
+			std::filesystem::remove(a_path);
+			return;
+		}
+		std::ofstream(a_path, std::ios::binary) << a_text;
+	}
+	bool AllOff()
+	{
+		const auto& s = settings;
+		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
+	}
+	bool TheSet()
+	{
+		const auto& s = settings;
+		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
+	}
+	void Files(const std::string& a_own, const std::string& a_server)
+	{
+		Write(kIniPath, a_own);
+		Write(kServerIniPath, a_server);
+		Load();
+	}
+
+	// ---- who decides what is on ----
+	void Switches()
+	{
+		const std::string launcher = "[Perf]\r\nParticleLightShaderGate=1\r\nPrefetchNextPass=1\r\nProfilerOnlyWhenVisible=1\r\nPrefetchPassObjects=1\r\nGrassCollisionCache=1\r\n";
+		const std::string rowOff = "[Perf]\r\nParticleLightShaderGate=0\r\nPrefetchNextPass=0\r\nProfilerOnlyWhenVisible=0\r\nPrefetchPassObjects=0\r\nGrassCollisionCache=0\r\n";
+		const std::string on = "[Perf]\r\nKeptShadows=1\r\n", off = "[Perf]\r\nKeptShadows=0\r\nFarCascadeCache=1\r\nFarCascadeEvery=2\r\nSkylightingEvery=4\r\n";
+
+		Files("", "");
+		Check(AllOff(), "no files at all: off");
+		Files(launcher, "");
+		Check(AllOff(), "a player's file, no server's file (an older server): off");
+		Files(launcher, off);
+		Check(AllOff(), "the server's file says KeptShadows=0: off, whatever else it names");
+		Files(launcher, on);
+		Check(TheSet(), "the server's file turns the set on");
+		Files("", on);
+		Check(TheSet(), "a player without a file of their own gets it too");
+		Files(rowOff, on);
+		Check(AllOff(), "Faster rendering off in the launcher: off");
+		Files(rowOff + "KeptShadows=1\r\n", on);
+		Check(TheSet(), "... unless the player's own file asks for it by name");
+		Files(launcher + "KeptShadows=0\r\n", on);
+		Check(AllOff(), "the player's own KeptShadows=0 wins");
+		Files(launcher + "KeptShadows=1\r\n", off);
+		Check(AllOff(), "a player cannot turn on what the server has off");
+		Files(launcher + "FarCascadeCache=1\r\nFarCascadeEvery=3\r\n", off);
+		Check(settings.farCascadeCache && settings.farCascadeEvery == 3 && !settings.keptShadows, "a switch named in the player's own file works without the server (the trial tool)");
+		Files(launcher + "FarCascadeCache=0\r\n", on);
+		Check(!settings.farCascadeCache && settings.skylightingEvery == 4, "... and wins over the set");
+		Files(launcher, on + "FarCascadeEvery=1\r\nLocalShadowStillEvery=1\r\n");
+		Check(settings.farCascadeCache && settings.farCascadeEvery == 1 && settings.localShadowStillEvery == 1 && settings.skylightingEvery == 4, "one part taken out of the set in the server's file");
+		Files(launcher, on + "FarCascadeEvery=99\r\nLocalShadowStillEvery=-3\r\nFarCascadeMinTexels=500\r\nFarCascadeCacheSeconds=0\r\n");
+		Check(settings.farCascadeEvery == 4 && settings.localShadowStillEvery == 1 && settings.farCascadeMinTexels == 0 && settings.farCascadeCacheSeconds == 4, "nonsense stays in bounds");
+		Files(launcher + "ShadowStats=2\r\nShadowVerify=60\r\n", on);
+		Check(settings.shadowStats && settings.shadowCasters && settings.shadowVerify == 60, "the measuring aids are read from the player's own file");
+		Files(launcher, on + "ShadowStats=1\r\nShadowVerify=60\r\n");
+		Check(!settings.shadowStats && settings.shadowVerify == 0, "... and never from the server's");
+	}
+
+	void Reading()
+	{
+		Files("[Perf]\r\nFarCascadeCache=0\r\n", "");
+		const auto poll = [] {
+			bool any = false;
+			for (int i = 0; i < 30; ++i)
+				any |= Poll();
+			return any;
+		};
+		Check(!poll(), "the first look only learns the files");
+		Check(!poll(), "nothing changed: nothing is read again");
+		Write(kServerIniPath, "[Perf]\r\nKeptShadows=1\r\n");
+		Check(poll() && settings.keptShadows && settings.skylightingEvery == 4, "a server's file that arrives is read");
+		std::filesystem::remove(kServerIniPath);
+		Check(poll() && !settings.keptShadows && settings.skylightingEvery == 1, "one that goes too");
+		Check(!poll(), "and then all is quiet");
+	}
+
+	// ---- how fast things go ----
+	struct Run
+	{
+		int keeps = 0, draws = 0;
+		float worst = 0;  // how far the thing was from its image on a kept frame
+	};
+	// a_speed units a second at a_fps, the schedule of FarCascadeEvery=a_every, for five seconds.
+	Run Walk(float a_speed, float a_fps, uint32_t a_every, float a_stopAfter = 1e9f)
+	{
+		Rules::MoverWatch w;
+		Run r{};
+		int key = 0;
+		uint32_t inRow = 0;
+		float drawnAt = 0;
+		const float x0 = 50000.0f;
+		for (int f = 1; f < static_cast<int>(a_fps * 5); ++f) {
+			const double t = f / static_cast<double>(a_fps);
+			const float x = x0 + a_speed * std::min(static_cast<float>(t), a_stopAfter);
+			const bool may = f % a_every != 0 && inRow + 1 < a_every && w.MayKeep(t);
+			if (may) {
+				++inRow;
+				++r.keeps;
+				r.worst = std::max(r.worst, x - drawnAt);
+				continue;
+			}
+			inRow = 0;
+			++r.draws;
+			w.BeginDraw(t);
+			w.See(&key, { x, 0, 0 });
+			w.See(&key, { x, 0, 0 });  // two passes of one shape
+			drawnAt = x;
+		}
+		return r;
+	}
+
+	void Movers()
+	{
+		const float bias = 23.0f;  // units a far caster may be off before it shades itself (100 steps of a 16 bit depth over 15,300 units)
+		const struct
+		{
+			const char* what;
+			float speed, fps;
+			bool keeps;
+		} cases[] = {
+			{ "someone standing, 60 FPS", 0, 60, true },
+			{ "someone walking, 30 FPS", 90, 30, true },
+			{ "someone running, 99 FPS", 400, 99, true },
+			{ "someone running, 60 FPS", 400, 60, true },
+			{ "someone running, 30 FPS", 400, 30, false },
+			{ "a sprint, 60 FPS", 600, 60, false },
+			{ "a horse at a gallop, 60 FPS", 900, 60, false },
+			{ "a horse at a gallop, 144 FPS", 900, 144, true },
+			{ "a dragon, 99 FPS", 2500, 99, false },
+		};
+		for (const auto& c : cases)
+			for (uint32_t every = 2; every <= 4; ++every) {
+				const auto r = Walk(c.speed, c.fps, every);
+				Check(r.worst <= Rules::MoverWatch::kMaxLag * 1.05f, std::string(c.what) + ": its shadow trailed by " + std::to_string(r.worst) + " units at every " + std::to_string(every));
+				Check(r.worst < bias, std::string(c.what) + ": wears its own old shadow");
+				if (every == 2)
+					Check(c.keeps ? r.keeps > r.draws / 2 : r.keeps == 0, std::string(c.what) + ": kept " + std::to_string(r.keeps) + " of " + std::to_string(r.keeps + r.draws));
+			}
+		const auto stops = Walk(900, 60, 2, 2.0f);
+		Check(stops.keeps > 60, "kept again once it stands");
+
+		Rules::MoverWatch w;
+		int a = 0, b = 0;
+		Check(!w.MayKeep(1), "nothing drawn yet: not kept");
+		w.BeginDraw(1.0);
+		w.See(&a, {});
+		Check(!w.MayKeep(1.01), "one draw: no speed known, not kept");
+		w.BeginDraw(1.01);
+		w.See(&a, {});
+		w.See(&b, { 9000, 0, 0 });
+		Check(w.MayKeep(1.02), "a newcomer has no speed yet");
+		w.BeginDraw(1.02);
+		w.See(&a, {});
+		w.See(&b, { 9100, 0, 0 });
+		Check(!w.MayKeep(1.03), "... at the next draw it has");
+		w.BeginDraw(3.0);
+		w.See(&a, {});
+		Check(!w.MayKeep(3.01), "a long gap between two draws says nothing: drawn");
+		w.BeginDraw(3.01);
+		w.See(&a, {});
+		Check(w.MayKeep(3.02), "and then it goes on");
+		w.Forget();
+		Check(!w.MayKeep(3.03), "forgotten: not kept");
+		// more shapes than there is room for
+		std::vector<int> many(5000);
+		for (int turn = 0; turn < 2; ++turn) {
+			w.BeginDraw(4.0 + turn * 0.01);
+			for (auto& m : many)
+				w.See(&m, {});
+		}
+		Check(!w.MayKeep(4.02), "a table that is full: not kept");
+		for (int turn = 0; turn < 2; ++turn) {
+			w.BeginDraw(4.1 + turn * 0.01);
+			for (int i = 0; i < 2500; ++i)
+				w.See(&many[i], {});
+		}
+		Check(w.MayKeep(4.12), "2500 still ones are fine");
+	}
+
+	// ---- does the frozen box hold the ground this frame wants? ----
+	V3 Cross(const V3& a, const V3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+	V3 Unit(const V3& a) { return Rules::Scale(a, 1.0f / Rules::Length(a)); }
+	struct Frame
+	{
+		V3 forward, right, up, at;
+	};
+	Frame Look(const V3& a_sun, const V3& a_at)
+	{
+		Frame f;
+		f.forward = Unit(a_sun);
+		f.right = Unit(Cross(f.forward, { 0, 0, 1 }));  // the engine's: a fixed world up, never turned with the view
+		f.up = Cross(f.right, f.forward);
+		f.at = a_at;
+		return f;
+	}
+
+	void Ground()
+	{
+		std::mt19937 rng(20261223);
+		const auto r = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+		int held = 0, refused = 0, rolled = 0;
+		float worst = 0;
+		for (int n = 0; n < 200000; ++n) {
+			const V3 sun0 = Unit({ r(-1, 1), r(-1, 1), r(-1.0f, -0.15f) });
+			const float turn = r(0, 1) < 0.5f ? 0.0f : r(0, 0.3f) * 0.01745329f;
+			const V3 sun = Unit(Rules::Sub(sun0, Rules::Scale({ r(-1, 1), r(-1, 1), r(-1, 1) }, -turn * 0.6f)));
+			const float half = r(1500, 11000), far_ = r(14000, 18000);
+			const Rules::Box now{ -half * r(0.3f, 1), half * r(0.3f, 1), half * r(0.3f, 1), -half * r(0.3f, 1), 10, far_ };
+			Rules::Box frozen{ -half, half, half, -half, 10, far_ };
+			const float grow = 1.15f, c = (frozen.front + frozen.back) / 2, h = (frozen.back - frozen.front) / 2 * grow;
+			frozen = { -half * grow, half * grow, half * grow, -half * grow, c - h, c + h };
+			const float reach = r(0, 1) < 0.5f ? 300.0f : 3000.0f;
+			const V3 at0{ r(-90000, 90000), r(-90000, 90000), r(-9000, 9000) }, move{ r(-reach, reach), r(-reach, reach), r(-reach, reach) };
+			const Frame a = Look(sun0, at0), b = Look(sun, { at0.x + move.x, at0.y + move.y, at0.z + move.z });
+			const auto square = [](const V3& v) { return Rules::Dot(v, v); };
+			const float turned = 2 * std::asin(std::min(1.0f, std::sqrt((square(Rules::Sub(a.right, b.right)) + square(Rules::Sub(a.up, b.up)) + square(Rules::Sub(a.forward, b.forward))) / 8)));
+			if (turned > 0.25f * 0.01745329f) {  // FarCascadeSunDegrees: drawn again without asking
+				++rolled;
+				continue;
+			}
+			if (!Rules::Contained(now, frozen, move, sun0, turned)) {
+				++refused;
+				continue;
+			}
+			++held;
+			// the eight corners of what this frame wants, seen from the frozen camera
+			for (int k = 0; k < 8; ++k) {
+				const float x = k & 1 ? now.left : now.right, y = k & 2 ? now.top : now.bottom, z = k & 4 ? now.front : now.back;
+				const V3 p{ b.at.x + b.right.x * x + b.up.x * y + b.forward.x * z, b.at.y + b.right.y * x + b.up.y * y + b.forward.y * z, b.at.z + b.right.z * x + b.up.z * y + b.forward.z * z };
+				const V3 d = Rules::Sub(p, a.at);
+				const float px = Rules::Dot(d, a.right), py = Rules::Dot(d, a.up), pz = Rules::Dot(d, a.forward);
+				const float out = std::max({ frozen.left - px, px - frozen.right, frozen.bottom - py, py - frozen.top, frozen.front - pz, pz - frozen.back });
+				worst = std::max(worst, out);
+			}
+		}
+		// (a unit of the world is 1.4 cm; floats at 90,000 are good to a hundredth)
+		Check(worst <= 1.0f, "ground outside the frozen box although it was said to hold it: by " + std::to_string(worst) + " units");
+		Check(held > 20000 && refused > 20000, "both answers were tried: held " + std::to_string(held) + ", refused " + std::to_string(refused) + ", turned too far " + std::to_string(rolled));
+	}
+
+	// ---- comparing two images ----
+	void Images()
+	{
+		const uint32_t w = 64, h = 32;
+		const size_t pitchA = w * 2 + 16, pitchB = w * 2;
+		std::vector<std::byte> a(pitchA * h), b(pitchB * h);
+		const auto at = [](std::vector<std::byte>& v, size_t pitch, uint32_t x, uint32_t y) -> uint16_t& { return reinterpret_cast<uint16_t*>(v.data() + pitch * y)[x]; };
+		for (uint32_t y = 0; y < h; ++y)
+			for (uint32_t x = 0; x < w; ++x)
+				at(a, pitchA, x, y) = at(b, pitchB, x, y) = x < 32 ? 30000 : 65535;
+		const auto read = [](const std::byte* a_row, uint32_t a_x) { return static_cast<float>(reinterpret_cast<const uint16_t*>(a_row)[a_x]) / 65535.0f; };
+		const auto compare = [&] { return Rules::Compare(a.data(), b.data(), pitchA, pitchB, w, h, 100.0f / 65535.0f, read); };
+		auto d = compare();
+		Check(d.texels == w * h && d.covered == 32 * h && d.ghosts == 0 && d.lacking == 0, "the same image twice");
+		at(a, pitchA, 1, 1) = 30050;
+		Check(compare().lacking == 0 && compare().ghosts == 0, "less than the bias is no difference");
+		at(a, pitchA, 40, 5) = 20000;  // a caster in the kept image that is not there any more
+		at(a, pitchA, 2, 9) = 65535;   // one that is there now and was not
+		d = compare();
+		Check(d.ghosts == 1 && d.lacking == 1 && std::fabs(d.worstGhost - 45535.0f / 65535.0f) < 1e-4f, "one ghost, one lacking");
+	}
+}
+
+int main()
+{
+	Switches();
+	Reading();
+	Movers();
+	Ground();
+	Images();
+	std::printf("%d checked, %d failed\n", checked, failed);
+	return failed ? 1 : 0;
+}

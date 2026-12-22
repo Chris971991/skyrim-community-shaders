@@ -255,3 +255,25 @@ Every switch is off by default ([Perf], src/DovakarnShadows.h), none changes any
   the probe shader is given a matrix that puts every probe outside the map, so it leaves them as they are and only its sun
   shadow part runs. Every frame for the first 300 frames after a loading screen.
 - The call trampoline is twice upstream's size (src/XSEPlugin.cpp) for the extra call hooks.
+
+Kept shadow maps made ready for players (2026-12-23, branch dovakarn/shadows-grass). Still off: nothing below changes a player's
+picture until the server's file says so.
+- One switch for the whole set: KeptShadows=1 in Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini, a file the server hands
+  to every player. It turns on FarCascadeCache, FarCascadeSkipEarly, FarCascadeMinTexels=2, FarCascadeEvery=2,
+  LocalShadowStillEvery=8 and SkylightingEvery=4, or the values that file names instead. A player whose launcher has "Faster
+  rendering" off does not get it; a switch named in the player's own CommunityShaders_Dovakarn.ini wins. Both files are re-read
+  when they change (src/DovakarnShadows.h).
+- FarCascadeEvery keeps the far map only while nothing that moves in it has gone more than 8 units since it was drawn, told by
+  how far each moving caster went between the last two draws (src/Dovakarn/ShadowRules.h, MoverWatch). The far cascade's depth
+  bias is about 23 units, so nothing wears its own old shadow; a gallop or a slow PC is drawn every frame by itself.
+- Every cached reference is looked at once in 30 frames: hidden, switched off, deleted, moved away or given new 3D without an
+  event, and the cache is drawn again.
+- The cache is also drawn again for another light object, for a cascade camera that turned more than FarCascadeSunDegrees in
+  any way (near the zenith a small step of the sun turns it about its own axis), and when trees begin or stop swaying
+  (DovakarnShadows::treesMove, set by whatever moves them; while it is set they are drawn every time).
+- FarCascadeMinTexels never leaves out a caster of more than 8 units' radius, so a coarse map keeps heads and shields.
+- A still local light's map is kept for a tenth of a second at most, whatever the frame rate.
+- ShadowVerify=N (test aid): every Nth frame the still casters are drawn again through the kept camera and compared with the
+  kept image, texel by texel, one log line each.
+- ShadowStats counts a frame limiter's wait as "present": BSGraphics::Renderer::End is hooked the first time it is on.
+- tools/dovakarn-tests/shadow-rules.cpp tries the rules above without the game.

@@ -335,6 +335,29 @@ namespace DovakarnShadows::Groups
 		partial = true;
 	}
 
+	namespace
+	{
+		// BSGraphics::Renderer::End, which calls Present: a frame limiter (SSE Display Tweaks) waits between the two, and that
+		// wait is Present's, not the interface's. Hooked the first time frames are measured, so never in a player's game.
+		struct Renderer_End
+		{
+			static void thunk(void* a_renderer)
+			{
+				PresentStart();
+				func(a_renderer);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+		void HookEnd()
+		{
+			static const bool once = [] {
+				stl::detour_thunk<Renderer_End>(REL::RelocationID(75461, 77246));
+				return true;
+			}();
+			(void)once;
+		}
+	}
+
 	void FrameStart()
 	{
 		if (!settings.shadowStats) {
@@ -376,6 +399,7 @@ namespace DovakarnShadows::Groups
 			return;
 		}
 		if (!active) {
+			HookEnd();
 			owner = GetCurrentThreadId();
 			Calibrate();
 			Reset();
