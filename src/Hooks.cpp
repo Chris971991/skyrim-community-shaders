@@ -4,6 +4,7 @@
 #include "Utils/ExternalEmittance.h"
 
 #include "Feature.h"
+#include "Dovakarn/ShadowGroups.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "ShaderCache.h"
@@ -322,6 +323,7 @@ struct IDXGISwapChain_Present
 {
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
+		DovakarnShadows::Groups::PresentStart();  // Dovakarn: [Perf] ShadowStats, one branch when off
 		globals::state->Reset();
 
 		HRESULT retval = globals::features::hdrDisplay.HandleSwapChainPresent(
@@ -335,6 +337,7 @@ struct IDXGISwapChain_Present
 		globals::features::screenshotFeature.ProcessCaptureRequest();
 
 		TracyD3D11Collect(globals::state->tracyCtx);
+		DovakarnShadows::Groups::PresentDone();
 
 		return retval;
 	}
@@ -572,6 +575,7 @@ namespace Hooks
 	{
 		static void thunk(int64_t a1)
 		{
+			DovakarnShadows::Groups::InterfaceStart();  // Dovakarn: [Perf] ShadowStats
 			const bool temporal = Util::GetTemporal();
 			Util::SetTemporal(false);
 			func(a1);

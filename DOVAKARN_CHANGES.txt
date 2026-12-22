@@ -235,7 +235,11 @@ Every switch is off by default ([Perf], src/DovakarnShadows.h), none changes any
 - ShadowStats=1 also logs, every 300 frames, the whole frame split into named parts (src/Dovakarn/ShadowGroups.*): draws,
   depth-only draws and main-thread time for the sun's near and far cascades (gather and draw apart), its pre-pass, the
   focus shadows, the local shadow lights, the depth pre-pass, the shadow masks, the rain and the skylighting height maps
-  and the lit scene; and one line for each local shadow light.
+  and the lit scene, what comes after it, the interface, Present and the game's own update; and one line for each local
+  shadow light. Beside them the overlay's own table (every shader type: draws, and the time before each draw), and the
+  slowest frame of each block with its whole split and the time of day it came. A frame goes from Present to Present; the
+  world, a menu (by its name) and a loading screen each have blocks of their own. It says what the counting costs: one
+  time stamp read a draw. What the sun's casters are (every 600 frames, above) is counted at ShadowStats=2 only.
 - FarCascadeEvery=N (1-4, with FarCascadeCache=1): the far cascade is gathered and drawn every Nth frame; between them its
   slice, camera and matrix stay (the cache froze the camera already). A cache refresh is never put off.
   Drawn every frame while the view turns (over 0.1 degree) or moves far since the last gather: that gather took in casters

@@ -678,8 +678,11 @@ namespace DovakarnShadows::Schedule
 		{
 			static void thunk(bool a_arg)
 			{
-				Groups::Scope scope(Groups::Group::World);
-				func(a_arg);
+				{
+					Groups::Scope scope(Groups::Group::World);
+					func(a_arg);
+				}
+				Groups::SceneDone();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

@@ -9,7 +9,7 @@
 // Dovakarn (GPL-3.0, 2026-12-19). Measures what the sun shadow cascades cost the main thread and what they draw:
 // per cascade, the time spent in its render call, the passes by call site and by kind of caster, and how often
 // the same mesh repeats (the prize for instanced shadow casters). Logs averages every 600 frames when
-// [Perf] ShadowStats=1. Costs one predictable branch per pass when off.
+// [Perf] ShadowStats=2. Costs one predictable branch per pass when off.
 //
 // Engine layout used (1.6.1170, read in Ghidra; AE only, the counters stay off on other runtimes):
 //   BSShadowDirectionalLight +0x140 cascade count, +0x148 ShadowMapData array (0xF0 each), +0x560 sun direction.
@@ -300,7 +300,7 @@ namespace DovakarnShadows
 		{
 			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} "
 						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={}",
-				a_what, settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly,
+				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly,
 				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery);
 		}
 	}
@@ -366,7 +366,7 @@ namespace DovakarnShadows
 			PollSettings();  // the once-a-frame hook is not in
 		FarCascadeCache::BeginCascade(a_light, a_cascade);
 		const bool draw = !FarCascadeCache::KeptThisFrame(a_light, a_cascade);
-		if (!settings.shadowStats || !runtimeOk || a_cascade >= kMaxCascades)
+		if (!settings.shadowCasters || !runtimeOk || a_cascade >= kMaxCascades)
 			return draw;
 		if (!frames)
 			frames = new CascadeFrame[kMaxCascades]();
@@ -382,7 +382,7 @@ namespace DovakarnShadows
 	{
 		FarCascadeCache::EndCascade(a_light, a_cascade);
 		currentCascade = -1;
-		if (!settings.shadowStats || !runtimeOk || a_cascade >= kMaxCascades || !frames)
+		if (!settings.shadowCasters || !runtimeOk || a_cascade >= kMaxCascades || !frames)
 			return;
 		LARGE_INTEGER now;
 		QueryPerformanceCounter(&now);
@@ -444,7 +444,7 @@ namespace DovakarnShadows
 			static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 			{
 				if (currentCascade >= 0) {
-					if (settings.shadowStats)
+					if (settings.shadowCasters)
 						CountPass(a_pass, a_technique, 4);
 					if (FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags, reinterpret_cast<FarCascadeCache::DrawFn>(func.address())))
 						return;
@@ -470,7 +470,7 @@ namespace DovakarnShadows
 					return;  // nothing was gathered; the count this call takes is its caller's scratch
 				Groups::Scope scope(Groups::Group::MapPrePass);
 				LARGE_INTEGER start{}, end{};
-				const bool timed = settings.shadowStats && runtimeOk && cascade < kMaxCascades;
+				const bool timed = settings.shadowCasters && runtimeOk && cascade < kMaxCascades;
 				if (timed)
 					QueryPerformanceCounter(&start);
 				func(a_light, a_descriptor, a_arg2, a_flags);

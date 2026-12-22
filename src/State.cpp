@@ -59,9 +59,9 @@ void State::Draw()
 {
 	ZoneScoped;
 
-	// Dovakarn: which part of the frame this draw belongs to ([Perf] ShadowStats)
+	// Dovakarn: which part of the frame this draw belongs to, and its shader type ([Perf] ShadowStats)
 	if (DovakarnShadows::Groups::active)
-		DovakarnShadows::Groups::CountDraw(currentShader && currentShader->shaderType.get() == RE::BSShader::Type::Utility);
+		DovakarnShadows::Groups::CountDraw(currentShader ? static_cast<uint32_t>(currentShader->shaderType.get()) : 0u);
 
 	auto shaderCache = globals::shaderCache;
 	auto weatherManager = globals::weatherManager;

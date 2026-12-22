@@ -7,7 +7,9 @@
 // Same file, same section:
 //   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini
 //   [Perf]
-//   ShadowStats=0          ; debug: log sun shadow cascade costs and caster counts every 600 frames
+//   ShadowStats=0          ; debug, 1: log what the frame goes on, named parts and shader types, the slowest frame of each block
+//                          ; with its split (Dovakarn/ShadowGroups.h); 2: also what the sun's casters are, every 600 frames
+//                          ; (a table lookup a caster, so the shadow rows read high with it)
 //   FarCascadeCache=0      ; keep the far sun cascade's still casters in a cache, redraw only moving ones each frame
 //   FarCascadeCacheSeconds=4 ; longest a cache is kept before a full redraw (also redrawn on any sun or big camera move)
 //   FarCascadeMargin=0.15  ; the far cascade covers this much more ground each way, so the camera can move that far
@@ -34,6 +36,7 @@ namespace DovakarnShadows
 	struct Settings
 	{
 		bool shadowStats = false;
+		bool shadowCasters = false;
 		bool logSunCullInput = false;  // tracing aid only: walks the scene every 600 frames (a hitch); never on in a reading
 		bool farCascadeCache = false;
 		float farCascadeCacheSeconds = 4.0f;
@@ -64,6 +67,7 @@ namespace DovakarnShadows
 	inline void Load()
 	{
 		settings.shadowStats = GetPrivateProfileIntA("Perf", "ShadowStats", 0, kIniPath) != 0;
+		settings.shadowCasters = GetPrivateProfileIntA("Perf", "ShadowStats", 0, kIniPath) >= 2;
 		settings.logSunCullInput = GetPrivateProfileIntA("Perf", "LogSunCullInput", 0, kIniPath) != 0;
 		settings.farCascadeCache = GetPrivateProfileIntA("Perf", "FarCascadeCache", 0, kIniPath) != 0;
 		settings.farCascadeCacheSeconds = ReadFloat("FarCascadeCacheSeconds", "4", 0.1f, 60.0f, 4.0f);

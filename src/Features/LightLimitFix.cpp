@@ -1031,7 +1031,7 @@ void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::B
 {
 	// Dovakarn: sun cascade passes (DovakarnShadows.h): counters, and still casters already in the far cascade cache
 	if (DovakarnShadows::currentCascade >= 0) {
-		if (DovakarnShadows::settings.shadowStats)
+		if (DovakarnShadows::settings.shadowCasters)
 			DovakarnShadows::CountPass(a_pass, a_technique, N);
 		// a held-back pass is drawn later straight through func (shadow passes need nothing else from this thunk)
 		if (DovakarnShadows::FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags,
