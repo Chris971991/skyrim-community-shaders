@@ -26,7 +26,7 @@ class ConstantBuffer;
 struct Wind : Feature
 {
 	// Raise when Wind.hlsli or the code that calls it changes: it is in the name of the cached vertex shaders
-	static constexpr int kShaderRevision = 1;
+	static constexpr int kShaderRevision = 2;
 
 	virtual inline std::string GetName() override { return "Wind"; }
 	virtual inline std::string GetShortName() override { return "Wind"; }

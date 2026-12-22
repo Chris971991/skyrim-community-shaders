@@ -350,8 +350,10 @@ void Wind::Reset()
 	field.Step(seconds);
 	DovakarnWind::GpuWind data;
 	field.Fill(data, ToVec(camera));
-	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it again)
-	stillFor = field.Wind() > 0.1f || field.Used() > 0 ? 0 : stillFor + seconds;
+	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it
+	// again). Up to a wind of 0.35 (a clear day has 0.31) the push is no more than the game's own rustle, 5 or 6 units at
+	// the tips, which that map leaves out for its seconds already
+	stillFor = field.Wind() > 0.35f || field.Used() > 0 ? 0 : stillFor + seconds;
 	DovakarnShadows::treesMove = stillFor < 2;
 	if (!buffer)
 		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnWind::GpuWind>(), "Wind::Buffer");

@@ -7,7 +7,8 @@ param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # The features served (folder under features\). Not served: Terrain Helper (needs its own plugin, TerrainHelper.esp),
-# Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look).
+# Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look), Wind (2026-12-23, not measured yet; it would
+# also need package\Shaders\RunGrass.hlsl, Lighting.hlsl and Utility.hlsl, see DOVAKARN-BUILD.md).
 # Screen-Space Shadows is a core feature (the Nexus download has it too); it is served because Dovakarn changed it (its
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
 # Hair Specular (2026-12-19): the one released add-on that changes the picture and was not served; the Nexus 1.8.3

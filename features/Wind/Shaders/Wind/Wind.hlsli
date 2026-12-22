@@ -179,10 +179,12 @@ namespace Wind
 	Bend At(float3 positionWS, float3 cameraPosition, float stiffness)
 	{
 		Bend bend = (Bend)0;
-		bend.nearby = 1 - Ease((length(positionWS.xy) - Fade.x) * Fade.y);
+		// From the player's camera in every pass: a sun shadow map is drawn from thousands of units away, and a crown must
+		// throw its shadow from where it is lit
+		float3 position = positionWS + (cameraPosition - WindOrigin.xyz);
+		bend.nearby = 1 - Ease((length(position.xy) - Fade.x) * Fade.y);
 		[branch] if (bend.nearby > 0)
 		{
-			float3 position = positionWS + (cameraPosition - WindOrigin.xyz);
 			float2 wind = 0, previousWind = 0;
 			[branch] if (max(Ambient.z, PreviousAmbient.z) > 1e-3f)
 			{

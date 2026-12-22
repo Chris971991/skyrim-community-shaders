@@ -606,6 +606,9 @@ static void TreeTests()
 	const Vec3 tree{ camera.x + 700, camera.y + 1500, camera.z - 250 };
 	field.Add(Landing({ tree.x - 400, tree.y, tree.z }, true));
 	const float world[12] = { c, -s, 0, tree.x - camera.x, s, c, 0, tree.y - camera.y, 0, 0, scale, tree.z - camera.z };
+	// The sun's shadow maps are drawn from a camera of their own, far back along the sun: World and c40 are then that one's
+	const Vec3 sun{ camera.x - 9000, camera.y + 6000, camera.z + 10500 };
+	double shadow = 0;
 	int different = 0;
 	double most = 0, previous = 0, stem = 0, plainPrevious = 0;
 	int worst = 0;
@@ -634,6 +637,19 @@ static void TreeTests()
 		std::memcpy(g[7], tp, sizeof(tp));
 		context->UpdateSubresource(cb2.Get(), 0, nullptr, g, 0, 0);
 		const auto b = run(depthPass, false), b0 = run(plainDepth, false);
+		{
+			PerFrame fromSun{};
+			for (int row = 0; row < 4; ++row)
+				fromSun.rows[8 + row][row] = 1;  // what comes out is the place itself, from the sun's camera
+			fromSun.rows[40][0] = sun.x, fromSun.rows[40][1] = sun.y, fromSun.rows[40][2] = sun.z;
+			context->UpdateSubresource(cbFrame.Get(), 0, nullptr, &fromSun, 0, 0);
+			g[1][3] = tree.x - sun.x, g[2][3] = tree.y - sun.y, g[3][3] = tree.z - sun.z;
+			context->UpdateSubresource(cb2.Get(), 0, nullptr, g, 0, 0);
+			const auto dark = run(depthPass, false);
+			for (std::size_t v = 0; v < leaves.size(); ++v)
+				shadow = std::max(shadow, static_cast<double>(std::hypot(std::hypot(dark[v * 4] + (sun.x - camera.x) - a[v * 12 + 4], dark[v * 4 + 1] + (sun.y - camera.y) - a[v * 12 + 5]), dark[v * 4 + 2] + (sun.z - camera.z) - a[v * 12 + 6])));
+			context->UpdateSubresource(cbFrame.Get(), 0, nullptr, &frame, 0, 0);
+		}
 		for (std::size_t v = 0; v < leaves.size(); ++v) {
 			different += std::memcmp(&a[v * 12], &b[v * 4], 16) != 0;
 			plainSame = plainSame && std::memcmp(&a0[v * 12], &b0[v * 4], 16) == 0;
@@ -653,6 +669,7 @@ static void TreeTests()
 	}
 	std::printf("     (without wind the game's two passes %s to the bit)\n", plainSame ? "agree" : "do not agree");
 	Check(different == 0, "leaves: the depth pass and the lit pass agree to the bit", different, 0);
+	Check(shadow < 0.05, "leaves: the sun's shadow map has the crown where it is lit", shadow, 0.05);
 	Check(most > 4 && most < 45, "leaves: a storm and a landing move them, within reason", most, 45);
 	Check(stem == 0, "leaves: what the tree's maker held still stays still", stem, 0);
 	std::printf("     (frame %d is the worst for last frame's place; without wind %.5g)\n", worst, plainPrevious);
