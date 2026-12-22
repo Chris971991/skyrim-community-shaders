@@ -1,0 +1,187 @@
+#pragma once
+
+// Dovakarn (GPL-3.0, 2026-12-23): the rules that say how long a kept shadow map may stand, with nothing of the game's in
+// them, so tools/dovakarn-tests/shadow-rules.cpp can try them without it. Used by FarCascadeCache.cpp.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+
+namespace DovakarnShadows::Rules
+{
+	struct V3
+	{
+		float x = 0, y = 0, z = 0;
+	};
+	inline V3 Sub(const V3& a, const V3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+	inline V3 Scale(const V3& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
+	inline float Dot(const V3& a, const V3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+	inline float Length(const V3& a) { return std::sqrt(Dot(a, a)); }
+
+	// The six sides of an orthographic view, in units of the world.
+	struct Box
+	{
+		float left = 0, right = 0, top = 0, bottom = 0, front = 0, back = 0;
+	};
+
+	// [a, b] moved by up to a_slack either way still inside [fa, fb] (either order of the ends).
+	inline bool Inside(float a_a, float a_b, float a_fa, float a_fb, float a_slack)
+	{
+		return std::min(a_a, a_b) - a_slack >= std::min(a_fa, a_fb) && std::max(a_a, a_b) + a_slack <= std::max(a_fa, a_fb);
+	}
+
+	// The ground the engine wants this frame (its own box from its own camera position) still inside the frozen box. The
+	// engine's camera moved by a_move since the freeze: in the frozen camera's frame that shifts the wanted box by the
+	// move's part along the sun in depth and by its part across the sun sideways (in an unknown direction across, so all
+	// four sides allow the whole of it). A camera that turned, by less than the redraw angle, shifts it by at most that angle
+	// times the box's reach: the whole of its turn, not the sun's alone, for near the zenith a small step of the sun turns
+	// the camera about its own axis a good deal further. a_sun0: the sun at the freeze, of length 1; a_turn: in radians.
+	inline bool Contained(const Box& a_now, const Box& a_frozen, const V3& a_move, const V3& a_sun0, float a_turn)
+	{
+		const float along = Dot(a_move, a_sun0);
+		const float across = Length(Sub(a_move, Scale(a_sun0, along)));
+		const float reach = std::max(std::fabs(a_now.front), std::fabs(a_now.back)) +
+		                    std::max({ std::fabs(a_now.left), std::fabs(a_now.right), std::fabs(a_now.top), std::fabs(a_now.bottom) });
+		const float turn = a_turn * reach;
+		return Inside(a_now.left, a_now.right, a_frozen.left, a_frozen.right, across + turn) &&
+		       Inside(a_now.bottom, a_now.top, a_frozen.bottom, a_frozen.top, across + turn) &&
+		       Inside(a_now.front, a_now.back, a_frozen.front, a_frozen.back, std::fabs(along) + turn);
+	}
+
+	// How fast the quickest far caster goes, told by where each stood at the last two draws of the far map. A map may be
+	// kept (FarCascadeEvery) only while nothing in it can have moved more than kMaxLag since it was drawn: further, and a body
+	// would wear its own old shadow on its lit side (the far cascade's depth bias, 100 steps of a 16 bit depth, is about 23
+	// units along the sun, so 8 leaves room) and its shadow would trail it by more than a shadow map texel or two. In units,
+	// not in frames, so a slow PC, a gallop or a dragon goes back to a map drawn every frame by itself.
+	// The keys are only compared, never followed.
+	class MoverWatch
+	{
+	public:
+		static constexpr float kMaxLag = 8.0f;
+
+		// The far map is about to be drawn. a_seconds: any clock that runs on.
+		void BeginDraw(double a_seconds)
+		{
+			if (!tables)
+				tables = std::make_unique<Table[]>(2);
+			current ^= 1;
+			auto& t = tables[current];
+			t.fill = 0;
+			if (++t.stamp == 0) {
+				std::memset(static_cast<void*>(t.entries), 0, sizeof(t.entries));
+				t.stamp = 1;
+			}
+			interval = a_seconds - drawnAt;
+			comparable = drawn && interval > 0.0 && interval < 0.5;
+			drawnAt = a_seconds;
+			fastest = 0;
+			full = false;
+			drawn = true;
+		}
+		// One shape of the map that is not still, once a pass.
+		void See(const void* a_key, const V3& a_at)
+		{
+			if (!tables || full)
+				return;
+			auto& now = tables[current];
+			if (!now.Add(a_key, a_at, full) || !comparable)
+				return;
+			if (const V3* before = tables[current ^ 1].Find(a_key))
+				fastest = std::max(fastest, Length(Sub(a_at, *before)) / static_cast<float>(interval));
+			// (a shape that was not in the last map: its speed is known at the next draw)
+		}
+		// Units nothing in the map has gone beyond by now.
+		float Lag(double a_seconds) const
+		{
+			return !drawn || !comparable || full ? 1e9f : fastest * static_cast<float>(std::max(0.0, a_seconds - drawnAt));
+		}
+		bool MayKeep(double a_seconds) const { return Lag(a_seconds) <= kMaxLag; }
+		float Fastest() const { return fastest; }
+		void Forget() { drawn = comparable = false; }
+
+	private:
+		static constexpr uint32_t kBits = 12, kSize = 1u << kBits;
+		struct Entry
+		{
+			const void* key;
+			V3 at;
+			uint32_t stamp;
+		};
+		struct Table
+		{
+			Entry entries[kSize]{};
+			uint32_t stamp = 0;
+			uint32_t fill = 0;
+
+			static uint32_t Start(const void* a_key) { return static_cast<uint32_t>((reinterpret_cast<uint64_t>(a_key) * 0x9E3779B97F4A7C15ull) >> (64 - kBits)); }
+			// False: it was in already, or there is no more room (a_full).
+			bool Add(const void* a_key, const V3& a_at, bool& a_full)
+			{
+				for (uint32_t i = Start(a_key);; i = (i + 1) & (kSize - 1)) {
+					auto& e = entries[i];
+					if (e.stamp != stamp) {
+						if (fill >= kSize / 4 * 3) {
+							a_full = true;
+							return false;
+						}
+						e = { a_key, a_at, stamp };
+						++fill;
+						return true;
+					}
+					if (e.key == a_key)
+						return false;
+				}
+			}
+			const V3* Find(const void* a_key) const
+			{
+				if (stamp == 0)
+					return nullptr;
+				for (uint32_t i = Start(a_key);; i = (i + 1) & (kSize - 1)) {
+					const auto& e = entries[i];
+					if (e.stamp != stamp)
+						return nullptr;
+					if (e.key == a_key)
+						return &e.at;
+				}
+			}
+		};
+		std::unique_ptr<Table[]> tables;
+		uint32_t current = 0;
+		double drawnAt = 0, interval = 0;
+		float fastest = 0;
+		bool drawn = false, comparable = false, full = false;
+	};
+
+	// Two images of the same still casters through the same camera, texel by texel ([Perf] ShadowVerify): what the kept
+	// one shows that is not there any more (a ghost), and what is there that it lacks.
+	struct ImageDifference
+	{
+		uint64_t texels = 0, covered = 0, ghosts = 0, lacking = 0;
+		float worstGhost = 0;  // how far (in shares of the depth range) the kept image's caster stands before what is there now
+	};
+	// a_read(row pointer, x) -> depth 0..1, 1 = nothing there. a_step: differences up to this are the same depth.
+	template <class Read>
+	ImageDifference Compare(const std::byte* a_kept, const std::byte* a_fresh, size_t a_keptPitch, size_t a_freshPitch, uint32_t a_width, uint32_t a_height, float a_step, Read a_read)
+	{
+		ImageDifference d;
+		d.texels = static_cast<uint64_t>(a_width) * a_height;
+		for (uint32_t y = 0; y < a_height; ++y) {
+			const auto* k = a_kept + y * a_keptPitch;
+			const auto* f = a_fresh + y * a_freshPitch;
+			for (uint32_t x = 0; x < a_width; ++x) {
+				const float kept = a_read(k, x), fresh = a_read(f, x);
+				d.covered += fresh < 1.0f;
+				if (kept < fresh - a_step) {
+					d.ghosts++;
+					d.worstGhost = std::max(d.worstGhost, fresh - kept);
+				} else if (fresh < kept - a_step) {
+					d.lacking++;
+				}
+			}
+		}
+		return d;
+	}
+}

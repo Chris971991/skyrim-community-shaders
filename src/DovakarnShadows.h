@@ -4,9 +4,16 @@
 // Modified by the Dovakarn team, 2026-12-19. Every change in this fork is listed in DOVAKARN_CHANGES.txt.
 //
 // Kept apart from DovakarnPerf.h so the shadow work merges cleanly with the other performance changes.
-// Same file, same section:
-//   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini
-//   [Perf]
+// Two files, one section each ([Perf]):
+//   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini        the player's own (the launcher writes it from their choices)
+//   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
+// Kept shadow maps as one thing (2026-12-23): KeptShadows=1 in the SERVER's file turns the set below on for everyone,
+// each switch at the value the server's file gives it, or without one at the set's own value (in brackets):
+//   FarCascadeCache (1), FarCascadeSkipEarly (1), FarCascadeMinTexels (2), FarCascadeEvery (2), LocalShadowStillEvery (8),
+//   SkylightingEvery (4)
+// Not for a player whose own file says KeptShadows=0, or, with no KeptShadows there, PrefetchNextPass=0 (the launcher's
+// "Faster rendering" is off). A switch named in the player's own file is always what that file says.
+// Without KeptShadows=1 in the server's file, all is as below: a switch is off unless the player's own file names it.
 //   ShadowStats=0          ; debug, 1: log what the frame goes on, named parts and shader types, the slowest frame of each block
 //                          ; with its split (Dovakarn/ShadowGroups.h); 2: also what the sun's casters are, every 600 frames
 //                          ; (a table lookup a caster, so the shadow rows read high with it)
@@ -16,20 +23,30 @@
 //                          ; before a redraw (its shadows get that much coarser: 0.15 = 15% larger texels)
 //   FarCascadeSunDegrees=0.25 ; how far the sun may turn before a redraw (the far cascade lags the near one by at most this)
 //   FarCascadeEvery=1      ; with FarCascadeCache=1: gather and draw the far cascade only every Nth frame (1-4); between
-//                          ; them its shadow map stays as it is, so far moving shadows step at that rate
+//                          ; them its shadow map stays as it is, but never while something in it moves more than 8 units
+//                          ; between two draws (Dovakarn/ShadowRules.h, MoverWatch)
 //   FarCascadeSkipEarly=0  ; with FarCascadeCache=1: a still caster already in the cache costs a lookup, no passes at all
-//   FarCascadeMinTexels=0  ; leave casters smaller than this many shadow map texels across out of the far cascade (0 = off)
+//   FarCascadeMinTexels=0  ; leave casters smaller than this many shadow map texels across out of the far cascade (0 = off;
+//                          ; never one of more than 8 units' radius, however coarse the map)
 //   LocalShadowEvery=1     ; draw each shadow-casting light's map only every Nth frame (1-4), one light after the other
 //   LocalShadowStillEvery=1 ; ... every Nth frame while the light and everything in its map stand still (1-30); works alone:
-//                          ; LocalShadowEvery=1 with this at 8 changes nothing for a light with anything moving in it
+//                          ; LocalShadowEvery=1 with this at 8 changes nothing for a light with anything moving in it;
+//                          ; at most a tenth of a second at any frame rate
 //   LocalShadowMaxMove=8   ; ... but at once when the light moved more than this many units since its map was drawn
 //   SkylightingEvery=1     ; draw skylighting's height map only every Nth frame (1-8); its probes gather over many frames,
 //                          ; so they settle that much more slowly (every frame for 300 frames after a new place)
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
-// A missing file or key means the default shown. The file is re-read when it changes (checked every 30 frames),
+//   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
+//                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
+// A missing file or key means the default shown. Both files are re-read when either changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
 #include <Windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace DovakarnShadows
 {
@@ -50,57 +67,106 @@ namespace DovakarnShadows
 		int localShadowStillEvery = 1;
 		float localShadowMaxMove = 8.0f;
 		int skylightingEvery = 1;
+		int shadowVerify = 0;
+		bool keptShadows = false;  // the server's set is on for this player
 	};
-
-	inline float ReadFloat(const char* a_key, const char* a_default, float a_min, float a_max, float a_fallback)
-	{
-		char buf[32]{};
-		GetPrivateProfileStringA("Perf", a_key, a_default, buf, sizeof(buf), ".\\Data\\SKSE\\Plugins\\CommunityShaders_Dovakarn.ini");
-		const float v = static_cast<float>(std::atof(buf));
-		return (v >= a_min && v <= a_max) ? v : a_fallback;
-	}
 
 	inline Settings settings{};
 
+	// Set by whatever makes trees sway so far that a shadow map kept for seconds shows it (our wind): while it is true trees
+	// count as moving casters in the far cascade's cache, drawn every time. Any thread; a change redraws the cache.
+	inline std::atomic<bool> treesMove{ false };
+
 	inline constexpr auto kIniPath = ".\\Data\\SKSE\\Plugins\\CommunityShaders_Dovakarn.ini";
+	inline constexpr auto kServerIniPath = ".\\Data\\SKSE\\Plugins\\CommunityShaders_DovakarnServer.ini";
+
+	// One read of both files.
+	struct Reader
+	{
+		bool kept = false;
+
+		static bool Named(const char* a_path, const char* a_key, char (&a_value)[32])
+		{
+			GetPrivateProfileStringA("Perf", a_key, "", a_value, sizeof(a_value), a_path);
+			return a_value[0] != 0;
+		}
+		static int Whole(const char* a_path, const char* a_key, int a_missing)
+		{
+			char v[32]{};
+			return Named(a_path, a_key, v) ? std::atoi(v) : a_missing;
+		}
+
+		Reader()
+		{
+			const int wanted = Whole(kIniPath, "KeptShadows", Whole(kIniPath, "PrefetchNextPass", 1));
+			kept = wanted != 0 && Whole(kServerIniPath, "KeptShadows", 0) != 0;
+		}
+		// The player's own file, else (kept shadows on) the server's, else the set's own value; without them a_off.
+		float Number(const char* a_key, float a_off, float a_set, float a_min, float a_max) const
+		{
+			char v[32]{};
+			float value = kept ? a_set : a_off;
+			if (Named(kIniPath, a_key, v) || (kept && Named(kServerIniPath, a_key, v)))
+				value = static_cast<float>(std::atof(v));
+			return value >= a_min && value <= a_max ? value : a_off;  // nonsense: as if off
+		}
+		float Number(const char* a_key, float a_default, float a_min, float a_max) const { return Number(a_key, a_default, a_default, a_min, a_max); }
+		bool On(const char* a_key, bool a_off, bool a_set) const { return Number(a_key, a_off, a_set, -1e9f, 1e9f) != 0; }
+		int Count(const char* a_key, int a_set, int a_max) const
+		{
+			const float v = Number(a_key, 1.0f, static_cast<float>(a_set), -1e9f, 1e9f);
+			return v < 1.0f ? 1 : v > static_cast<float>(a_max) ? a_max : static_cast<int>(v);
+		}
+	};
 
 	inline void Load()
 	{
-		settings.shadowStats = GetPrivateProfileIntA("Perf", "ShadowStats", 0, kIniPath) != 0;
-		settings.shadowCasters = GetPrivateProfileIntA("Perf", "ShadowStats", 0, kIniPath) >= 2;
-		settings.logSunCullInput = GetPrivateProfileIntA("Perf", "LogSunCullInput", 0, kIniPath) != 0;
-		settings.farCascadeCache = GetPrivateProfileIntA("Perf", "FarCascadeCache", 0, kIniPath) != 0;
-		settings.farCascadeCacheSeconds = ReadFloat("FarCascadeCacheSeconds", "4", 0.1f, 60.0f, 4.0f);
-		settings.farCascadeMargin = ReadFloat("FarCascadeMargin", "0.15", 0.02f, 0.5f, 0.15f);
-		settings.farCascadeSunDegrees = ReadFloat("FarCascadeSunDegrees", "0.25", 0.01f, 2.0f, 0.25f);
-		settings.farCascadeCacheTrees = GetPrivateProfileIntA("Perf", "FarCascadeCacheTrees", 1, kIniPath) != 0;
-		const auto count = [](const char* a_key, int a_max) {
-			const int v = static_cast<int>(GetPrivateProfileIntA("Perf", a_key, 1, kIniPath));
-			return v < 1 ? 1 : (v > a_max ? a_max : v);
-		};
-		settings.farCascadeEvery = count("FarCascadeEvery", 4);
-		settings.farCascadeSkipEarly = GetPrivateProfileIntA("Perf", "FarCascadeSkipEarly", 0, kIniPath) != 0;
-		settings.farCascadeMinTexels = ReadFloat("FarCascadeMinTexels", "0", 0.0f, 16.0f, 0.0f);
-		settings.localShadowEvery = count("LocalShadowEvery", 4);
-		settings.localShadowStillEvery = count("LocalShadowStillEvery", 30);
-		settings.localShadowMaxMove = ReadFloat("LocalShadowMaxMove", "8", 0.0f, 256.0f, 8.0f);
-		settings.skylightingEvery = count("SkylightingEvery", 8);
+		const Reader r;
+		Settings s;
+		s.keptShadows = r.kept;
+		const int stats = Reader::Whole(kIniPath, "ShadowStats", 0);
+		s.shadowStats = stats != 0;
+		s.shadowCasters = stats >= 2;
+		s.logSunCullInput = Reader::Whole(kIniPath, "LogSunCullInput", 0) != 0;
+		s.shadowVerify = Reader::Whole(kIniPath, "ShadowVerify", 0);
+		if (s.shadowVerify < 0)
+			s.shadowVerify = 0;
+		s.farCascadeCache = r.On("FarCascadeCache", false, true);
+		s.farCascadeCacheSeconds = r.Number("FarCascadeCacheSeconds", 4.0f, 0.1f, 60.0f);
+		s.farCascadeMargin = r.Number("FarCascadeMargin", 0.15f, 0.02f, 0.5f);
+		s.farCascadeSunDegrees = r.Number("FarCascadeSunDegrees", 0.25f, 0.01f, 2.0f);
+		s.farCascadeCacheTrees = r.On("FarCascadeCacheTrees", true, true);
+		s.farCascadeEvery = r.Count("FarCascadeEvery", 2, 4);
+		s.farCascadeSkipEarly = r.On("FarCascadeSkipEarly", false, true);
+		s.farCascadeMinTexels = r.Number("FarCascadeMinTexels", 0.0f, 2.0f, 0.0f, 16.0f);
+		s.localShadowEvery = r.Count("LocalShadowEvery", 1, 4);
+		s.localShadowStillEvery = r.Count("LocalShadowStillEvery", 8, 30);
+		s.localShadowMaxMove = r.Number("LocalShadowMaxMove", 8.0f, 0.0f, 256.0f);
+		s.skylightingEvery = r.Count("SkylightingEvery", 4, 8);
+		settings = s;
 	}
 
-	// Re-reads the file when its write time changes. Call once a frame from the render thread.
+	// Re-reads the files when the write time of either changes, a file that comes or goes included. Call once a frame from the
+	// render thread.
 	inline bool Poll()
 	{
 		static uint32_t frames = 0;
-		static FILETIME lastWrite{};
+		static FILETIME seen[2]{};
+		static bool loaded = false;
 		if (++frames % 30 != 0)
 			return false;
-		WIN32_FILE_ATTRIBUTE_DATA data{};
-		if (!GetFileAttributesExA(kIniPath, GetFileExInfoStandard, &data))
+		FILETIME now[2]{};
+		const char* const paths[2] = { kIniPath, kServerIniPath };
+		for (int i = 0; i < 2; ++i) {
+			WIN32_FILE_ATTRIBUTE_DATA data{};
+			if (GetFileAttributesExA(paths[i], GetFileExInfoStandard, &data))
+				now[i] = data.ftLastWriteTime;
+		}
+		if (loaded && std::memcmp(now, seen, sizeof(now)) == 0)
 			return false;
-		if (CompareFileTime(&data.ftLastWriteTime, &lastWrite) == 0)
-			return false;
-		const bool first = lastWrite.dwLowDateTime == 0 && lastWrite.dwHighDateTime == 0;
-		lastWrite = data.ftLastWriteTime;
+		const bool first = !loaded;
+		loaded = true;
+		std::memcpy(seen, now, sizeof(now));
 		Load();
 		return !first;
 	}
