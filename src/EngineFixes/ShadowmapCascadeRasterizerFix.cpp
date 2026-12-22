@@ -1,5 +1,6 @@
 #include "ShadowmapCascadeRasterizerFix.h"
 
+#include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowStats.h"
 
 void ShadowmapRasterizerFix::Install()
@@ -35,8 +36,13 @@ void ShadowmapRasterizerFix::BSShadowDirectionalLight_RenderShadowmaps_RenderCas
 
 	// Dovakarn: cascade index and timing for the shadow counters and the far cascade cache
 	const uint32_t dovakarnCascade = DovakarnShadows::CascadeIndexOf(light, arg1, cascade);
-	DovakarnShadows::BeginCascade(light, dovakarnCascade);
-	func(light, arg1, arg2, flags);
+	const bool dovakarnDraw = DovakarnShadows::BeginCascade(light, dovakarnCascade);
+	if (dovakarnDraw) {
+		DovakarnShadows::Groups::Scope scope(dovakarnCascade == 0 ? DovakarnShadows::Groups::Group::MapNear : DovakarnShadows::Groups::Group::MapFar);
+		func(light, arg1, arg2, flags);
+	} else {
+		++*static_cast<uint32_t*>(arg2);  // this map is kept from the last frame: only count it, as the render call would
+	}
 	DovakarnShadows::EndCascade(light, dovakarnCascade);
 
 	//Restore

@@ -14,6 +14,7 @@
 #include "DovakarnShadows.h"
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowStats.h"
+#include "Dovakarn/ShadowSchedule.h"
 
 #include <numbers>
 #include <xmmintrin.h>
@@ -1036,6 +1037,8 @@ void LightLimitFix::Hooks::BSBatchRenderer_RenderPassImmediately<N>::thunk(RE::B
 		if (DovakarnShadows::FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags,
 				reinterpret_cast<DovakarnShadows::FarCascadeCache::DrawFn>(func.address())))
 			return;
+	} else if (DovakarnShadows::Schedule::notingPasses) {
+		DovakarnShadows::Schedule::NotePass(a_pass);  // a local shadow light's map: does anything in it move
 	}
 	if constexpr (N == 1) {
 		if (renderPass1IsNewSite && !DovakarnPerf::settings.thirdRenderPassSite) {

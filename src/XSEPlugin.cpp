@@ -65,7 +65,7 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	DovakarnFrameGen::Load();
 	logger::info("[Dovakarn] Frame generation: {}", DovakarnFrameGen::Describe());
 	SKSE::Init(a_skse);
-	SKSE::AllocTrampoline(1 << 11);
+	SKSE::AllocTrampoline(1 << 12);  // Dovakarn: twice upstream's, for our own call hooks
 	return Load();
 }
 

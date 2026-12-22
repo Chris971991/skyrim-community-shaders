@@ -148,6 +148,10 @@ namespace DovakarnShadows::FarCascadeCache
 			int64_t lastGrowthRefreshTick = 0;
 			uint32_t cascadeAtRefresh = UINT32_MAX;
 			bool prepared = false;  // this frame's decision is made and the camera is set (before the pre-pass)
+			bool decided = false;   // ... made when the cascade was gathered (Decide), and not acted on yet
+			Decision decision = Decision::Off;
+			uint32_t decidedReason = kReasonCount;
+			uint32_t keptInRow = 0;  // frames kept since the cascade was last drawn
 
 			// this cascade render
 			Mode mode = Mode::Off;
@@ -176,7 +180,7 @@ namespace DovakarnShadows::FarCascadeCache
 
 			// statistics since the last log
 			uint64_t frames = 0, refreshFrames = 0, reuseFrames = 0, skipped = 0, drawnStill = 0, drawnNew = 0, drawnOther = 0, heldBack = 0;
-			uint64_t taintedRefreshes = 0, restoredReplays = 0;
+			uint64_t taintedRefreshes = 0, restoredReplays = 0, keptFrames = 0;
 			uint64_t reasons[kReasonCount]{};
 		};
 
@@ -581,6 +585,77 @@ namespace DovakarnShadows::FarCascadeCache
 		accumulatorHooked = true;
 	}
 
+	namespace
+	{
+		// Why this frame has to redraw the still casters, or kReasonCount when the cache still stands. a_camera is the
+		// engine's own for this frame.
+		uint32_t RefreshReason(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, RE::NiCamera* a_camera, int64_t a_now)
+		{
+			auto& s = *state;
+			const RE::NiPoint3 sun = a_light->GetShadowDirectionalLightRuntimeData().sunVector;
+			const RE::NiPoint3 pos = a_camera->world.translate;
+			const auto& frustum = a_camera->GetRuntimeData2().viewFrustum;  // this frame's (SetFrameCamera)
+			const bool sceneDue = static_cast<double>(a_now - s.lastSceneRefreshTick) / ticksPerSecond >= kMinSecondsBetweenSceneRefreshes;
+			if (!s.valid)
+				return kFirst;
+			if (sceneDue && cachedRefGone.load(std::memory_order_relaxed))
+				return kRefGone;
+			if (sceneDue && sceneChanged.load(std::memory_order_relaxed))
+				return kScene;
+			if (s.pendingRefresh && (s.pendingReason != kGrowth || static_cast<double>(a_now - s.lastGrowthRefreshTick) / ticksPerSecond >= kMinSecondsBetweenGrowthRefreshes))
+				return s.pendingReason;
+			if (s.cascadeAtRefresh != a_cascade || frustum.bOrtho != FrozenFrustum().bOrtho)
+				return kTarget;
+			if (static_cast<double>(a_now - s.refreshTick) / ticksPerSecond > settings.farCascadeCacheSeconds)
+				return kAge;
+			if (sun.Dot(s.sun0) < CosDegrees(settings.farCascadeSunDegrees) * sun.Length())
+				return kSun;
+			if (!Contained(frustum, pos, sun))
+				return kMoved;
+			return kReasonCount;
+		}
+	}
+
+	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame)
+	{
+		if (!runtimeOk || !state || !a_light)
+			return Decision::Off;
+		auto& s = *state;
+		s.decided = false;
+		s.decision = Decision::Off;
+		if (!settings.farCascadeCache || s.disabled)
+			return Decision::Off;
+		auto& descriptors = a_light->GetRuntimeData().shadowmapDescriptors;
+		auto* camera = descriptors[a_cascade].camera.get();
+		if (!camera || a_cascade + 1 != descriptors.size())
+			return Decision::Off;
+		s.decidedReason = RefreshReason(a_light, a_cascade, camera, Now());
+		const uint32_t every = static_cast<uint32_t>(settings.farCascadeEvery);
+		if (s.decidedReason != kReasonCount)
+			s.decision = Decision::Refresh;
+		else if (every > 1 && a_frame % every != 0 && s.keptInRow + 1 < every)
+			s.decision = Decision::Keep;
+		else
+			s.decision = Decision::Reuse;
+		s.keptInRow = s.decision == Decision::Keep ? s.keptInRow + 1 : 0;
+		s.decided = true;
+		s.prepared = false;
+		return s.decision;
+	}
+
+	bool KeptThisFrame(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
+	{
+		return state && state->decision == Decision::Keep && a_light && a_cascade != 0 && a_cascade + 1 == a_light->GetRuntimeData().shadowmapDescriptors.size();
+	}
+
+	bool CachedAndUnmoved(const RE::BSGeometry* a_geometry)
+	{
+		if (!state || !state->decided || state->decision != Decision::Reuse || !settings.farCascadeSkipEarly)
+			return false;
+		const auto* e = Find(a_geometry);
+		return e && Unmoved(*e, a_geometry);
+	}
+
 	void Prepare(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, bool a_newFrame)
 	{
 		if (!runtimeOk || !a_light)
@@ -606,38 +681,30 @@ namespace DovakarnShadows::FarCascadeCache
 		s.mode = Mode::Off;
 		refreshing.store(false, std::memory_order_relaxed);
 
-		if (!settings.farCascadeCache) {
-			s.valid = false;
-			s.disabled = false;
+		const bool decided = std::exchange(s.decided, false);  // a decision made at the gather stands, whatever changed since
+		if (!decided) {
+			s.decision = Decision::Off;
+			if (!settings.farCascadeCache) {
+				s.valid = false;
+				s.disabled = false;
+				return;
+			}
+			if (s.disabled)
+				return;
+		}
+		if (s.decision == Decision::Keep) {
+			ApplyFrozenCamera(camera);  // the camera of the image that stays
+			s.keptFrames++;
+			s.frames++;
 			return;
 		}
-		if (s.disabled)
-			return;
 
 		const int64_t now = Now();
 		const auto& dirData = a_light->GetShadowDirectionalLightRuntimeData();
 		const RE::NiPoint3 sun = dirData.sunVector;
 		const RE::NiPoint3 pos = camera->world.translate;
-		const auto& frustum = camera->GetRuntimeData2().viewFrustum;  // the engine's own for this frame (SetFrameCamera)
 
-		uint32_t reason = kReasonCount;
-		const bool sceneDue = static_cast<double>(now - s.lastSceneRefreshTick) / ticksPerSecond >= kMinSecondsBetweenSceneRefreshes;
-		if (!s.valid)
-			reason = kFirst;
-		else if (sceneDue && cachedRefGone.load(std::memory_order_relaxed))
-			reason = kRefGone;
-		else if (sceneDue && sceneChanged.load(std::memory_order_relaxed))
-			reason = kScene;
-		else if (s.pendingRefresh && (s.pendingReason != kGrowth || static_cast<double>(now - s.lastGrowthRefreshTick) / ticksPerSecond >= kMinSecondsBetweenGrowthRefreshes))
-			reason = s.pendingReason;
-		else if (s.cascadeAtRefresh != a_cascade || frustum.bOrtho != FrozenFrustum().bOrtho)
-			reason = kTarget;
-		else if (static_cast<double>(now - s.refreshTick) / ticksPerSecond > settings.farCascadeCacheSeconds)
-			reason = kAge;
-		else if (sun.Dot(s.sun0) < CosDegrees(settings.farCascadeSunDegrees) * sun.Length())
-			reason = kSun;
-		else if (!Contained(frustum, pos, sun))
-			reason = kMoved;
+		const uint32_t reason = decided ? s.decidedReason : RefreshReason(a_light, a_cascade, camera, now);
 
 		s.newStill = 0;
 
@@ -697,6 +764,10 @@ namespace DovakarnShadows::FarCascadeCache
 		s.held.clear();
 		const uint32_t count = a_light ? a_light->GetRuntimeData().shadowmapDescriptors.size() : 0;
 		if (count < 2 || a_cascade != count - 1) {
+			s.activeCascade = false;
+			return;
+		}
+		if (s.decision == Decision::Keep) {
 			s.activeCascade = false;
 			return;
 		}
@@ -829,9 +900,16 @@ namespace DovakarnShadows::FarCascadeCache
 
 	void EndCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
 	{
-		if (!state || !state->activeCascade)
+		if (!state)
 			return;
 		auto& s = *state;
+		if (s.decision == Decision::Keep && a_light && a_cascade + 1 == a_light->GetRuntimeData().shadowmapDescriptors.size()) {
+			s.decision = Decision::Off;
+			s.prepared = false;
+			return;
+		}
+		if (!s.activeCascade)
+			return;
 		s.activeCascade = false;
 		s.prepared = false;  // the far cascade is done for this frame
 		if (!s.held.empty()) {
@@ -894,14 +972,14 @@ namespace DovakarnShadows::FarCascadeCache
 			if (s.reasons[i])
 				reasons += fmt::format("{}{} {}", reasons.empty() ? "" : ", ", kReasonNames[i], s.reasons[i]);
 		const auto& fz = FrozenFrustum();
-		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} refresh ({} not kept: a moving caster drawn in other stencil state; {} replays with depth state put back), {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
+		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} kept, {} refresh ({} not kept: a moving caster drawn in other stencil state; {} replays with depth state put back), {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
 					 "new still drawn {:.0f}, moving drawn {:.0f}, held back {:.0f}; cached casters {}; frozen l {:.0f} r {:.0f} t {:.0f} b {:.0f} n {:.0f} f {:.0f}; "
 					 "margin {:.2f}, sun {:.2f} deg, max {:.1f} s{}",
-			s.frames, s.refreshFrames, s.taintedRefreshes, s.restoredReplays, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
+			s.frames, s.keptFrames, s.refreshFrames, s.taintedRefreshes, s.restoredReplays, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
 			s.skipped / f, s.drawnStill / f, s.drawnNew / f, s.drawnOther / f, s.heldBack / f, s.cachedCount,
 			fz.fLeft, fz.fRight, fz.fTop, fz.fBottom, fz.fNear, fz.fFar,
 			settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.disabled ? " (turned itself off, see above)" : "");
-		s.frames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = 0;
+		s.frames = s.keptFrames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = 0;
 		std::fill(std::begin(s.reasons), std::end(s.reasons), 0ull);
 	}
 }

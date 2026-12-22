@@ -13,6 +13,16 @@
 //   FarCascadeMargin=0.15  ; the far cascade covers this much more ground each way, so the camera can move that far
 //                          ; before a redraw (its shadows get that much coarser: 0.15 = 15% larger texels)
 //   FarCascadeSunDegrees=0.25 ; how far the sun may turn before a redraw (the far cascade lags the near one by at most this)
+//   FarCascadeEvery=1      ; with FarCascadeCache=1: gather and draw the far cascade only every Nth frame (1-4); between
+//                          ; them its shadow map stays as it is, so far moving shadows step at that rate
+//   FarCascadeSkipEarly=0  ; with FarCascadeCache=1: a still caster already in the cache costs a lookup, no passes at all
+//   FarCascadeMinTexels=0  ; leave casters smaller than this many shadow map texels across out of the far cascade (0 = off)
+//   LocalShadowEvery=1     ; draw each shadow-casting light's map only every Nth frame (1-4), one light after the other
+//   LocalShadowStillEvery=1 ; ... every Nth frame while the light and everything in its map stand still (1-30); works alone:
+//                          ; LocalShadowEvery=1 with this at 8 changes nothing for a light with anything moving in it
+//   LocalShadowMaxMove=8   ; ... but at once when the light moved more than this many units since its map was drawn
+//   SkylightingEvery=1     ; draw skylighting's height map only every Nth frame (1-8); its probes gather over many frames,
+//                          ; so they settle that much more slowly (every frame for 300 frames after a new place)
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 // A missing file or key means the default shown. The file is re-read when it changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
@@ -30,6 +40,13 @@ namespace DovakarnShadows
 		float farCascadeMargin = 0.15f;
 		float farCascadeSunDegrees = 0.25f;
 		bool farCascadeCacheTrees = true;
+		int farCascadeEvery = 1;
+		bool farCascadeSkipEarly = false;
+		float farCascadeMinTexels = 0.0f;
+		int localShadowEvery = 1;
+		int localShadowStillEvery = 1;
+		float localShadowMaxMove = 8.0f;
+		int skylightingEvery = 1;
 	};
 
 	inline float ReadFloat(const char* a_key, const char* a_default, float a_min, float a_max, float a_fallback)
@@ -53,6 +70,17 @@ namespace DovakarnShadows
 		settings.farCascadeMargin = ReadFloat("FarCascadeMargin", "0.15", 0.02f, 0.5f, 0.15f);
 		settings.farCascadeSunDegrees = ReadFloat("FarCascadeSunDegrees", "0.25", 0.01f, 2.0f, 0.25f);
 		settings.farCascadeCacheTrees = GetPrivateProfileIntA("Perf", "FarCascadeCacheTrees", 1, kIniPath) != 0;
+		const auto count = [](const char* a_key, int a_max) {
+			const int v = static_cast<int>(GetPrivateProfileIntA("Perf", a_key, 1, kIniPath));
+			return v < 1 ? 1 : (v > a_max ? a_max : v);
+		};
+		settings.farCascadeEvery = count("FarCascadeEvery", 4);
+		settings.farCascadeSkipEarly = GetPrivateProfileIntA("Perf", "FarCascadeSkipEarly", 0, kIniPath) != 0;
+		settings.farCascadeMinTexels = ReadFloat("FarCascadeMinTexels", "0", 0.0f, 16.0f, 0.0f);
+		settings.localShadowEvery = count("LocalShadowEvery", 4);
+		settings.localShadowStillEvery = count("LocalShadowStillEvery", 30);
+		settings.localShadowMaxMove = ReadFloat("LocalShadowMaxMove", "8", 0.0f, 256.0f, 8.0f);
+		settings.skylightingEvery = count("SkylightingEvery", 8);
 	}
 
 	// Re-reads the file when its write time changes. Call once a frame from the render thread.

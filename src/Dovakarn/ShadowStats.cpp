@@ -2,6 +2,8 @@
 
 #include "DovakarnShadows.h"
 #include "Dovakarn/FarCascadeCache.h"
+#include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/ShadowSchedule.h"
 #include "Features/LightLimitFix.h"
 
 // Dovakarn (GPL-3.0, 2026-12-19). Measures what the sun shadow cascades cost the main thread and what they draw:
@@ -292,6 +294,17 @@ namespace DovakarnShadows
 		}
 	}
 
+	namespace
+	{
+		void LogSettings(const char* a_what)
+		{
+			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} "
+						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={}",
+				a_what, settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly,
+				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery);
+		}
+	}
+
 	CasterKind Classify(const RE::BSRenderPass* a_pass)
 	{
 		auto* geometry = a_pass->geometry;
@@ -330,19 +343,31 @@ namespace DovakarnShadows
 		return static_cast<uint32_t>(offset / size);
 	}
 
-	void BeginCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
+	void PollSettings()
+	{
+		if (!Poll())
+			return;
+		FarCascadeCache::SettingsChanged();
+		// a log line covers one setting only
+		Groups::Reset();
+		Schedule::ResetStats();
+		for (auto& s : sums)
+			s = CascadeSums{};
+		std::fill(std::begin(prePassMicroseconds), std::end(prePassMicroseconds), 0.0);
+		std::fill(std::begin(prePassCalls), std::end(prePassCalls), 0ull);
+		loggedFrames = 0;
+		LogSettings("settings re-read");
+	}
+
+	bool BeginCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
 	{
 		currentCascade = static_cast<int>(a_cascade);
-		if (a_cascade == 0) {
-			if (Poll()) {
-				FarCascadeCache::SettingsChanged();
-				logger::info("[Dovakarn shadows] settings re-read: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f}",
-					settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds);
-			}
-		}
+		if (a_cascade == 0 && Schedule::frame == 0)
+			PollSettings();  // the once-a-frame hook is not in
 		FarCascadeCache::BeginCascade(a_light, a_cascade);
+		const bool draw = !FarCascadeCache::KeptThisFrame(a_light, a_cascade);
 		if (!settings.shadowStats || !runtimeOk || a_cascade >= kMaxCascades)
-			return;
+			return draw;
 		if (!frames)
 			frames = new CascadeFrame[kMaxCascades]();
 		auto& fr = frames[a_cascade];
@@ -350,6 +375,7 @@ namespace DovakarnShadows
 		fr.meshes.fill = 0;
 		fr.draws.fill = 0;
 		QueryPerformanceCounter(&fr.start);
+		return draw;
 	}
 
 	void EndCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
@@ -422,6 +448,8 @@ namespace DovakarnShadows
 						CountPass(a_pass, a_technique, 4);
 					if (FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags, reinterpret_cast<FarCascadeCache::DrawFn>(func.address())))
 						return;
+				} else if (Schedule::notingPasses) {
+					Schedule::NotePass(a_pass);
 				}
 				func(a_pass, a_technique, a_alphaTest, a_renderFlags);
 			}
@@ -438,6 +466,9 @@ namespace DovakarnShadows
 				const uint32_t cascade = CascadeIndexOf(a_light, a_descriptor, UINT32_MAX);
 				if (cascade != UINT32_MAX)
 					FarCascadeCache::Prepare(a_light, cascade, true);
+				if (cascade != UINT32_MAX && FarCascadeCache::KeptThisFrame(a_light, cascade))
+					return;  // nothing was gathered; the count this call takes is its caller's scratch
+				Groups::Scope scope(Groups::Group::MapPrePass);
 				LARGE_INTEGER start{}, end{};
 				const bool timed = settings.shadowStats && runtimeOk && cascade < kMaxCascades;
 				if (timed)
@@ -495,7 +526,7 @@ namespace DovakarnShadows
 			stl::write_thunk_call<ShadowMap_RenderAccumulator>(accumulate);
 		}
 		FarCascadeCache::Install(prePassHooked && accumulateHooked);
-		logger::info("[Dovakarn shadows] installed: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f}",
-			settings.shadowStats, settings.farCascadeCache, settings.farCascadeCacheSeconds);
+		Schedule::Install();
+		LogSettings("installed");
 	}
 }

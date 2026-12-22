@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cstdint>
+
 // Dovakarn (GPL-3.0, 2026-12-19): cached far sun cascade. See FarCascadeCache.cpp for how it works.
 
 namespace RE
 {
+	class BSGeometry;
 	class BSRenderPass;
 	class BSShadowDirectionalLight;
 }
@@ -15,7 +18,22 @@ namespace DovakarnShadows::FarCascadeCache
 
 	// a_prePassHooked: the shadow-casting pre-pass and shadow map render hooks went in (without them the cache stays off).
 	void Install(bool a_prePassHooked);
-	// Decides this frame's mode and sets the far cascade camera; called before the cascade's first render of the frame
+	enum class Decision : uint8_t
+	{
+		Off,      // the cache does nothing this frame
+		Refresh,  // everything is drawn, the still casters are kept
+		Reuse,    // the still casters come from the cache
+		Keep      // nothing is gathered or drawn: last frame's shadow map stays ([Perf] FarCascadeEvery)
+	};
+	// Made when the far cascade is gathered, before its camera is frozen or anything is drawn, and binding for the rest of the
+	// frame: what is left out of the gather must be in the cached image. a_frame: the frame count, for FarCascadeEvery.
+	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame);
+	// This cascade is the far one and was kept this frame: neither its pre-pass nor its draw may run.
+	bool KeptThisFrame(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
+	// This frame reuses the cache, and the shape is in its image, exactly where it was. Only while the far cascade is
+	// gathered with [Perf] FarCascadeSkipEarly on.
+	bool CachedAndUnmoved(const RE::BSGeometry* a_geometry);
+	// Decides this frame's mode (or takes Decide's) and sets the far cascade camera; called before the cascade's first render of the frame
 	// (the shadow-casting pre-pass when it runs, else the main render). a_newFrame: called from the pre-pass, which
 	// runs once a frame, so the decision is always made again.
 	void Prepare(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, bool a_newFrame);

@@ -31,8 +31,12 @@ namespace DovakarnShadows
 	// light); a_fallback when it is not one of them.
 	uint32_t CascadeIndexOf(RE::BSShadowDirectionalLight* a_light, const void* a_descriptor, uint32_t a_fallback);
 
-	// Cascade render hook (ShadowmapCascadeRasterizerFix): around each cascade's render call.
-	void BeginCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
+	// Re-reads the switches when the file changed. Once a frame, before any shadow work.
+	void PollSettings();
+
+	// Cascade render hook (ShadowmapCascadeRasterizerFix): around each cascade's render call. False: this cascade's shadow map
+	// is kept from the last frame, so the render call must not run (count its map instead: a_count of the render call + 1).
+	bool BeginCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
 	void EndCascade(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
 
 	// Render pass hooks: a_site is which call site the pass came through (1-3 LightLimitFix, 4 geometry groups).

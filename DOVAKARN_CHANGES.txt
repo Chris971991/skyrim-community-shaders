@@ -225,3 +225,27 @@ upload to the graphics card, so the same look. Findings: Dovakarn workspace loca
 - Measured (RTX 4090, 7950X3D, Whiterun's gate with 40 characters, one game run, switch flipped every 12 s, 8 cycles):
   the upload matched the full walk in all 4,740 frames checked (weapon changes included); the function's main-thread
   time fell from 597 to 183 microseconds a frame; frame time median -0.55 ms (paired), faster in 7 of 8 cycles.
+
+Shadow maps drawn every Nth frame, and where the depth-only draws go (2026-12-22, branch dovakarn/shadows-grass; AE 1.6.1170
+only, each call site checked before it is patched; findings: Dovakarn workspace local-tools/rea-findings/cs-shadows-2026-12-19.md).
+Every switch is off by default ([Perf], src/DovakarnShadows.h), none changes anything until it is measured and turned on.
+- Why: the performance overlay's "Utility" row counts every depth-only draw of the frame as one number and charges the
+  time since the previous draw to it, scene culls and waits included. Each shadow map costs the main thread twice, once to
+  gather its casters (cull, build a pass for each) and once to draw them, and the engine does both for every map every frame.
+- ShadowStats=1 also logs, every 300 frames, the whole frame split into named parts (src/Dovakarn/ShadowGroups.*): draws,
+  depth-only draws and main-thread time for the sun's near and far cascades (gather and draw apart), its pre-pass, the
+  focus shadows, the local shadow lights, the depth pre-pass, the shadow masks, the rain and the skylighting height maps
+  and the lit scene; and one line for each local shadow light.
+- FarCascadeEvery=N (1-4, with FarCascadeCache=1): the far cascade is gathered and drawn every Nth frame; between them its
+  slice, camera and matrix stay (the cache froze the camera already). A cache refresh is never put off.
+- FarCascadeSkipEarly=1 (with FarCascadeCache=1): a still caster in the cache is left out when it is gathered, before the
+  engine builds its passes, not when it is drawn.
+- FarCascadeMinTexels=T: casters smaller than T shadow map texels across are left out of the far cascade.
+- LocalShadowEvery=N (1-4), LocalShadowStillEvery=M (1-30), LocalShadowMaxMove (src/Dovakarn/ShadowSchedule.*): a local
+  shadow light keeps its slice and matrix and is drawn every Nth frame, or every Mth while the light and everything in its
+  map stand still. The shapes each gather took in are written down, so a kept map's bit goes to exactly those.
+- SkylightingEvery=N (1-8) (src/Features/Skylighting.cpp RenderOcclusion): Skylighting culled the scene once more and drew
+  its height map on the main thread every frame, for probes that average over up to 255 of them. On the frames between,
+  the probe shader is given a matrix that puts every probe outside the map, so it leaves them as they are and only its sun
+  shadow part runs. Every frame for the first 300 frames after a loading screen.
+- The call trampoline is twice upstream's size (src/XSEPlugin.cpp) for the extra call hooks.

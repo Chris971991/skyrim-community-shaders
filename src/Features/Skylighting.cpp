@@ -1,6 +1,8 @@
 #include "Skylighting.h"
 
 #include "Deferred.h"
+#include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/ShadowSchedule.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -518,6 +520,7 @@ void Skylighting::RenderOcclusion()
 
 			{
 				TracyD3D11Zone(globals::state->tracyCtx, "Precipitation Mask");
+				DovakarnShadows::Groups::Scope dovakarnScope(DovakarnShadows::Groups::Group::RainMask);
 				state->BeginPerfEvent("Precipitation Mask");
 
 				doPrecip = false;
@@ -541,12 +544,21 @@ void Skylighting::RenderOcclusion()
 				state->EndPerfEvent();
 			}
 
-			{
+			// Dovakarn ([Perf] SkylightingEvery): drawing this height map culls the scene once more, builds its passes and
+			// draws them, all on the main thread, every frame, for probes that average over up to 255 of them. On the
+			// frames between, the probes get a matrix that puts every one outside the map: the probe shader then leaves
+			// them as they are (new ones start empty) and only its sun shadow part runs.
+			const bool dovakarnReset = queuedResetSkylighting;
+			if (dovakarnReset)
+				ResetSkylighting();
+			if (!DovakarnShadows::Schedule::DrawSkylightingThisFrame(dovakarnReset)) {
+				OcclusionTransform = {};
+				OcclusionTransform.m[0][3] = 10.0f;
+				OcclusionTransform.m[1][3] = 10.0f;
+			} else {
 				TracyD3D11Zone(globals::state->tracyCtx, "Skylighting Mask");
+				DovakarnShadows::Groups::Scope dovakarnScope(DovakarnShadows::Groups::Group::Skylighting);
 				state->BeginPerfEvent("Skylighting Mask");
-
-				if (queuedResetSkylighting)
-					ResetSkylighting();
 
 				frameCount++;
 

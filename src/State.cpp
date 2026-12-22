@@ -5,6 +5,7 @@
 #include <pystring/pystring.h>
 
 #include "Deferred.h"
+#include "Dovakarn/ShadowGroups.h"
 #include "DovakarnPerf.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
@@ -57,6 +58,10 @@ void State::UpdateSkyShaderPermutation(RE::BSRenderPass* a_pass)
 void State::Draw()
 {
 	ZoneScoped;
+
+	// Dovakarn: which part of the frame this draw belongs to ([Perf] ShadowStats)
+	if (DovakarnShadows::Groups::active)
+		DovakarnShadows::Groups::CountDraw(currentShader && currentShader->shaderType.get() == RE::BSShader::Type::Utility);
 
 	auto shaderCache = globals::shaderCache;
 	auto weatherManager = globals::weatherManager;
