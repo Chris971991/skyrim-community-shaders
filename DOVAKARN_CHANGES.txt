@@ -298,8 +298,11 @@ picture, on purpose, when it is on.
 - [Wind] in CommunityShaders_Dovakarn.ini (the player's own): Enabled=0 (default) or 1, and the debug keys. [Wind] in
   CommunityShaders_DovakarnServer.ini (the server's): Enabled=0 is off for everyone; Strength, Reach, FineGusts, Trees and
   KeptShadowsUpTo set its look and its cost. All of them are listed in src/Features/Wind.h and read again when a file changes.
-- Its vertex shaders have cache files of their own ("-wind3" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
+- Its vertex shaders have cache files of their own ("-wind4" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
   player's compiled shaders away. Raise Wind::kShaderRevision with every change of the shader code.
+- src/ShaderCache.cpp, GetUtilityShaderDefines: WIND is handed to the depth and shadow shaders of leaves there. The official function asks
+  no feature, so until 2026-12-23 the leaves' depth was drawn without the wind and their colour, drawn only where the depth is equal,
+  nowhere: white shapes. tools/wind/depth-match.py takes that function as it is and holds both shaders to the same last bit.
 
 Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Part of the wind above and only there with it.
 - src/Dovakarn/ClothWindFsmp.*: a listener on hdtSMP64 (Faster HDT-SMP, https://github.com/DaymareOn/hdtSMP64, GPL-3.0), taken through

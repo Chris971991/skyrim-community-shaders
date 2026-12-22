@@ -617,6 +617,11 @@ namespace SIE
 			if (descriptor & static_cast<uint32_t>(LocalMapFogOfWar)) {
 				defines[lastIndex++] = { "LOCALMAP_FOGOFWAR", nullptr };
 			}
+			// Dovakarn: the wind, only for the shaders whose files say so. Nothing here asks the features (upstream has none for depth), and
+			// without it the leaves' depth stayed where it was while their lit pass, drawn only where the depth is equal, moved: white holes
+			if (globals::features::wind.ChangesShader(RE::BSShader::Type::Utility, true, descriptor)) {
+				defines[lastIndex++] = { "WIND", nullptr };
+			}
 
 			if (descriptor & (static_cast<uint32_t>(RenderShadowmask) |
 								 static_cast<uint32_t>(RenderShadowmaskDpb) |
