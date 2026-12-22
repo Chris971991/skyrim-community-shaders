@@ -8,6 +8,7 @@
 
 #include "Buffer.h"
 #include "DovakarnPerf.h"
+#include "DovakarnShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -69,7 +70,9 @@ void Wind::SwitchesChanged()
 		ID3D11Buffer* none = nullptr;
 		globals::d3d::context->VSSetConstantBuffers(kSlot, 1, &none);
 		buffer.reset();
+		DovakarnShadows::treesMove = false;
 	}
+	stillFor = 60;
 	{
 		std::lock_guard guard(lock);
 		arrived.clear();
@@ -347,6 +350,9 @@ void Wind::Reset()
 	field.Step(seconds);
 	DovakarnWind::GpuWind data;
 	field.Fill(data, ToVec(camera));
+	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it again)
+	stillFor = field.Wind() > 0.1f || field.Used() > 0 ? 0 : stillFor + seconds;
+	DovakarnShadows::treesMove = stillFor < 2;
 	if (!buffer)
 		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnWind::GpuWind>(), "Wind::Buffer");
 	buffer->Update(data);

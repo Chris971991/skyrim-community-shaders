@@ -639,13 +639,13 @@ static void TreeTests()
 			plainSame = plainSame && std::memcmp(&a0[v * 12], &b0[v * 4], 16) == 0;
 			const double moved = std::sqrt(std::pow(a[v * 12 + 4] - a0[v * 12 + 4], 2) + std::pow(a[v * 12 + 5] - a0[v * 12 + 5], 2) + std::pow(a[v * 12 + 6] - a0[v * 12 + 6], 2));
 			(leaves[v].color[3] == 0 ? stem : most) = std::max(leaves[v].color[3] == 0 ? stem : most, moved);
-			const auto off = [&](const std::vector<float>& now, const std::vector<float>& was) {
+			const auto away = [&](const std::vector<float>& now, const std::vector<float>& was) {
 				return static_cast<double>(std::hypot(std::hypot(now[v * 12 + 8] - was[v * 12 + 4], now[v * 12 + 9] - was[v * 12 + 5]), now[v * 12 + 10] - was[v * 12 + 6]));
 			};
 			if (!last.empty()) {
-				if (off(a, last) > previous)
-					previous = off(a, last), worst = i;
-				plainPrevious = std::max(plainPrevious, off(a0, lastPlain));
+				if (away(a, last) > previous)
+					previous = away(a, last), worst = i;
+				plainPrevious = std::max(plainPrevious, away(a0, lastPlain));
 			}
 		}
 		last = a;

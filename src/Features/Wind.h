@@ -113,6 +113,7 @@ private:
 	} cost;
 	float sinceSwitch = -1;  // seconds since Enabled was turned on, until the shaders it dropped are back
 	uint32_t quietFrames = 0;
+	float stillFor = 60;  // seconds since the trees last moved further than the game sways them itself
 
 	struct DragonEvents : RE::BSTEventSink<RE::BSAnimationGraphEvent>
 	{
