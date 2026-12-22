@@ -14,6 +14,7 @@
 #include "State.h"
 
 #include "Features/DynamicCubemaps.h"
+#include "Features/Wind.h"
 
 #include "Plugin.h"
 
@@ -1295,12 +1296,16 @@ namespace SIE
 			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false)
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
 			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
 			if (a_withoutO3)
 				suffix += L"-noO3";
+			// Dovakarn: the vertex shaders with wind in them lie beside the ones without, so switching the wind on or off
+			// compiles those few once and never touches the rest of the cache
+			if (a_wind)
+				suffix += std::format(L"-wind{}", Wind::kShaderRevision);
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -1374,7 +1379,8 @@ namespace SIE
 			const bool withoutO3 = CompilesWithoutO3(type, shaderClass);  // Dovakarn: read once, for the file and the flags
 
 			// check diskcache
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3);
+			const bool withWind = globals::features::wind.ChangesShader(type, shaderClass == ShaderClass::Vertex, descriptor);
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind);
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {

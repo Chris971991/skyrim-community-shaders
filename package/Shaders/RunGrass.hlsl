@@ -92,6 +92,11 @@ cbuffer PerGeometry : register(
 #		include "GrassCollision\\GrassCollision.hlsli"
 #	endif  // GRASS_COLLISION
 
+// Dovakarn: wind from the weather and from gusts (shouts, dragons, explosions), features/Wind
+#	ifdef WIND
+#		include "Wind/Wind.hlsli"
+#	endif  // WIND
+
 cbuffer cb7 : register(b7)
 {
 	float4 cb7[1];
@@ -117,6 +122,57 @@ float3 CalculateWindDisplacement(VS_INPUT input, float windTimer)
 
 	return float3(WindVector.xy, 0) * windPower;
 }
+
+#	ifdef WIND
+// The tuft's lean, in the grass's own space
+struct GrassLean
+{
+	float3 direction;  // unit, z is 0
+	float angle;       // radians at the tip
+	float3 flutter;    // the direction the small sway above goes, times how strong the gust makes it
+};
+
+GrassLean MakeGrassLean(float2 lean, float2 windDirection, float strength, float gust, float nearby)
+{
+	GrassLean result;
+	float angle = length(lean);
+	result.angle = angle;
+	result.direction = mul(float3(angle > 1e-5 ? lean / angle : 0, 0), (float3x3)World);
+	result.flutter = mul(float3(windDirection, 0), (float3x3)World) * lerp(1, 0.4 + 1.2 * gust, saturate(strength * 3) * nearby);
+	return result;
+}
+
+// Swing the vertex over its root: the tip (weight 1) by the whole angle, the root not at all. Only its height swings, so
+// a tuft keeps its width.
+float3 GetGrassLeanOffset(GrassLean lean, float height, float weight)
+{
+	float angleSin, angleCos;
+	sincos(lean.angle * weight, angleSin, angleCos);
+	return max(height, 0) * float3(lean.direction.xy * angleSin, angleCos - 1);
+}
+
+float3 LeanGrassNormal(GrassLean lean, float3 normal, float weight)
+{
+	float angleSin, angleCos;
+	sincos(lean.angle * weight, angleSin, angleCos);
+	float3 axis = float3(-lean.direction.y, lean.direction.x, 0);
+	return normal * angleCos + cross(axis, normal) * angleSin + axis * (dot(axis, normal) * (1 - angleCos));
+}
+
+// Both frames' displacement of a vertex: the lean, and the game's own sway turned to the wind
+void GetWindDisplacement(VS_INPUT input, float height, out GrassLean lean, out float3 displacement, out float3 previousDisplacement)
+{
+	float3 root = mul(World, float4(input.InstanceData1.xyz, 1)).xyz;
+	Wind::Bend bend = Wind::At(root, FrameBuffer::CameraPosAdjust.xyz, Wind::Stiffness(input.InstanceData1.xy));
+	lean = MakeGrassLean(bend.lean, Wind::Ambient.xy, Wind::Ambient.z, bend.gust.x, bend.nearby);
+	GrassLean previousLean = MakeGrassLean(bend.previousLean, Wind::PreviousAmbient.xy, Wind::PreviousAmbient.z, bend.gust.y, bend.nearby);
+	// CalculateWindDisplacement goes along WindVector.xy, a unit direction: its length is the sway
+	displacement = lean.flutter * dot(CalculateWindDisplacement(input, WindTimer).xy, WindVector.xy) +
+	               GetGrassLeanOffset(lean, height, input.Color.w);
+	previousDisplacement = previousLean.flutter * dot(CalculateWindDisplacement(input, PreviousWindTimer).xy, WindVector.xy) +
+	                       GetGrassLeanOffset(previousLean, height, input.Color.w);
+}
+#	endif  // WIND
 
 #	ifdef GRASS_LIGHTING
 float4 GetMSPosition(VS_INPUT input, float3x3 world3x3)
@@ -154,8 +210,14 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float4 msPosition = GetMSPosition(input, world3x3);
 
+#		ifdef WIND
+	GrassLean lean;
+	float3 windDisplacement, previousWindDisplacement;
+	GetWindDisplacement(input, msPosition.z - input.InstanceData1.z, lean, windDisplacement, previousWindDisplacement);
+#		else
 	float3 windDisplacement = CalculateWindDisplacement(input, WindTimer);
 	float3 previousWindDisplacement = CalculateWindDisplacement(input, PreviousWindTimer);
+#		endif  // WIND
 
 #		ifdef GRASS_COLLISION
 	float3 displacement, previousDisplacement;
@@ -199,6 +261,9 @@ VS_OUTPUT main(VS_INPUT input)
 
 	// Vertex normal needs to be transformed to world-space for lighting calculations.
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
+#		ifdef WIND
+	vsout.VertexNormal.xyz = LeanGrassNormal(lean, vsout.VertexNormal.xyz, input.Color.w);
+#		endif  // WIND
 	vsout.VertexNormal.w = input.Color.w;
 
 	return vsout;
@@ -210,8 +275,14 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float4 msPosition = GetMSPosition(input);
 
+#		ifdef WIND
+	GrassLean lean;
+	float3 windDisplacement, previousWindDisplacement;
+	GetWindDisplacement(input, msPosition.z - input.InstanceData1.z, lean, windDisplacement, previousWindDisplacement);
+#		else
 	float3 windDisplacement = CalculateWindDisplacement(input, WindTimer);
 	float3 previousWindDisplacement = CalculateWindDisplacement(input, PreviousWindTimer);
+#		endif  // WIND
 
 #		ifdef GRASS_COLLISION
 	float3 displacement, previousDisplacement;

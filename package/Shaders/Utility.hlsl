@@ -91,6 +91,11 @@ cbuffer PerGeometry : register(b2)
 	float4 TreeParams : packoffset(c7);
 };
 
+// Dovakarn: wind from the weather and from gusts on leaves, features/Wind; must match Lighting.hlsl
+#	if defined(WIND) && defined(VC) && defined(NORMALS) && defined(TREE_ANIM) && !defined(SKINNED)
+#		include "Wind/Wind.hlsli"
+#	endif
+
 float2 SmoothSaturate(float2 value)
 {
 	return value * value * (3 - 2 * value);
@@ -124,7 +129,13 @@ VS_OUTPUT main(VS_INPUT input)
 #		if defined(VC) && defined(NORMALS) && defined(TREE_ANIM)
 	float2 treeTmp1 = SmoothSaturate(abs(2 * frac(float2(0.1, 0.25) * (TreeParams.w * TreeParams.y * TreeParams.x) + dot(input.PositionMS.xyz, 1.0.xxx) + 0.5) - 1));
 	float normalMult = (treeTmp1.x + 0.1 * treeTmp1.y) * (input.Color.w * TreeParams.z);
+#			if defined(WIND) && !defined(SKINNED)
+	Wind::Bend bend = Wind::At(float3(World[0].w, World[1].w, World[2].w), FrameBuffer::CameraPosAdjust.xyz, 1);
+	precise float3 leaves = Wind::Leaves(bend.lean, (float3x3)World, normalMS, normalMult, TreeParams.z * input.Color.w);
+	positionMS.xyz += leaves;
+#			else
 	positionMS.xyz += normalMS.xyz * normalMult;
+#			endif
 #		endif
 
 #		if defined(LOD_LANDSCAPE)

@@ -1,0 +1,391 @@
+#include "Features/Wind.h"
+
+// Dovakarn fork of Community Shaders (GPL-3.0 with the Modding and Linking exceptions): see Features/Wind.h for what
+// this is, where the idea comes from and its switches.
+//
+// Everything a gust needs is known on this PC already: the sky's wind, the cone a shout sends out, an explosion, and the
+// dragons near the player. Nothing is asked of the server.
+
+#include "Buffer.h"
+#include "DovakarnPerf.h"
+#include "Globals.h"
+#include "ShaderCache.h"
+#include "State.h"
+#include "Utils/Game.h"
+
+namespace
+{
+	constexpr UINT kSlot = 13;
+	constexpr float kDragonReach = 12000;  // units from the camera
+	constexpr std::size_t kMaxDragons = 2;
+
+	DovakarnWind::Vec3 ToVec(const RE::NiPoint3& a) { return { a.x, a.y, a.z }; }
+
+	bool Contains(const char* a_text, std::string_view a_part)
+	{
+		return a_text && std::string_view(a_text).find(a_part) != std::string_view::npos;
+	}
+}
+
+Wind::Switches Wind::Read()
+{
+	const auto get = [](const char* a_key, int a_default) {
+		return static_cast<int>(GetPrivateProfileIntA("Wind", a_key, a_default, DovakarnPerf::kPath));
+	};
+	Switches read;
+	read.enabled = get("Enabled", 0) != 0;
+	read.log = get("Log", 0) != 0;
+	read.testWind = get("TestWind", -1);
+	read.testAngle = get("TestAngle", -1);
+	read.testGust = get("TestGust", 0);
+	return read;
+}
+
+void Wind::PostPostLoad()
+{
+	available = true;  // only called when Wind.ini is there and fits
+	switches = Read();
+	loaded = switches.enabled;
+	logger::info("[Dovakarn wind] {}", loaded ? "on" : "installed, off");
+	if (loaded)
+		InstallHooks();
+}
+
+void Wind::SwitchesChanged()
+{
+	if (!available)
+		return;
+	switches = Read();
+	pendingTest = switches.testGust;
+	logger::info("[Dovakarn wind] Enabled={} Log={} TestWind={} TestAngle={} TestGust={}", switches.enabled, switches.log, switches.testWind,
+		switches.testAngle, switches.testGust);
+	if (switches.enabled == loaded)
+		return;
+
+	loaded = switches.enabled;
+	if (loaded) {
+		InstallHooks();
+	} else {
+		ID3D11Buffer* none = nullptr;
+		globals::d3d::context->VSSetConstantBuffers(kSlot, 1, &none);
+		buffer.reset();
+	}
+	{
+		std::lock_guard guard(lock);
+		arrived.clear();
+		dragonMoves.clear();
+	}
+	dragons.clear();
+	field.Clear();
+	testDragon = -1;
+	cost = {};
+	sinceSwitch = loaded ? 0.0f : -1.0f;
+	quietFrames = 0;
+	// The compiled shaders of these types were built the other way: they come back from the other way's cache files
+	for (const auto type : { RE::BSShader::Type::Grass, RE::BSShader::Type::Lighting, RE::BSShader::Type::Utility }) {
+		if (HasShaderDefine(type))
+			globals::shaderCache->Clear(type);
+	}
+}
+
+// Must cover every permutation whose code changes with WIND: all of the grass, and leaves (TREE_ANIM) of the lit and the
+// depth shaders
+bool Wind::ChangesShader(RE::BSShader::Type a_type, bool a_vertex, uint32_t a_descriptor) const
+{
+	if (!loaded || !a_vertex)
+		return false;
+	switch (a_type) {
+	case RE::BSShader::Type::Grass:
+		return true;
+	case RE::BSShader::Type::Lighting:
+		return ((a_descriptor >> 24) & 0x3F) == static_cast<uint32_t>(SIE::ShaderCache::LightingShaderTechniques::TreeAnim);
+	case RE::BSShader::Type::Utility:
+		return (a_descriptor & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::TreeAnim)) != 0;
+	default:
+		return false;
+	}
+}
+
+void Wind::InstallHooks()
+{
+	static bool hooked = false;
+	if (hooked)
+		return;
+	hooked = true;
+	if (!REL::Module::IsAE()) {
+		logger::info("[Dovakarn wind] shouts and explosions blow on game version 1.6 only; the weather and dragons do here too");
+		return;
+	}
+	stl::write_vfunc<0xAB, ConeProjectile_UpdateImpl>(RE::VTABLE_ConeProjectile[0]);
+	stl::write_vfunc<0xA3, Explosion_Update>(RE::VTABLE_Explosion[0]);
+}
+
+// A shout (or a breath) sends one cone projectile: its first step is the moment it leaves the mouth
+std::uintptr_t Wind::ConeProjectile_UpdateImpl::thunk(RE::ConeProjectile* a_this, float a_delta)
+{
+	auto& wind = globals::features::wind;
+	if (!wind.loaded)
+		return func(a_this, a_delta);
+	const float before = a_this->GetProjectileRuntimeData().distanceMoved;
+	const RE::NiPoint3 origin = a_this->GetPosition();
+	const auto result = func(a_this, a_delta);
+	const auto& data = a_this->GetProjectileRuntimeData();
+	if (before == 0 && data.distanceMoved > 0) {
+		const auto* base = a_this->GetProjectileBase();
+		if (base && base->data.range < 500)  // a trap's beam of light, a storm's own patches
+			return result;
+		RE::NiPoint3 direction = data.linearVelocity;
+		if (direction.SqrLength() < 1) {
+			const float pitch = a_this->GetAngleX(), yaw = a_this->GetAngleZ();
+			direction = { std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), -std::sin(pitch) };
+		}
+		const auto gust = DovakarnWind::ConeGust(ToVec(origin), ToVec(direction), data.range > 0 ? data.range : (base ? base->data.range : 0),
+			base ? base->data.speed : 0, base ? base->data.coneSpread : 0);
+		std::lock_guard guard(wind.lock);
+		if (wind.arrived.size() < DovakarnWind::kMaxWaves)
+			wind.arrived.emplace_back(gust, false);
+	}
+	return result;
+}
+
+std::uintptr_t Wind::Explosion_Update::thunk(RE::Explosion* a_this, float a_delta)
+{
+	auto& wind = globals::features::wind;
+	if (!wind.loaded)
+		return func(a_this, a_delta);
+	const float before = a_this->GetExplosionRuntimeData().age;
+	const auto result = func(a_this, a_delta);
+	const auto& data = a_this->GetExplosionRuntimeData();
+	// The small ones (a spell's spark on a wall) are not worth a gust
+	if (before == 0 && data.age > 0 && data.radius >= 96) {
+		const auto gust = DovakarnWind::BlastGust(ToVec(a_this->GetPosition()), data.radius);
+		std::lock_guard guard(wind.lock);
+		if (wind.arrived.size() < DovakarnWind::kMaxWaves)
+			wind.arrived.emplace_back(gust, true);
+	}
+	return result;
+}
+
+// The dragon's own animations say when its wings beat and when it lands
+RE::BSEventNotifyControl Wind::DragonEvents::ProcessEvent(const RE::BSAnimationGraphEvent* a_event, RE::BSTEventSource<RE::BSAnimationGraphEvent>*)
+{
+	auto& wind = globals::features::wind;
+	if (!wind.loaded || !a_event || !a_event->holder)
+		return RE::BSEventNotifyControl::kContinue;
+	const char* tag = a_event->tag.c_str();
+	int kind = -1;
+	if (Contains(tag, "FlapThrustBegin") || Contains(tag, "NPCDragonWingFlap") || Contains(a_event->payload.c_str(), "NPCDragonWingFlap"))
+		kind = 0;
+	else if (Contains(tag, "DragonForcefulLandEffect") || Contains(tag, "FlightCrashLandStart"))
+		kind = 2;
+	else if (Contains(tag, "DragonLandEffect"))
+		kind = 1;
+	if (kind >= 0) {
+		std::lock_guard guard(wind.lock);
+		if (wind.dragonMoves.size() < 16)
+			wind.dragonMoves.push_back({ a_event->holder->GetFormID(), kind });
+	}
+	return RE::BSEventNotifyControl::kContinue;
+}
+
+void Wind::UpdateDragons(float a_seconds, const RE::NiPoint3& a_camera)
+{
+	const auto reach = [&](const RE::NiPoint3& a_position) { return a_position.GetSquaredDistance(a_camera) < kDragonReach * kDragonReach; };
+
+	sinceSearch += a_seconds;
+	if (sinceSearch >= 0.5f) {
+		sinceSearch = 0;
+		if (dragons.size() < kMaxDragons) {
+			if (const auto* lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					const auto actor = handle.get();
+					if (!actor || !actor->Is3DLoaded() || actor->IsDead() || !reach(actor->GetPosition()))
+						continue;
+					const auto id = actor->GetFormID();
+					if (std::ranges::any_of(dragons, [&](const Dragon& a) { return a.id == id; }))
+						continue;
+					const auto* race = actor->GetRace();
+					if (!race || !race->HasKeywordString("ActorTypeDragon"))
+						continue;
+					actor->AddAnimationGraphEventSink(&dragonEvents);
+					dragons.push_back({ handle, id, actor->GetPosition(), {}, 0 });
+					if (dragons.size() == kMaxDragons)
+						break;
+				}
+			}
+		}
+	}
+
+	std::vector<DragonMove> moves;
+	{
+		std::lock_guard guard(lock);
+		moves.swap(dragonMoves);
+	}
+
+	std::erase_if(dragons, [&](Dragon& dragon) {
+		const auto actor = dragon.handle.get();
+		if (!actor || !actor->Is3DLoaded() || !reach(actor->GetPosition()) || actor->IsDead()) {
+			if (actor)
+				actor->RemoveAnimationGraphEventSink(&dragonEvents);
+			return true;
+		}
+		const RE::NiPoint3 position = actor->GetPosition();
+		if (a_seconds > 0) {
+			const RE::NiPoint3 velocity = (position - dragon.position) / a_seconds;
+			// Faster than any dragon flies: it was moved, not flown
+			if (velocity.SqrLength() > 6000.0f * 6000.0f)
+				dragon.velocity = {};
+			else
+				dragon.velocity += (velocity - dragon.velocity) * (1 - std::exp(-a_seconds / 0.2f));
+			dragon.position = position;
+			dragon.sinceBeat += a_seconds;
+		}
+		field.SetFlow(dragon.id, ToVec(position), ToVec(dragon.velocity));
+
+		bool beat = false, quiet = false;
+		for (const auto& move : moves) {
+			if (move.id != dragon.id)
+				continue;
+			if (move.kind == 0)
+				beat = true;
+			else
+				field.Add(DovakarnWind::Landing(ToVec(position), move.kind == 2)), ++cost.landings;
+		}
+		// A wing beat is told twice (the thrust and its sound); one hovering without a word still beats once a second
+		const auto fly = actor->AsActorState()->GetFlyState();
+		if (!beat && dragon.sinceBeat > 1.2f && (fly == RE::FLY_STATE::kHovering || fly == RE::FLY_STATE::kTakeOff || fly == RE::FLY_STATE::kLanding))
+			beat = quiet = true;
+		if (beat && dragon.sinceBeat > 0.35f) {
+			++(quiet ? cost.quietBeats : cost.beats);
+			dragon.sinceBeat = 0;
+			field.Add(DovakarnWind::WingBeat(ToVec(position), ToVec(dragon.velocity)));
+		}
+		return false;
+	});
+}
+
+// [Wind] TestGust: the same gust every time, for a picture with the switch off and on
+void Wind::StartTest(int a_test, const RE::NiPoint3& a_camera)
+{
+	auto* player = globals::game::player;
+	if (!player)
+		return;
+	const float yaw = player->GetAngleZ();
+	const RE::NiPoint3 ahead{ std::sin(yaw), std::cos(yaw), 0 };
+	const RE::NiPoint3 ground{ a_camera.x + ahead.x * 1500, a_camera.y + ahead.y * 1500, player->GetPositionZ() };
+	switch (a_test) {
+	case 1:
+		field.Add(DovakarnWind::ConeGust(ToVec(a_camera), ToVec(ahead), 2800, 2100, 10));
+		break;
+	case 2:
+		field.Add(DovakarnWind::BlastGust(ToVec(ground), 600));
+		break;
+	case 3:
+		testDragon = 0;
+		testVelocity = ahead * 1800;
+		testStart = a_camera - ahead * 3600 + RE::NiPoint3{ 0, 0, 500 };
+		break;
+	case 4:
+		field.Add(DovakarnWind::Landing(ToVec(ground), true));
+		break;
+	}
+}
+
+void Wind::Reset()
+{
+	LARGE_INTEGER start{};
+	if (switches.log)
+		QueryPerformanceCounter(&start);
+
+	auto* ui = globals::game::ui;
+	const auto* sky = globals::game::sky;
+	// (State::Reset reads the open menus once a frame, after this; one frame old is soon enough)
+	const bool loading = globals::state->isLoadingMenuOpen || globals::state->isMainMenuOpen;
+	const bool paused = !ui || ui->GameIsPaused() || loading;
+	const float seconds = paused || !globals::game::deltaTime ? 0.0f : *globals::game::deltaTime;
+	const auto* playerCamera = RE::PlayerCamera::GetSingleton();
+	const RE::NiPoint3 camera = playerCamera && playerCamera->cameraRoot ? playerCamera->cameraRoot->world.translate : Util::GetEyePosition();
+
+	// Indoors the sky has no wind (its last value stays in it)
+	const bool outside = sky && sky->mode == RE::Sky::Mode::kFull;
+	float speed = outside ? sky->windSpeed : 0;
+	float angle = sky ? sky->windAngle : 0;
+	if (outside && switches.testWind >= 0)
+		speed = std::min(switches.testWind, 100) / 100.0f;
+	if (switches.testAngle >= 0)
+		angle = switches.testAngle * DovakarnWind::kPi / 180;
+	field.SetWeather(speed, angle);
+
+	if (loading)
+		field.Clear();  // the next place starts in its own wind, without the last one's gusts
+	if (!paused) {
+		if (pendingTest) {
+			StartTest(pendingTest, camera);
+			pendingTest = 0;
+		}
+		UpdateDragons(seconds, camera);
+		if (testDragon >= 0) {
+			const float was = testDragon;
+			testDragon += seconds;
+			const RE::NiPoint3 position = testStart + testVelocity * testDragon;
+			field.SetFlow(0, ToVec(position), ToVec(testVelocity));
+			if (std::floor(was / 0.9f) != std::floor(testDragon / 0.9f))
+				field.Add(DovakarnWind::WingBeat(ToVec(position), ToVec(testVelocity)));
+			if (testDragon > 5)
+				testDragon = -1;
+		}
+	}
+	{
+		std::lock_guard guard(lock);
+		for (const auto& [gust, blast] : arrived) {
+			field.Add(gust);
+			++(blast ? cost.blasts : cost.cones);
+		}
+		arrived.clear();
+	}
+
+	field.Step(seconds);
+	DovakarnWind::GpuWind data;
+	field.Fill(data, ToVec(camera));
+	if (!buffer)
+		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnWind::GpuWind>(), "Wind::Buffer");
+	buffer->Update(data);
+	Bind();
+
+	if (sinceSwitch >= 0) {
+		// Half a second of frames without a shader being compiled: what the switch dropped is back
+		sinceSwitch += globals::game::deltaTime ? *globals::game::deltaTime : 0.0f;
+		quietFrames = globals::shaderCache->IsCompiling() ? 0 : quietFrames + 1;
+		if (quietFrames >= 30) {
+			logger::info("[Dovakarn wind] its shaders were ready {:.1f} s after it was turned on", sinceSwitch);
+			sinceSwitch = -1;
+		}
+	}
+
+	if (switches.log) {
+		LARGE_INTEGER end, frequency;
+		QueryPerformanceCounter(&end);
+		QueryPerformanceFrequency(&frequency);
+		const int64_t ticks = end.QuadPart - start.QuadPart;
+		cost.ticks += ticks;
+		cost.worst = std::max(cost.worst, ticks);
+		cost.gusts = std::max(cost.gusts, field.Used());
+		if (++cost.frames >= 600) {
+			const double micro = 1e6 / static_cast<double>(frequency.QuadPart);
+			logger::info("[Dovakarn wind] main thread {:.1f} microseconds a frame, worst {:.1f}; wind {:.2f} towards {:.0f} degrees (sky {:.2f}, {:.0f}); "
+						 "most gusts at once {}, dragons {}; shouts {}, explosions {}, wing beats {} (and {} of a hover), landings {}",
+				static_cast<double>(cost.ticks) * micro / cost.frames, static_cast<double>(cost.worst) * micro, field.Wind(),
+				field.Angle() * 180 / DovakarnWind::kPi, sky ? sky->windSpeed : 0, sky ? sky->windAngle * 180 / DovakarnWind::kPi : 0, cost.gusts,
+				dragons.size(), cost.cones, cost.blasts, cost.beats, cost.quietBeats, cost.landings);
+			cost = {};
+		}
+	}
+}
+
+void Wind::Bind() const
+{
+	if (!buffer)
+		return;
+	ID3D11Buffer* bound = buffer->CB();
+	globals::d3d::context->VSSetConstantBuffers(kSlot, 1, &bound);
+}

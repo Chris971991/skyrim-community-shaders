@@ -27,6 +27,7 @@
 #include "Features/TerrainHelper.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricShadows.h"
+#include "Features/Wind.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
 #include "SettingsOverrideManager.h"
@@ -240,6 +241,7 @@ void State::Reset()
 		// setting, normally read once at start); -1 or missing leaves it
 		if (const int hair = GetPrivateProfileIntA("Debug", "HairSpecularEnabled", -1, DovakarnPerf::kPath); hair >= 0 && globals::features::hairSpecular.loaded)
 			globals::features::hairSpecular.settings.Enabled = hair != 0;
+		globals::features::wind.SwitchesChanged();
 		if (before.pixelShadersNoO3 != DovakarnPerf::settings.pixelShadersNoO3) {
 			// The compiled Lighting and Effect shaders were built with the other flags: drop them, so they come back from
 			// the disk cache file of the new flags (or are compiled into it)

@@ -126,8 +126,15 @@ cbuffer VS_PerFrame : register(b12)
 #	if defined(SKINNED)
 	float3 BonesPivot : packoffset(c40);
 	float3 PreviousBonesPivot : packoffset(c41);
+#	elif defined(WIND) && defined(TREE_ANIM)
+	float3 WindCameraPosition : packoffset(c40);
 #	endif  // SKINNED
 };
+
+// Dovakarn: wind from the weather and from gusts on leaves, features/Wind; Utility.hlsl does the same for depth and shadows
+#	if defined(WIND) && defined(TREE_ANIM) && !defined(SKINNED)
+#		include "Wind/Wind.hlsli"
+#	endif
 
 #	if defined(TREE_ANIM)
 float2 GetTreeShiftVector(float4 position, float4 color)
@@ -156,8 +163,15 @@ VS_OUTPUT main(VS_INPUT input)
 	precise float2 treeShiftVector = GetTreeShiftVector(input.Position, input.Color);
 	float3 normal = -1.0.xxx + 2.0.xxx * input.Normal.xyz;
 
+#		if defined(WIND) && !defined(SKINNED)
+	Wind::Bend bend = Wind::At(float3(World[0].w, World[1].w, World[2].w), WindCameraPosition, 1);
+	precise float3 leaves = Wind::Leaves(bend.lean, (float3x3)World, normal, treeShiftVector.x, TreeParams.z * input.Color.w);
+	inputPosition.xyz += leaves;
+	previousInputPosition.xyz += Wind::Leaves(bend.previousLean, (float3x3)World, normal, treeShiftVector.y, TreeParams.z * input.Color.w);
+#		else
 	inputPosition.xyz += normal.xyz * treeShiftVector.x;
 	previousInputPosition.xyz += normal.xyz * treeShiftVector.y;
+#		endif
 #	endif
 
 #	if defined(SKINNED)
@@ -173,7 +187,11 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float4 viewPos = mul(ViewProj, worldPosition);
 #	else   // !SKINNED
+#		if defined(WIND) && defined(TREE_ANIM)
+	precise float4 previousWorldPosition = float4(mul(PreviousWorld, previousInputPosition), 1);  // the stock line leaves the rustle out
+#		else
 	precise float4 previousWorldPosition = float4(mul(PreviousWorld, inputPosition), 1);
+#		endif
 	precise float4 worldPosition = float4(mul(World, inputPosition), 1);
 	precise float4x4 world4x4 = float4x4(World[0], World[1], World[2], float4(0, 0, 0, 1));
 	precise float4x4 modelView = mul(ViewProj, world4x4);

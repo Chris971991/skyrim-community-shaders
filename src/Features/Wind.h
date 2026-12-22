@@ -1,0 +1,132 @@
+#pragma once
+
+// Dovakarn fork of Community Shaders (GPL-3.0 with the Modding and Linking exceptions): wind on grass and leaves.
+// Written by the Dovakarn team, 2026-12-23, after the Wind feature of Open Shaders by alandtse and contributors
+// (https://github.com/alandtse/open-shaders, commit db6d688b, GPL-3.0-or-later with the same two exceptions).
+//
+// Off by default. It needs both its Data\Shaders\Features\Wind.ini (not served to players) and
+//   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini
+//   [Wind]
+//   Enabled=1      ; 0 (default): nothing of it runs, no shader is compiled with it, no buffer is made or bound
+//   Log=1          ; debug: every 600 frames, what it costs the main thread, the wind, the gusts in the air
+//   TestWind=-1    ; debug: this wind (0 to 100) in place of the weather's
+//   TestAngle=-1   ; debug: this direction (degrees from east, anticlockwise) in place of the weather's
+//   TestGust=0     ; debug: once each time the file changes: 1 a shout from the camera, 2 an explosion 1500 units ahead,
+//                  ; 3 a dragon flying low over the camera, 4 its landing 1500 units ahead
+// With [Perf] LiveReload=1 every key can be changed while the game runs; Enabled drops the compiled grass, lighting and
+// depth shaders, so off is really off.
+
+#include "Dovakarn/WindSources.h"
+#include "Feature.h"
+
+#include <mutex>
+
+class ConstantBuffer;
+
+struct Wind : Feature
+{
+	// Raise when Wind.hlsli or the code that calls it changes: it is in the name of the cached vertex shaders
+	static constexpr int kShaderRevision = 1;
+
+	virtual inline std::string GetName() override { return "Wind"; }
+	virtual inline std::string GetShortName() override { return "Wind"; }
+	virtual inline std::string_view GetShaderDefineName() override { return "WIND"; }
+	virtual inline bool HasShaderDefine(RE::BSShader::Type t) override
+	{
+		return t == RE::BSShader::Type::Grass || t == RE::BSShader::Type::Lighting || t == RE::BSShader::Type::Utility;
+	}
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kGrass; }
+	virtual bool IsInMenu() const override { return false; }
+	virtual bool DrawFailLoadMessage() const override { return false; }
+
+	/** @brief Reads the switch; without it the feature takes itself out before the first shader is compiled. */
+	virtual void PostPostLoad() override;
+
+	/** @brief Between two frames: moves the wind on and hands the shader what it needs. */
+	virtual void Reset() override;
+	virtual void EarlyPrepass() override { Bind(); }
+	virtual void Prepass() override { Bind(); }
+
+	// Turning this on or off never throws a player's whole shader cache away: its shaders have files of their own
+	virtual bool ValidateCache(CSimpleIniA&) override { return true; }
+	virtual void WriteDiskCacheInfo(CSimpleIniA&) override {}
+
+	/** @brief [Perf] LiveReload: the switches file changed while the game runs. */
+	void SwitchesChanged();
+
+	/** @brief True for the vertex shaders that hold wind code, which get cache files of their own. */
+	bool ChangesShader(RE::BSShader::Type a_type, bool a_vertex, uint32_t a_descriptor) const;
+
+private:
+	struct Switches
+	{
+		bool enabled = false;
+		bool log = false;
+		int testWind = -1;
+		int testAngle = -1;
+		int testGust = 0;
+	};
+
+	static Switches Read();
+	void InstallHooks();
+	void Bind() const;
+	void UpdateDragons(float a_seconds, const RE::NiPoint3& a_camera);
+	void StartTest(int a_test, const RE::NiPoint3& a_camera);
+
+	bool available = false;  // its .ini is installed
+	Switches switches;
+	int pendingTest = 0;
+
+	std::unique_ptr<ConstantBuffer> buffer;
+
+	std::mutex lock;  // the hooks add gusts from the game's own threads
+	std::vector<std::pair<DovakarnWind::Gust, bool>> arrived;  // true: an explosion
+	DovakarnWind::Field field;
+
+	struct Dragon
+	{
+		RE::ActorHandle handle;
+		RE::FormID id = 0;
+		RE::NiPoint3 position;
+		RE::NiPoint3 velocity;
+		float sinceBeat = 0;
+	};
+	struct DragonMove
+	{
+		RE::FormID id;
+		int kind;  // 0 wing beat, 1 landing, 2 heavy landing
+	};
+	std::vector<Dragon> dragons;
+	std::vector<DragonMove> dragonMoves;
+	float sinceSearch = 0;
+	float testDragon = -1;  // seconds into the pretend flight
+	RE::NiPoint3 testStart, testVelocity;
+
+	struct Cost
+	{
+		uint32_t frames = 0;
+		int64_t ticks = 0, worst = 0;
+		std::size_t gusts = 0;
+		// what blew: shouts and breaths, explosions, wing beats told by the dragon's animation, those of one hovering
+		// without a word, landings
+		uint32_t cones = 0, blasts = 0, beats = 0, quietBeats = 0, landings = 0;
+	} cost;
+	float sinceSwitch = -1;  // seconds since Enabled was turned on, until the shaders it dropped are back
+	uint32_t quietFrames = 0;
+
+	struct DragonEvents : RE::BSTEventSink<RE::BSAnimationGraphEvent>
+	{
+		RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* a_event, RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override;
+	} dragonEvents;
+
+	struct ConeProjectile_UpdateImpl
+	{
+		static std::uintptr_t thunk(RE::ConeProjectile* a_this, float a_delta);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	struct Explosion_Update
+	{
+		static std::uintptr_t thunk(RE::Explosion* a_this, float a_delta);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+};
