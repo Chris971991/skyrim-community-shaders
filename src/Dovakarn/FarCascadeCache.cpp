@@ -616,7 +616,7 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 	}
 
-	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame)
+	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame, bool a_mayKeep)
 	{
 		if (!runtimeOk || !state || !a_light)
 			return Decision::Off;
@@ -633,7 +633,7 @@ namespace DovakarnShadows::FarCascadeCache
 		const uint32_t every = static_cast<uint32_t>(settings.farCascadeEvery);
 		if (s.decidedReason != kReasonCount)
 			s.decision = Decision::Refresh;
-		else if (every > 1 && a_frame % every != 0 && s.keptInRow + 1 < every)
+		else if (a_mayKeep && every > 1 && a_frame % every != 0 && s.keptInRow + 1 < every)
 			s.decision = Decision::Keep;
 		else
 			s.decision = Decision::Reuse;

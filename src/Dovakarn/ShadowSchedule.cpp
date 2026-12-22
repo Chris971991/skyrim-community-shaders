@@ -29,13 +29,16 @@
 // Local shadow lights ([Perf] LocalShadowEvery=N, LocalShadowStillEvery=M): a light keeps its slice and matrix, and is
 // gathered and drawn every Nth frame (1: every frame), one light after the other; a light with nothing moving in its map
 // (no skinned shape or swaying tree, every other shape and the light itself exactly where they were) every Mth. It is
-// drawn at once when it moves more than LocalShadowMaxMove units, changes radius or place in the active list, was not
+// drawn at once when it moves more than LocalShadowMaxMove units, turns more than a degree, changes radius or place in the active list, was not
 // active the frame before, or (a still one) when a skinned shape the main scene draws has come into its reach.
 // Which shapes a light reaches is decided by its gather alone (the engine tests nothing else but land), so each gather's
 // shapes are written down and a kept map's bit goes to exactly those: a hemisphere or a wall keeps its meaning.
 //
 // Far sun cascade ([Perf] FarCascadeEvery=N, needs FarCascadeCache=1): between draws the whole cascade is left alone:
-// its camera is frozen by the cache already, so its slice and matrix stay right for everything that stands still.
+// its camera is frozen by the cache already, so its slice and matrix stay right for everything that stands still. Only
+// while the view stands still too (ViewHeldSinceFarGather): a turning view brings in ground the last gather had no
+// casters for, so then the cascade is gathered and drawn every frame (still ones from the cache as ever).
+// What stays: a moving body beyond the near cascade wears its shadow, and its own shade on itself, up to N-1 frames old.
 // [Perf] FarCascadeSkipEarly=1: a still caster in the cache gets its bit and nothing else (no passes built, none drawn).
 // Known limit: should the cache find at the draw that it cannot use its image after all (its texture has to be made
 // again, a self-check switches it off), the casters left out here are missing from the far shadows for that one frame.
@@ -123,6 +126,7 @@ namespace DovakarnShadows::Schedule
 			bool still = false;      // nothing moved between its last two draws, and nothing in it can
 			bool listed = false;     // its ShapeSet holds every shape its last gather took in
 			RE::NiPoint3 pos{};
+			RE::NiMatrix3 rotate{};
 			float radius = 0;
 			uint64_t signature = 0;
 		};
@@ -171,7 +175,7 @@ namespace DovakarnShadows::Schedule
 		uint32_t notePasses = 0;
 
 		// statistics since the last log
-		uint64_t statFrames = 0, statFarKept = 0, statFarEarly = 0, statFarSmall = 0, statLocalKept = 0, statLocalDrawn = 0, statSkyDrawn = 0, statSkyKept = 0;
+		uint64_t statFrames = 0, statFarKept = 0, statFarTurned = 0, statFarEarly = 0, statFarSmall = 0, statLocalKept = 0, statLocalDrawn = 0, statSkyDrawn = 0, statSkyKept = 0;
 		uint64_t statRedraw[6]{};  // why a light was drawn: new or place changed, moved, radius, due, not keepable, something came in
 
 		uint32_t* FreeSlices()
@@ -187,6 +191,42 @@ namespace DovakarnShadows::Schedule
 					return &s;
 			return nullptr;
 		}
+
+		// How far apart two rotations are: twice the square of the angle between them (radians, small angles). From the
+		// entries' differences, so it is exactly 0 for the same rotation and holds for hundredths of a degree.
+		float TurnSquared(const RE::NiMatrix3& a_from, const RE::NiMatrix3& a_to)
+		{
+			float sum = 0;
+			for (int r = 0; r < 3; ++r)
+				for (int c = 0; c < 3; ++c) {
+					const float d = a_from.entry[r][c] - a_to.entry[r][c];
+					sum += d * d;
+				}
+			return sum;
+		}
+		constexpr float TurnLimit(float a_degrees) { return 2.0f * (a_degrees * 0.01745329252f) * (a_degrees * 0.01745329252f); }
+		bool SameRotation(const RE::NiMatrix3& a_from, const RE::NiMatrix3& a_to)
+		{
+			return std::memcmp(a_from.entry, a_to.entry, sizeof(a_from.entry)) == 0;
+		}
+
+		// The far cascade's gather takes in casters for the view of its own frame only (its cull planes go round the view's
+		// far part), so a kept map has none for ground that has since come into view. Kept while the view has turned and
+		// moved no further than this since the last gather: under 5 pixels at the edge of a 3440 wide screen.
+		constexpr float kFarKeepTurn = TurnLimit(0.1f);
+		constexpr float kFarKeepMove = 24.0f;  // units: a gallop at 30 frames a second
+		RE::NiAVObject* viewCamera = nullptr;  // this frame's, only while the frame is culled
+		RE::NiMatrix3 farGatherRotate{};
+		RE::NiPoint3 farGatherPos{};
+		bool farGathered = false;
+
+		bool ViewHeldSinceFarGather()
+		{
+			return farGathered && viewCamera && TurnSquared(farGatherRotate, viewCamera->world.rotate) <= kFarKeepTurn &&
+			       (viewCamera->world.translate - farGatherPos).SqrLength() <= kFarKeepMove * kFarKeepMove;
+		}
+
+		constexpr float kLocalTurn = TurnLimit(1.0f);  // a light turned this far on the spot (a spotlight, a half dome) is drawn at once
 
 		bool LocalKeepOn() { return settings.localShadowEvery > 1 || settings.localShadowStillEvery > 1; }
 
@@ -241,13 +281,14 @@ namespace DovakarnShadows::Schedule
 			bool keep = false;
 			if (slot && slot->drawn && HasItsSlice(*slot) && slot->usedFrame + 1 == frame && slot->index == index && slot->maps == maps) {
 				const uint32_t every = static_cast<uint32_t>(settings.localShadowEvery);
-				const bool still = slot->still && !cameIn && pos == slot->pos;
+				const bool still = slot->still && !cameIn && pos == slot->pos && SameRotation(ni->world.rotate, slot->rotate);
 				const uint32_t limit = std::max(every, still ? static_cast<uint32_t>(settings.localShadowStillEvery) : 1u);
 				if (!slot->listed)
 					statRedraw[4]++;
 				else if (radius != slot->radius)
 					statRedraw[2]++;
-				else if ((pos - slot->pos).SqrLength() > settings.localShadowMaxMove * settings.localShadowMaxMove)
+				else if ((pos - slot->pos).SqrLength() > settings.localShadowMaxMove * settings.localShadowMaxMove ||
+						 TurnSquared(slot->rotate, ni->world.rotate) > kLocalTurn)
 					statRedraw[1]++;
 				else if (frame - slot->drawnFrame >= limit || (frame + a_channel) % limit == 0)
 					statRedraw[cameIn && slot->still ? 5 : 3]++;
@@ -414,7 +455,10 @@ namespace DovakarnShadows::Schedule
 					func(a_light, a_descriptor, a_count, a_cullers, a_cullKind);
 					return;
 				}
-				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame);
+				const bool viewHeld = ViewHeldSinceFarGather();
+				if (!viewHeld)
+					statFarTurned++;
+				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewHeld);
 				if (decision == FarCascadeCache::Decision::Keep) {
 					auto* culler = a_descriptor->cullingProcess;
 					kept.farPlaneMask = 0;  // no planes: every shape gets the bit
@@ -428,6 +472,11 @@ namespace DovakarnShadows::Schedule
 					statFarKept++;
 					return;
 				}
+				if (viewCamera) {
+					farGatherRotate = viewCamera->world.rotate;
+					farGatherPos = viewCamera->world.translate;
+				}
+				farGathered = viewCamera != nullptr;
 				farMinRadius = (settings.farCascadeMinTexels > 0 && a_descriptor->camera) ? settings.farCascadeMinTexels * FarTexel(*a_descriptor) * 0.5f : 0.0f;
 				if (farMinRadius > 0 || (settings.farCascadeSkipEarly && decision == FarCascadeCache::Decision::Reuse))
 					farAccumulator.store(a_descriptor->shaderAccumulator.get(), std::memory_order_relaxed);
@@ -489,6 +538,7 @@ namespace DovakarnShadows::Schedule
 					slot->slice = descriptor.shadowmapIndex;
 					if (auto* ni = a_light->light.get()) {
 						slot->pos = ni->world.translate;
+						slot->rotate = ni->world.rotate;
 						slot->radius = ni->GetLightRuntimeData().radius.x;
 					}
 					const uint64_t signature = MixHash(noteSignature, notePasses);
@@ -537,7 +587,9 @@ namespace DovakarnShadows::Schedule
 				kept.farBit = 0;
 				anyKept.store(false, std::memory_order_relaxed);
 				Groups::Scope scope(Groups::Group::CullSetup);
+				viewCamera = static_cast<RE::NiAVObject*>(a_arg);  // 107132's one argument is the world camera
 				func(a_arg);
+				viewCamera = nullptr;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -681,16 +733,16 @@ namespace DovakarnShadows::Schedule
 		if (!statFrames)
 			return;
 		const double f = static_cast<double>(statFrames);
-		logger::info("[Dovakarn shadows] kept maps over {} frames: far cascade kept {}; far casters skipped before their passes {:.0f} a frame, too small {:.0f}; "
+		logger::info("[Dovakarn shadows] kept maps over {} frames: far cascade kept {} (the view had moved in {}); far casters skipped before their passes {:.0f} a frame, too small {:.0f}; "
 					 "local maps drawn {}, kept {} (drawn because: new or other place {}, moved {}, radius changed {}, due {}, someone came in {}, not keepable {}); skylighting drawn {}, kept {}",
-			statFrames, statFarKept, statFarEarly / f, statFarSmall / f, statLocalDrawn, statLocalKept, statRedraw[0], statRedraw[1], statRedraw[2], statRedraw[3], statRedraw[5], statRedraw[4],
+			statFrames, statFarKept, statFarTurned, statFarEarly / f, statFarSmall / f, statLocalDrawn, statLocalKept, statRedraw[0], statRedraw[1], statRedraw[2], statRedraw[3], statRedraw[5], statRedraw[4],
 			statSkyDrawn, statSkyKept);
 		ResetStats();
 	}
 
 	void ResetStats()
 	{
-		statFrames = statFarKept = statFarEarly = statFarSmall = statLocalKept = statLocalDrawn = statSkyDrawn = statSkyKept = 0;
+		statFrames = statFarKept = statFarTurned = statFarEarly = statFarSmall = statLocalKept = statLocalDrawn = statSkyDrawn = statSkyKept = 0;
 		std::fill(std::begin(statRedraw), std::end(statRedraw), 0ull);
 	}
 

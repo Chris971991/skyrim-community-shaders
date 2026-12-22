@@ -238,12 +238,14 @@ Every switch is off by default ([Perf], src/DovakarnShadows.h), none changes any
   and the lit scene; and one line for each local shadow light.
 - FarCascadeEvery=N (1-4, with FarCascadeCache=1): the far cascade is gathered and drawn every Nth frame; between them its
   slice, camera and matrix stay (the cache froze the camera already). A cache refresh is never put off.
+  Drawn every frame while the view turns (over 0.1 degree) or moves far since the last gather: that gather took in casters
+  for its own view only.
 - FarCascadeSkipEarly=1 (with FarCascadeCache=1): a still caster in the cache is left out when it is gathered, before the
   engine builds its passes, not when it is drawn.
 - FarCascadeMinTexels=T: casters smaller than T shadow map texels across are left out of the far cascade.
 - LocalShadowEvery=N (1-4), LocalShadowStillEvery=M (1-30), LocalShadowMaxMove (src/Dovakarn/ShadowSchedule.*): a local
   shadow light keeps its slice and matrix and is drawn every Nth frame, or every Mth while the light and everything in its
-  map stand still. The shapes each gather took in are written down, so a kept map's bit goes to exactly those.
+  map stand still (one that moves or turns on the spot is drawn at once). The shapes each gather took in are written down, so a kept map's bit goes to exactly those.
 - SkylightingEvery=N (1-8) (src/Features/Skylighting.cpp RenderOcclusion): Skylighting culled the scene once more and drew
   its height map on the main thread every frame, for probes that average over up to 255 of them. On the frames between,
   the probe shader is given a matrix that puts every probe outside the map, so it leaves them as they are and only its sun
