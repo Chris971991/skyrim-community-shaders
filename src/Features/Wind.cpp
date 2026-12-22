@@ -7,7 +7,6 @@
 // dragons near the player. Nothing is asked of the server.
 
 #include "Buffer.h"
-#include "DovakarnPerf.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -22,6 +21,10 @@ namespace
 
 	DovakarnWind::Vec3 ToVec(const RE::NiPoint3& a) { return { a.x, a.y, a.z }; }
 
+	// The game's folder must hold all of it: a shader compiled without its wind half would be kept for good
+	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Wind/Wind.hlsli", L"Data/Shaders/RunGrassWind.hlsl", L"Data/Shaders/LightingWind.hlsl",
+		L"Data/Shaders/UtilityWind.hlsl" };
+
 	bool Contains(const char* a_text, std::string_view a_part)
 	{
 		return a_text && std::string_view(a_text).find(a_part) != std::string_view::npos;
@@ -31,10 +34,27 @@ namespace
 Wind::Switches Wind::Read()
 {
 	const auto get = [](const char* a_key, int a_default) {
-		return static_cast<int>(GetPrivateProfileIntA("Wind", a_key, a_default, DovakarnPerf::kPath));
+		return static_cast<int>(GetPrivateProfileIntA("Wind", a_key, a_default, DovakarnShadows::kIniPath));
+	};
+	// The player's own file, else the server's, else the default; nonsense is the default too
+	const auto number = [](const char* a_key, float a_default, float a_min, float a_max) {
+		for (const char* path : { DovakarnShadows::kIniPath, DovakarnShadows::kServerIniPath }) {
+			char text[32]{};
+			GetPrivateProfileStringA("Wind", a_key, "", text, sizeof(text), path);
+			char* end = text;
+			const float value = std::strtof(text, &end);
+			if (end != text)
+				return value >= a_min && value <= a_max ? value : a_default;
+		}
+		return a_default;
 	};
 	Switches read;
-	read.enabled = get("Enabled", 0) != 0;
+	read.enabled = get("Enabled", 0) != 0 && GetPrivateProfileIntA("Wind", "Enabled", 1, DovakarnShadows::kServerIniPath) != 0;
+	read.strength = number("Strength", 1, 0, 2);
+	read.reach = number("Reach", 6144, 500, 20000);
+	read.fineGusts = number("FineGusts", 1, -1e6f, 1e6f) != 0;
+	read.trees = number("Trees", 1, -1e6f, 1e6f) != 0;
+	read.keptShadowsUpTo = number("KeptShadowsUpTo", 0.35f, 0, 100);
 	read.log = get("Log", 0) != 0;
 	read.testWind = get("TestWind", -1);
 	read.testAngle = get("TestAngle", -1);
@@ -42,24 +62,46 @@ Wind::Switches Wind::Read()
 	return read;
 }
 
+void Wind::Take(const Switches& a_switches)
+{
+	switches = a_switches;
+	const DovakarnWind::Tuning standard;
+	field.tuning.leanPerWind = standard.leanPerWind * switches.strength;
+	field.tuning.leanPerGust = standard.leanPerGust * switches.strength;
+	field.tuning.reach = switches.reach;
+	field.tuning.fineShare = switches.fineGusts ? standard.fineShare : 0;
+	field.tuning.leaves = switches.trees;
+	logger::info("[Dovakarn wind] {}: Strength={} Reach={} FineGusts={} Trees={} KeptShadowsUpTo={} Log={} TestWind={} TestAngle={} TestGust={}",
+		switches.enabled ? "on" : "installed, off", switches.strength, switches.reach, switches.fineGusts, switches.trees, switches.keptShadowsUpTo,
+		switches.log, switches.testWind, switches.testAngle, switches.testGust);
+}
+
 void Wind::PostPostLoad()
 {
-	available = true;  // only called when Wind.ini is there and fits
-	switches = Read();
-	loaded = switches.enabled;
-	logger::info("[Dovakarn wind] {}", loaded ? "on" : "installed, off");
+	// Only called when Wind.ini is there and fits
+	available = true;
+	for (const auto* file : kFiles) {
+		std::error_code ec;
+		if (!std::filesystem::exists(file, ec)) {
+			logger::warn("[Dovakarn wind] off: {} is not there", std::filesystem::path(file).string());
+			available = false;
+		}
+	}
+	Take(Read());
+	loaded = available && switches.enabled;
 	if (loaded)
 		InstallHooks();
 }
 
-void Wind::SwitchesChanged()
+void Wind::PollSwitches()
 {
+	if (seenRereads == DovakarnShadows::rereads)
+		return;
+	seenRereads = DovakarnShadows::rereads;
 	if (!available)
 		return;
-	switches = Read();
+	Take(Read());
 	pendingTest = switches.testGust;
-	logger::info("[Dovakarn wind] Enabled={} Log={} TestWind={} TestAngle={} TestGust={}", switches.enabled, switches.log, switches.testWind,
-		switches.testAngle, switches.testGust);
 	if (switches.enabled == loaded)
 		return;
 
@@ -353,7 +395,8 @@ void Wind::Reset()
 	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it
 	// again). Up to a wind of 0.35 (a clear day has 0.31) the push is no more than the game's own rustle, 5 or 6 units at
 	// the tips, which that map leaves out for its seconds already
-	stillFor = field.Wind() > 0.35f || field.Used() > 0 ? 0 : stillFor + seconds;
+	const bool swing = switches.trees && switches.keptShadowsUpTo < 1 && (field.Wind() > switches.keptShadowsUpTo || field.Used() > 0);
+	stillFor = swing ? 0 : stillFor + seconds;
 	DovakarnShadows::treesMove = stillFor < 2;
 	if (!buffer)
 		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnWind::GpuWind>(), "Wind::Buffer");

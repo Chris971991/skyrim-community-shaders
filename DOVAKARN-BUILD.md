@@ -25,7 +25,9 @@ copies each one's `Shaders\Features\<Name>.ini` and shader folder into `<folder>
 its server's player-settings folder. Not served: Terrain Helper (needs its own plugin, TerrainHelper.esp) and
 Exponential Height Fog (unreleased in 1.8.3: off by default, with no tuned look).
 
-Not served either: Wind (2026-12-23, off by default). Serving it takes more than the other features: `Wind.ini` and `Wind\Wind.hlsli`
-from `features/Wind`, and also this fork's own `RunGrass.hlsl`, `Lighting.hlsl` and `Utility.hlsl` from `package/Shaders`, all at the
-DLL's commit. `python tools/wind/compile.py --base <commit before it>` compiles every shader it touches, off and on;
+Wind (2026-12-23) is served too. The same script copies `Wind.ini` and `Wind\Wind.hlsli` from `features/Wind`, and this fork's own
+`RunGrass.hlsl`, `Lighting.hlsl` and `Utility.hlsl` from `package/Shaders` as `RunGrassWind.hlsl`, `LightingWind.hlsl` and
+`UtilityWind.hlsl`: the DLL compiles the vertex shaders with wind from those and everything else from the official files, which stay as
+they are, age included (a shader file newer than a player's compiled shaders has all of its shaders compiled again).
+`python tools/wind/compile.py --base <commit before it>` compiles every shader it touches, off and on;
 `python tools/wind/wind-test.py --out <folder>` tests its maths and draws pictures of it without the game.

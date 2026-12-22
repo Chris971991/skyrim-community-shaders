@@ -73,6 +73,9 @@ namespace DovakarnShadows
 
 	inline Settings settings{};
 
+	// How often the files were read again since the start: for a feature that keeps a section of its own in them (our wind)
+	inline uint32_t rereads = 0;
+
 	// Set by whatever makes trees sway so far that a shadow map kept for seconds shows it (our wind): while it is true trees
 	// count as moving casters in the far cascade's cache, drawn every time. Any thread; a change redraws the cache.
 	inline std::atomic<bool> treesMove{ false };
@@ -168,6 +171,7 @@ namespace DovakarnShadows
 		loaded = true;
 		std::memcpy(seen, now, sizeof(now));
 		Load();
+		rereads += !first;
 		return !first;
 	}
 }

@@ -278,20 +278,25 @@ picture until the server's file says so.
 - ShadowStats counts a frame limiter's wait as "present": BSGraphics::Renderer::End is hooked the first time it is on.
 - tools/dovakarn-tests/shadow-rules.cpp tries the rules above without the game.
 
-Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Off by default and not served: a
-player has no Shaders\Features\Wind.ini, so nothing of it is loaded. This one changes the picture, on purpose, when it is on.
+Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
+launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
+picture, on purpose, when it is on.
 - After the Wind feature of Open Shaders by alandtse and contributors (https://github.com/alandtse/open-shaders, commit
   db6d688b, GPL-3.0-or-later with the Modding and Linking exceptions): its idea and its starting numbers. The code is written
   anew and does less: no wind texture, no spring for each blade, no extra pass; water, snow and particles are left alone.
 - features/Wind/Shaders/Wind/Wind.hlsli: the lean of a blade or a crown, from one constant buffer (vertex shader register b13).
   Used by package/Shaders/RunGrass.hlsl, and for leaves (TREE_ANIM) by Lighting.hlsl and Utility.hlsl, which must agree to the bit.
-  Without the WIND define the three compile to the same code as before.
+  Without the WIND define the three compile to the same code as before. In a game's folder they are RunGrassWind.hlsl,
+  LightingWind.hlsl and UtilityWind.hlsl beside the official three, and only the vertex shaders with wind are compiled from them
+  (src/ShaderCache.cpp, GetShaderPath): the official files keep their age, so no other compiled shader is made again.
 - With WIND a leaf's last place holds its rustle and its lean. The official Lighting.hlsl works that place out and then does not use
   it, so a leaf's own movement is missing from the motion vectors there; the shaders without WIND are left as they are.
 - src/Dovakarn/WindSources.h: the gusts (weather, a shout's cone, an explosion, wing beats, landings, a dragon's wake), eight at
   the most for the shader. No game code in it, so tools/wind/wind-test.py runs it, with the real vertex shaders, without the game.
 - src/Features/Wind.*: what each PC already knows, handed over once a frame: the sky's wind, ConeProjectile and Explosion updates
   (vtable hooks, put in only when it is turned on), the dragons near by and their animation events.
-- [Wind] in CommunityShaders_Dovakarn.ini: Enabled=0 (default), and the debug keys listed in src/Features/Wind.h.
-- Its vertex shaders have cache files of their own ("-wind2" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
+- [Wind] in CommunityShaders_Dovakarn.ini (the player's own): Enabled=0 (default) or 1, and the debug keys. [Wind] in
+  CommunityShaders_DovakarnServer.ini (the server's): Enabled=0 is off for everyone; Strength, Reach, FineGusts, Trees and
+  KeptShadowsUpTo set its look and its cost. All of them are listed in src/Features/Wind.h and read again when a file changes.
+- Its vertex shaders have cache files of their own ("-wind3" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
   player's compiled shaders away. Raise Wind::kShaderRevision with every change of the shader code.

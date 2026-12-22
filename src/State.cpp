@@ -241,7 +241,6 @@ void State::Reset()
 		// setting, normally read once at start); -1 or missing leaves it
 		if (const int hair = GetPrivateProfileIntA("Debug", "HairSpecularEnabled", -1, DovakarnPerf::kPath); hair >= 0 && globals::features::hairSpecular.loaded)
 			globals::features::hairSpecular.settings.Enabled = hair != 0;
-		globals::features::wind.SwitchesChanged();
 		if (before.pixelShadersNoO3 != DovakarnPerf::settings.pixelShadersNoO3) {
 			// The compiled Lighting and Effect shaders were built with the other flags: drop them, so they come back from
 			// the disk cache file of the new flags (or are compiled into it)
@@ -249,6 +248,8 @@ void State::Reset()
 			globals::shaderCache->Clear(RE::BSShader::Type::Effect);
 		}
 	}
+
+	globals::features::wind.PollSwitches();
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while

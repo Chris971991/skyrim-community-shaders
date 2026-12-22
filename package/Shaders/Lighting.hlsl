@@ -164,7 +164,7 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 normal = -1.0.xxx + 2.0.xxx * input.Normal.xyz;
 
 #		if defined(WIND) && !defined(SKINNED)
-	Wind::Bend bend = Wind::At(float3(World[0].w, World[1].w, World[2].w), WindCameraPosition, 1);
+	Wind::Bend bend = Wind::At(float3(World[0].w, World[1].w, World[2].w), WindCameraPosition, Wind::Fade.w);
 	precise float3 leaves = Wind::Leaves(bend.lean, (float3x3)World, normal, treeShiftVector.x, TreeParams.z * input.Color.w);
 	inputPosition.xyz += leaves;
 	previousInputPosition.xyz += Wind::Leaves(bend.previousLean, (float3x3)World, normal, treeShiftVector.y, TreeParams.z * input.Color.w);

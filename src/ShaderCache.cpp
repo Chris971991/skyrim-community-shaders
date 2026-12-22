@@ -112,9 +112,12 @@ namespace SIE
 		constexpr const char* PixelShaderProfile = "ps_5_0";
 		constexpr const char* ComputeShaderProfile = "cs_5_0";
 
-		static std::wstring GetShaderPath(const std::string_view& name)
+		// a_wind: Dovakarn, the same shader with the wind in it (LightingWind.hlsl beside Lighting.hlsl). Under a name of its own
+		// the official file keeps its age, by which a player's compiled shaders are judged: a newer Lighting.hlsl would have
+		// every one of its shaders compiled again, several hundred pixel shaders without a line of wind among them
+		static std::wstring GetShaderPath(const std::string_view& name, bool a_wind = false)
 		{
-			return std::format(L"Data/Shaders/{}.hlsl", std::wstring(name.begin(), name.end()));
+			return std::format(L"Data/Shaders/{}{}.hlsl", std::wstring(name.begin(), name.end()), a_wind ? L"Wind" : L"");
 		}
 
 		static const char* GetShaderProfile(ShaderClass shaderClass)
@@ -1402,7 +1405,8 @@ namespace SIE
 						const std::wstring shaderSourcePath = GetShaderPath(
 							shader.shaderType == RE::BSShader::Type::ImageSpace ?
 								static_cast<const RE::BSImagespaceShader&>(shader).originalShaderName :
-								shader.fxpFilename);
+								shader.fxpFilename,
+							withWind);
 						if (std::filesystem::exists(shaderSourcePath)) {
 							const auto sourceTime = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(shaderSourcePath, ec));
 							if (ec) {
@@ -1455,7 +1459,8 @@ namespace SIE
 			const std::wstring path = GetShaderPath(
 				shader.shaderType == RE::BSShader::Type::ImageSpace ?
 					static_cast<const RE::BSImagespaceShader&>(shader).originalShaderName :
-					shader.fxpFilename);
+					shader.fxpFilename,
+				withWind);
 			auto pathString = Util::WStringToString(path);
 			if (!std::filesystem::exists(path)) {
 				logger::error("Failed to compile {} shader {}::{:X}: {} does not exist", magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor, pathString);

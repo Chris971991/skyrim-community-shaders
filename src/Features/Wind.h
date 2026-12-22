@@ -4,16 +4,28 @@
 // Written by the Dovakarn team, 2026-12-23, after the Wind feature of Open Shaders by alandtse and contributors
 // (https://github.com/alandtse/open-shaders, commit db6d688b, GPL-3.0-or-later with the same two exceptions).
 //
-// Off by default. It needs both its Data\Shaders\Features\Wind.ini (not served to players) and
-//   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini
-//   [Wind]
+// It needs its files in Data\Shaders (Features\Wind.ini, Wind\Wind.hlsli, and RunGrassWind.hlsl, LightingWind.hlsl and
+// UtilityWind.hlsl, which are this fork's package\Shaders\RunGrass.hlsl, Lighting.hlsl and Utility.hlsl under a name of
+// their own) and Enabled in both of these files, section [Wind]:
+//   Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini        the player's own (the launcher's row "Wind in grass and trees")
 //   Enabled=1      ; 0 (default): nothing of it runs, no shader is compiled with it, no buffer is made or bound
+//   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
+//   Enabled=1      ; (default) 0: off for every player, whatever their own file says
+// What it costs and how it looks, in the server's file (the same key in the player's own wins, for a trial):
+//   Strength=1     ; how far everything leans, 0 to 2
+//   Reach=6144     ; units from the camera where it starts to fade (500 to 20000); two thirds further on grass and trees only
+//                  ; move as the game moves them. The cheapest thing to cut: what is past it costs next to nothing
+//   FineGusts=1    ; 0: without the small ripples in the big gusts, which are half the work of the weather's wind
+//   Trees=1        ; 0: grass only
+//   KeptShadowsUpTo=0.35 ; the weather's wind up to which the kept far shadow map (DovakarnShadows.h) leaves trees in it; above
+//                  ; it, and with a gust in the air, trees are drawn into it every time. 1 or more: never drawn for the wind
+// For tests, in the player's own file only:
 //   Log=1          ; debug: every 600 frames, what it costs the main thread, the wind, the gusts in the air
 //   TestWind=-1    ; debug: this wind (0 to 100) in place of the weather's
 //   TestAngle=-1   ; debug: this direction (degrees from east, anticlockwise) in place of the weather's
 //   TestGust=0     ; debug: once each time the file changes: 1 a shout from the camera, 2 an explosion 1500 units ahead,
 //                  ; 3 a dragon flying low over the camera, 4 its landing 1500 units ahead
-// With [Perf] LiveReload=1 every key can be changed while the game runs; Enabled drops the compiled grass, lighting and
+// Both files are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled grass, lighting and
 // depth shaders, so off is really off.
 
 #include "Dovakarn/WindSources.h"
@@ -26,7 +38,7 @@ class ConstantBuffer;
 struct Wind : Feature
 {
 	// Raise when Wind.hlsli or the code that calls it changes: it is in the name of the cached vertex shaders
-	static constexpr int kShaderRevision = 2;
+	static constexpr int kShaderRevision = 3;
 
 	virtual inline std::string GetName() override { return "Wind"; }
 	virtual inline std::string GetShortName() override { return "Wind"; }
@@ -51,8 +63,8 @@ struct Wind : Feature
 	virtual bool ValidateCache(CSimpleIniA&) override { return true; }
 	virtual void WriteDiskCacheInfo(CSimpleIniA&) override {}
 
-	/** @brief [Perf] LiveReload: the switches file changed while the game runs. */
-	void SwitchesChanged();
+	/** @brief Once a frame, on or off: takes up a switches file that changed while the game runs. */
+	void PollSwitches();
 
 	/** @brief True for the vertex shaders that hold wind code, which get cache files of their own. */
 	bool ChangesShader(RE::BSShader::Type a_type, bool a_vertex, uint32_t a_descriptor) const;
@@ -62,18 +74,25 @@ private:
 	{
 		bool enabled = false;
 		bool log = false;
+		float strength = 1;
+		float reach = 6144;
+		bool fineGusts = true;
+		bool trees = true;
+		float keptShadowsUpTo = 0.35f;
 		int testWind = -1;
 		int testAngle = -1;
 		int testGust = 0;
 	};
 
 	static Switches Read();
+	void Take(const Switches& a_switches);
 	void InstallHooks();
 	void Bind() const;
 	void UpdateDragons(float a_seconds, const RE::NiPoint3& a_camera);
 	void StartTest(int a_test, const RE::NiPoint3& a_camera);
 
-	bool available = false;  // its .ini is installed
+	bool available = false;  // its files are installed
+	uint32_t seenRereads = 0;
 	Switches switches;
 	int pendingTest = 0;
 

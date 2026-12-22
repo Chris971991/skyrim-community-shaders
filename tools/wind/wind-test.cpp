@@ -457,6 +457,34 @@ static void Tests()
 		Check(worst == 0, "far grass stands still, in a storm and beside a landing", worst, 0);
 	}
 	{
+		// What the server's file can cut
+		const auto differ = [&](const std::function<void(Tuning&)>& a_cut, float a_from) {
+			std::vector<Out> out[2];
+			std::vector<Vec3> roots;
+			for (int i = 0; i < 400; ++i)
+				roots.push_back({ a_from + i * 3.0f, i * 1.0f, 0 });
+			for (int cut = 0; cut < 2; ++cut) {
+				Field field;
+				if (cut)
+					a_cut(field.tuning);
+				field.SetWeather(0.8f, 0);
+				field.Step(0.05f);
+				Scene scene;
+				field.Fill(scene.wind, scene.camera);
+				out[cut] = Run(on, scene, roots);
+			}
+			double most = 0;
+			for (std::size_t i = 0; i < out[0].size(); ++i)
+				most = std::max(most, Distance(out[0][i].world, out[1][i].world));
+			return most;
+		};
+		const auto reach = [](Tuning& a) { a.reach = 2000; };
+		const double far_away = differ(reach, 3400), close = differ(reach, 300);
+		Check(far_away > 5 && close == 0, "a shorter reach stills the far grass and leaves the near as it was", close, 0);
+		const double ripples = differ([](Tuning& a) { a.fineShare = 0; }, 300);
+		Check(ripples > 0.5 && ripples < 40, "without the fine gusts the broad ones are still there", ripples, 40);
+	}
+	{
 		Field field;
 		field.SetWeather(1, 0.5f);
 		Scene scene;
@@ -608,7 +636,7 @@ static void TreeTests()
 	const float world[12] = { c, -s, 0, tree.x - camera.x, s, c, 0, tree.y - camera.y, 0, 0, scale, tree.z - camera.z };
 	// The sun's shadow maps are drawn from a camera of their own, far back along the sun: World and c40 are then that one's
 	const Vec3 sun{ camera.x - 9000, camera.y + 6000, camera.z + 10500 };
-	double shadow = 0;
+	double shadow = 0, treesOff = 0;
 	int different = 0;
 	double most = 0, previous = 0, stem = 0, plainPrevious = 0;
 	int worst = 0;
@@ -664,6 +692,21 @@ static void TreeTests()
 				plainPrevious = std::max(plainPrevious, away(a0, lastPlain));
 			}
 		}
+		if (i == 60) {  // Trees=0 in the server's file: the game's own rustle and nothing else
+			field.tuning.leaves = false;
+			field.Fill(wind, camera);
+			field.tuning.leaves = true;
+			context->UpdateSubresource(cbWind.Get(), 0, nullptr, &wind, 0, 0);
+			std::memset(g, 0, sizeof(g));
+			std::memcpy(g[0], world, sizeof(world));
+			std::memcpy(g[3], world, sizeof(world));
+			std::memcpy(g[8], tp, sizeof(tp));
+			g[9][0] = time, g[9][1] = before;
+			context->UpdateSubresource(cb2.Get(), 0, nullptr, g, 0, 0);
+			const auto still = run(lit, true);
+			for (std::size_t v = 0; v < leaves.size(); ++v)
+				treesOff = std::max(treesOff, static_cast<double>(std::hypot(std::hypot(still[v * 12 + 4] - a0[v * 12 + 4], still[v * 12 + 5] - a0[v * 12 + 5]), still[v * 12 + 6] - a0[v * 12 + 6])));
+		}
 		last = a;
 		lastPlain = a0;
 	}
@@ -671,6 +714,7 @@ static void TreeTests()
 	Check(different == 0, "leaves: the depth pass and the lit pass agree to the bit", different, 0);
 	Check(shadow < 0.05, "leaves: the sun's shadow map has the crown where it is lit", shadow, 0.05);
 	Check(most > 4 && most < 45, "leaves: a storm and a landing move them, within reason", most, 45);
+	Check(treesOff < 1e-3, "leaves: with trees switched off they only rustle as the game has them", treesOff, 1e-3);
 	Check(stem == 0, "leaves: what the tree's maker held still stays still", stem, 0);
 	std::printf("     (frame %d is the worst for last frame's place; without wind %.5g)\n", worst, plainPrevious);
 	Check(previous < 0.1, "leaves: last frame's place is where they were drawn last frame", previous, 0.1);

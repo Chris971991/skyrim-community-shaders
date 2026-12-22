@@ -7,8 +7,9 @@ param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # The features served (folder under features\). Not served: Terrain Helper (needs its own plugin, TerrainHelper.esp),
-# Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look), Wind (2026-12-23, not measured yet; it would
-# also need package\Shaders\RunGrass.hlsl, Lighting.hlsl and Utility.hlsl, see DOVAKARN-BUILD.md).
+# Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look).
+# Wind (2026-12-23): Dovakarn's own, after Open Shaders' Wind (its files say so). It also needs this fork's three shaders with
+# the wind in them, copied under names of their own (last lines here; why: DOVAKARN-BUILD.md).
 # Screen-Space Shadows is a core feature (the Nexus download has it too); it is served because Dovakarn changed it (its
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
 # Hair Specular (2026-12-19): the one released add-on that changes the picture and was not served; the Nexus 1.8.3
@@ -17,7 +18,7 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # Never its Streamline folder (NVIDIA's DLSS and Reflex: their licences are the server owner's to accept first; with that
 # folder added later, the same plugin uses DLSS on RTX cards by itself) or its FidelityFX folder (FSR frame generation
 # through a D3D12 swap chain: not offered, measured to halve the real frame rate on a main-thread bound PC).
-$features = @('Wetness Effects', 'Skylighting', 'Terrain Blending', 'Terrain Variation', 'Screen Space GI', 'Screen-Space Shadows', 'Hair Specular', 'Upscaling')
+$features = @('Wetness Effects', 'Skylighting', 'Terrain Blending', 'Terrain Variation', 'Screen Space GI', 'Screen-Space Shadows', 'Hair Specular', 'Upscaling', 'Wind')
 $skip = @('Upscaling\Streamline\', 'Upscaling\FidelityFX\')
 foreach ($f in $features) {
   $src = Join-Path $root "features\$f\Shaders"
@@ -30,4 +31,8 @@ foreach ($f in $features) {
     Copy-Item $file.FullName $dest -Force
     "Shaders\$rel"
   }
+}
+foreach ($name in @('RunGrass', 'Lighting', 'Utility')) {
+  Copy-Item (Join-Path $root "package\Shaders\$name.hlsl") (Join-Path $Out "Shaders\${name}Wind.hlsl") -Force
+  "Shaders\${name}Wind.hlsl"
 }

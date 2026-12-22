@@ -39,7 +39,7 @@ namespace Wind
 		float4 GustStep;      // how far both travelled since the last frame, in the noise's own units
 		float4 GustShape;     // 1 / size of the broad gusts, of the fine ones, where a gust starts, 1 / its soft edge
 		float4 Response;      // radians of lean per unit of weather wind, per unit of gust, most lean, share of the fine gusts
-		float4 Fade;          // distance where the wind starts to fade, 1 / how far that takes, leaf push, unused
+		float4 Fade;          // distance where the wind starts to fade, 1 / how far that takes, leaf push, 1 when trees move too
 		Source Sources[MaxSources];
 	}
 
@@ -175,6 +175,7 @@ namespace Wind
 		return amount > 1e-5f ? lean * (Response.z * tanh(amount / Response.z) / amount) : 0;
 	}
 
+	// stiffness: how much of it all this blade or crown takes; 0 costs next to nothing (Leaves are given Fade.w)
 	// positionWS: relative to the camera the shader draws from (cameraPosition, c40 of its frame buffer), as World gives it
 	Bend At(float3 positionWS, float3 cameraPosition, float stiffness)
 	{
@@ -183,12 +184,12 @@ namespace Wind
 		// throw its shadow from where it is lit
 		float3 position = positionWS + (cameraPosition - WindOrigin.xyz);
 		bend.nearby = 1 - Ease((length(position.xy) - Fade.x) * Fade.y);
-		[branch] if (bend.nearby > 0)
+		[branch] if (bend.nearby * stiffness > 0)
 		{
 			float2 wind = 0, previousWind = 0;
 			[branch] if (max(Ambient.z, PreviousAmbient.z) > 1e-3f)
 			{
-				bend.gust = Gust(position.xy, bend.nearby > 0.999f);
+				bend.gust = Gust(position.xy, bend.nearby > 0.999f && Response.w > 0);
 				wind = Ambient.xy * (Ambient.z * lerp(Ambient.w, 1, bend.gust.x));
 				previousWind = PreviousAmbient.xy * (PreviousAmbient.z * lerp(PreviousAmbient.w, 1, bend.gust.y));
 			}

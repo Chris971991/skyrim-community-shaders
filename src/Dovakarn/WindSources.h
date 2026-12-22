@@ -20,8 +20,6 @@ namespace DovakarnWind
 	inline constexpr std::size_t kMaxSources = 8;   // in the shader's buffer
 	inline constexpr std::size_t kMaxWaves = 16;    // kept here; the nearest and strongest go to the shader
 	inline constexpr float kWaveTail = 1.5f;        // seconds grass swings after a front went by (Wind.hlsli, Wave)
-	inline constexpr float kFadeStart = 6144;       // units from the camera where the wind starts to fade
-	inline constexpr float kFadeLength = 4096;
 	inline constexpr float kPi = 3.14159265f;
 
 	struct Vec3
@@ -81,6 +79,8 @@ namespace DovakarnWind
 		float mostLean = 1.31f;         // 75 degrees
 		float settle = 4;               // seconds the wind takes to follow the weather
 		float leafPush = 1;
+		float reach = 6144;             // units from the camera where the wind starts to fade; it is gone two thirds further on
+		bool leaves = true;             // trees too
 	};
 
 	// One gust that runs out from a point
@@ -279,7 +279,7 @@ namespace DovakarnWind
 					candidates[count++] = { a_score, {}, a_source };
 			};
 			const auto beyond = [&](const Vec3& a_from, float a_reach) {
-				return std::hypot(a_from.x, a_from.y) - a_reach > kFadeStart + kFadeLength;
+				return std::hypot(a_from.x, a_from.y) - a_reach > tuning.reach + FadeLength();
 			};
 			for (auto& flow : flows) {
 				const Vec3 now = flow.position - a_camera, before = flow.previousPosition - a_camera;
@@ -322,7 +322,7 @@ namespace DovakarnWind
 			const float cover = std::clamp(tuning.cover * (1 + 0.2f * wind), 0.0f, 0.95f);
 			set(a_out.gustShape, 1 / tuning.gustSize, 1 / tuning.fineSize, 1 - cover - tuning.softness * 0.5f, 1 / tuning.softness);
 			set(a_out.response, tuning.leanPerWind, tuning.leanPerGust, tuning.mostLean, tuning.fineShare);
-			set(a_out.fade, kFadeStart, 1 / kFadeLength, tuning.leafPush, 0);
+			set(a_out.fade, tuning.reach, 1 / FadeLength(), tuning.leafPush, tuning.leaves ? 1.0f : 0.0f);
 		}
 
 		[[nodiscard]] std::size_t Waves() const { return waves.size(); }
@@ -332,6 +332,8 @@ namespace DovakarnWind
 		[[nodiscard]] float Angle() const { return angle; }
 
 	private:
+		[[nodiscard]] float FadeLength() const { return tuning.reach * (2.0f / 3); }
+
 		static constexpr float kFlowTrail = 1800;
 		static constexpr float kFlowHalfWidth = 450;
 		static constexpr float kFlowHeight = 1400;
