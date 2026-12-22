@@ -1,6 +1,8 @@
 # Dovakarn: compiles every shader permutation the Wind feature touches, with and without WIND, the way the plugin does
 # (/O3, strict), and checks that a build without WIND still gives exactly the shader of a given commit.
 #   python tools/wind/compile.py [--base <commit>] [--only grass|trees]
+#   python tools/wind/compile.py --cache <a game's Data/ShaderCache>
+# compiles exactly what that player's game compiles at the first start with the wind on, one after the other, and says how long.
 # Prints the instruction count of each vertex shader, off and on.
 import argparse, itertools, pathlib, re, shutil, subprocess, sys, tempfile, concurrent.futures as cf
 
@@ -11,6 +13,7 @@ FXC = str(kits[-1])
 ap = argparse.ArgumentParser()
 ap.add_argument("--base", help="commit whose shaders the WIND-less builds must equal")
 ap.add_argument("--only", choices=["grass", "trees"])
+ap.add_argument("--cache", help="a game's Data/ShaderCache")
 args = ap.parse_args()
 
 def gather(top, dest):  # one Shaders folder, as the game has it
@@ -67,6 +70,37 @@ if args.only != "grass":
         ("RENDER_SHADOWMAP", "ALPHA_TEST", "TEXTURE"), ("RENDER_SHADOWMAP", "RENDER_SHADOWMAP_CLAMPED"),
         ("RENDER_SHADOWMAP", "RENDER_SHADOWMAP_PB"), ("RENDER_DEPTH", "SKINNED"), ("RENDER_SHADOWMAP", "SKINNED"),
         ("RENDER_SHADOWMAP", "SKINNED", "ALPHA_TEST", "TEXTURE"), ("RENDER_NORMAL", "TEXTURE")], ["VSHADER", "VC", "NORMALS", *tree])
+
+if args.cache:  # descriptor to defines as src/ShaderCache.cpp has it, for the shaders Wind::ChangesShader names
+    import time
+    def drawn(shader):
+        return sorted({int(f.name[:-4].split("-")[0], 16) for f in (pathlib.Path(args.cache) / shader).glob("*.vso")})
+    todo = [("RunGrass", d, (["RENDER_DEPTH"] if d & 15 == 8 else []) + (["DO_ALPHA_TEST"] if d & 0x10000 else []) + ["GRASS_LIGHTING", "GRASS_COLLISION"]) for d in drawn("RunGrass")]
+    todo += [("Lighting", d, ["TREE_ANIM", "VC"] + (["SKINNED"] if d & 2 else [])) for d in drawn("Lighting") if d >> 24 & 63 == 12]
+    bits = {0: "VC", 1: "TEXTURE", 2: "SKINNED", 3: "NORMALS", 7: "ALPHA_TEST", 8: "LOD_LANDSCAPE", 9: "RENDER_NORMAL", 10: "RENDER_NORMAL_FALLOFF",
+            11: "RENDER_NORMAL_CLAMP", 12: "RENDER_NORMAL_CLEAR", 13: "RENDER_DEPTH", 14: "RENDER_SHADOWMAP", 15: "RENDER_SHADOWMAP_CLAMPED", 16: "RENDER_SHADOWMAP_PB",
+            20: "GRAYSCALE_MASK", 21: "RENDER_SHADOWMASK", 22: "RENDER_SHADOWMASKSPOT", 23: "RENDER_SHADOWMASKPB", 24: "RENDER_SHADOWMASKDPB", 25: "RENDER_BASE_TEXTURE",
+            26: "TREE_ANIM", 27: "LOD_OBJECT", 28: "LOCALMAP_FOGOFWAR"}
+    for d in drawn("Utility"):
+        if d >> 26 & 1:
+            mask = d & 0x1E00000
+            defines = [n for bit, n in bits.items() if d >> bit & 1 and not (bit == 8 and mask) and not (bit == 16 and not d >> 14 & 1)]
+            if d >> 16 & 1 and not d >> 14 & 1:
+                defines.append("ADDITIONAL_ALPHA_MASK")
+            todo.append(("Utility", d, defines + (["SHADOWFILTER=" + str(min(d >> 17 & 7, 4))] if mask else []) + ["SHADOWSPLITCOUNT=3"]))
+    every = sum(1 for f in pathlib.Path(args.cache).rglob("*.?so"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        ours, bad, blowing, start = gather(root, tmp / "ours"), 0, 0, time.time()
+        for shader, d, defines in todo:
+            count, text, _ = compile(ours, shader + ".hlsl", "vs_5_0", ["VSHADER", *defines, "WIND"], tmp / "one")
+            blowing += count is not None and "CB13" in text
+            if count is None:
+                bad += 1
+                print(f"FAIL {shader} {d:X} {' '.join(defines)}\n{text[:600]}")
+        print(f"{len(todo)} of that game's {every} shaders are compiled for the wind ({', '.join(s + ' ' + str(sum(x[0] == s for x in todo)) for s in ('RunGrass', 'Lighting', 'Utility'))}), "
+              f"{blowing} of them with it in, {bad} failed; {time.time() - start:.1f} s one after the other")
+    sys.exit(1 if bad else 0)
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
