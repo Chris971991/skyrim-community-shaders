@@ -7,6 +7,7 @@
 // dragons near the player. Nothing is asked of the server.
 
 #include "Buffer.h"
+#include "Dovakarn/ClothWindFsmp.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -55,6 +56,7 @@ Wind::Switches Wind::Read()
 	read.fineGusts = number("FineGusts", 1, -1e6f, 1e6f) != 0;
 	read.trees = number("Trees", 1, -1e6f, 1e6f) != 0;
 	read.keptShadowsUpTo = number("KeptShadowsUpTo", 0.35f, 0, 100);
+	read.cloth = number("Cloth", 1, 0, 3);
 	read.log = get("Log", 0) != 0;
 	read.testWind = get("TestWind", -1);
 	read.testAngle = get("TestAngle", -1);
@@ -71,9 +73,9 @@ void Wind::Take(const Switches& a_switches)
 	field.tuning.reach = switches.reach;
 	field.tuning.fineShare = switches.fineGusts ? standard.fineShare : 0;
 	field.tuning.leaves = switches.trees;
-	logger::info("[Dovakarn wind] {}: Strength={} Reach={} FineGusts={} Trees={} KeptShadowsUpTo={} Log={} TestWind={} TestAngle={} TestGust={}",
+	logger::info("[Dovakarn wind] {}: Strength={} Reach={} FineGusts={} Trees={} KeptShadowsUpTo={} Cloth={} Log={} TestWind={} TestAngle={} TestGust={}",
 		switches.enabled ? "on" : "installed, off", switches.strength, switches.reach, switches.fineGusts, switches.trees, switches.keptShadowsUpTo,
-		switches.log, switches.testWind, switches.testAngle, switches.testGust);
+		switches.cloth, switches.log, switches.testWind, switches.testAngle, switches.testGust);
 }
 
 void Wind::PostPostLoad()
@@ -113,6 +115,7 @@ void Wind::PollSwitches()
 		globals::d3d::context->VSSetConstantBuffers(kSlot, 1, &none);
 		buffer.reset();
 		DovakarnShadows::treesMove = false;
+		DovakarnClothWind::Clear();
 	}
 	stillFor = 60;
 	{
@@ -392,6 +395,7 @@ void Wind::Reset()
 	field.Step(seconds);
 	DovakarnWind::GpuWind data;
 	field.Fill(data, ToVec(camera));
+	DovakarnClothWind::Publish(data, switches.cloth, switches.log);  // cloaks, where Faster HDT-SMP moves them
 	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it
 	// again). Up to a wind of 0.35 (a clear day has 0.31) the push is no more than the game's own rustle, 5 or 6 units at
 	// the tips, which that map leaves out for its seconds already

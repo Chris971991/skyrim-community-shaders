@@ -31,3 +31,5 @@ Wind (2026-12-23) is served too. The same script copies `Wind.ini` and `Wind\Win
 they are, age included (a shader file newer than a player's compiled shaders has all of its shaders compiled again).
 `python tools/wind/compile.py --base <commit before it>` compiles every shader it touches, off and on;
 `python tools/wind/wind-test.py --out <folder>` tests its maths and draws pictures of it without the game.
+`python tools/wind/cloth-test.py` tests what the gusts do to cloth (`src/Dovakarn/ClothWind.h`) without the game. The Bullet headers that
+`ClothWindFsmp.cpp` needs are in `extern/bullet3-headers`; nothing has to be installed for them.

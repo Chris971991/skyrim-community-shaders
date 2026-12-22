@@ -300,3 +300,14 @@ picture, on purpose, when it is on.
   KeptShadowsUpTo set its look and its cost. All of them are listed in src/Features/Wind.h and read again when a file changes.
 - Its vertex shaders have cache files of their own ("-wind3" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
   player's compiled shaders away. Raise Wind::kShaderRevision with every change of the shader code.
+
+Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Part of the wind above and only there with it.
+- src/Dovakarn/ClothWindFsmp.*: a listener on hdtSMP64 (Faster HDT-SMP, https://github.com/DaymareOn/hdtSMP64, GPL-3.0), taken through
+  the plugin interface it offers to other plugins. Just before each step of its cloth every moving bone gets the push of the gusts at its
+  own place (a shout, an explosion, wing beats, a landing). The weather's own wind is left to hdtSMP64, which blows its cloth itself.
+  The interface is declared anew, function by function in its order; any version but 2 with Bullet 3.24 is refused with a line in the log.
+- src/Dovakarn/ClothWind.h: how hard, with no game code in it: the shader's gusts (features/Wind/Shaders/Wind/Wind.hlsli) worked out for
+  one place. tools/wind/cloth-test.py runs it without the game, against the shader's own numbers.
+- extern/bullet3-headers: 14 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body. Nothing of
+  Bullet's is compiled or linked beside what is inline in them.
+- [Wind] Cloth in CommunityShaders_DovakarnServer.ini: how hard gusts push cloth, 0 to 3, 1 when not named, 0 is not at all.

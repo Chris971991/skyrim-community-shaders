@@ -19,6 +19,8 @@
 //   Trees=1        ; 0: grass only
 //   KeptShadowsUpTo=0.35 ; the weather's wind up to which the kept far shadow map (DovakarnShadows.h) leaves trees in it; above
 //                  ; it, and with a gust in the air, trees are drawn into it every time. 1 or more: never drawn for the wind
+//   Cloth=1        ; how hard shouts, explosions and dragons push cloaks (src/Dovakarn/ClothWind.h), 0 to 3; 0: not at all. The
+//                  ; weather's wind on cloth is Faster HDT-SMP's own, in its configs.json
 // For tests, in the player's own file only:
 //   Log=1          ; debug: every 600 frames, what it costs the main thread, the wind, the gusts in the air
 //   TestWind=-1    ; debug: this wind (0 to 100) in place of the weather's
@@ -79,6 +81,7 @@ private:
 		bool fineGusts = true;
 		bool trees = true;
 		float keptShadowsUpTo = 0.35f;
+		float cloth = 1;
 		int testWind = -1;
 		int testAngle = -1;
 		int testGust = 0;

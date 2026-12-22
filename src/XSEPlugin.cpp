@@ -2,6 +2,7 @@
 #include "DovakarnPerf.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
+#include "Dovakarn/ClothWindFsmp.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -89,6 +90,9 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Query(const SKSE::QueryInterface*, 
 void MessageHandler(SKSE::MessagingInterface::Message* message)
 {
 	switch (message->type) {
+	case SKSE::MessagingInterface::kPostLoad:
+		DovakarnClothWind::Listen();  // hdtSMP64 answers at kPostPostLoad
+		break;
 	case SKSE::MessagingInterface::kPostPostLoad:
 		{
 			if (errors.empty()) {
