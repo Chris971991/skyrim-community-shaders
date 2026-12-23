@@ -286,14 +286,14 @@ namespace DovakarnFarOnce
 
 	void Install()
 	{
-		const auto sky = REL::ID(106583).address() + kSkyCall, far = REL::ID(106583).address() + kFarCall;
-		if (*reinterpret_cast<const uint8_t*>(sky) != 0xE8 || *reinterpret_cast<const uint8_t*>(far) != 0xE8) {
+		const auto sky = REL::ID(106583).address() + kSkyCall, once = REL::ID(106583).address() + kFarCall;
+		if (*reinterpret_cast<const uint8_t*>(sky) != 0xE8 || *reinterpret_cast<const uint8_t*>(once) != 0xE8) {
 			logger::warn("[Dovakarn far once] stays off: the lit scene is not the one it was made for");
 			return;
 		}
 		stl::write_vfunc<0x2B, BSLightingShaderProperty_GetDepthPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 		stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
-		stl::write_thunk_call<LitScene_FarWorld>(far);
+		stl::write_thunk_call<LitScene_FarWorld>(once);
 		stl::write_thunk_call<LitScene_Sky>(sky);
 		installed = true;
 		Read();

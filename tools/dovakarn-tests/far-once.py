@@ -24,7 +24,7 @@ FAULTS = {
     'the look is on when it is off': ('return a_look && a_number == kLitBase + kPlainLit', 'return (a_look || true) && a_number == kLitBase + kPlainLit'),
     'the far ones come first': ('ring != a.ring ? ring < a.ring', 'ring != a.ring ? ring > a.ring'),
     'the same shader is not kept together': ('number != a.number ? number < a.number : was < a.was', 'was < a.was'),
-    'the list keeps its old end': ('		a_last = static_cast<Pass*>(a_places.back().pass);\n		a_last->passGroupNext = nullptr;', '		static_cast<Pass*>(a_places.back().pass)->passGroupNext = nullptr;'),
+    'the list keeps its old end': ('		a_last = static_cast<Pass*>(a_places.back().pass);\n		a_last->passGroupNext = nullptr;', '		(void)a_last;\n		static_cast<Pass*>(a_places.back().pass)->passGroupNext = nullptr;'),
     'the list goes round for ever': ('		a_last->passGroupNext = nullptr;\n', ''),
     'one pass is lost': ('for (size_t i = 0; i + 1 < a_places.size(); ++i)\n', 'for (size_t i = 0; i + 2 < a_places.size(); ++i)\n'),
     'the depth of what was left out never gets in': ('if (now < Blended[at.xy]) {', 'if (now < 0) {'),

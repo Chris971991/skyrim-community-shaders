@@ -2,6 +2,7 @@
 // shape (depth pass, lit pass, the three ways it tests depth) over every kind of shape, and the depth shader on Windows' own software card.
 // far-once.py builds and runs it, and then plants faults that it has to find. Exit code 0: all held.
 
+#define NOMINMAX
 #include <Windows.h>
 
 #include "Dovakarn/FarOnce.h"
