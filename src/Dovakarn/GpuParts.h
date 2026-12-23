@@ -19,8 +19,8 @@ namespace DovakarnShadows::Gpu
 		None,        // no draw yet: clears, copies, compute passes without a name
 		Grass,       //
 		FarLand,     // far terrain (.btr)
-		FarSolid,    // far objects (.bto) without an alpha test
-		FarCut,      // far objects with one: the generator's trees and see-through sheets
+		FarObjects,  // far rocks and buildings (.bto, with the far flag)
+		FarPlants,   // the rest of the far blocks (.bto): the generator's trees and flat grass, which have no flag of their own
 		FarFlat,     // far trees of the game's own flat kind (.btt)
 		Ground,      // near land
 		Plants,      // near trees and plants

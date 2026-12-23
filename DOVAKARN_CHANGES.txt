@@ -376,11 +376,27 @@ The reflection picture at a steady pace (2026-12-23, branch dovakarn/reflect-pac
 The graphics card's own time by part (2026-12-23, branch dovakarn/gpu-parts on top of dovakarn/reflect-pace). A test aid: only with [Perf]
 ShadowStats=1, never served; without it there is no query and no hook, only one test of a flag in each place below.
 - A block "[Dovakarn card]" in CommunityShaders.log beside the main thread's "[Dovakarn shadows] frame parts": what the card spent on each part
-  of the frame, split by what was drawn (grass, far land, far objects solid and see-through, flat far trees, ground, trees and plants, people,
-  things, effects, water, sky), Community Shaders' passes and Skyrim's full-screen steps by their names. The parts lie end to end and add up to
+  of the frame, split by what was drawn (grass, far land, far rocks and buildings, far trees and flat grass, far trees of one flat card,
+  ground, trees and plants, people, things, effects, water, sky), Community Shaders' passes and Skyrim's full-screen steps by their names. The parts lie end to end and add up to
   the frame. Nothing waits for the card: a frame is read a few frames later. CardCounts=1 adds triangles and shaded dots (dearer).
 - Only frames in which the main thread waited at least 1 ms in Present count as the card's own, when they are half of the block or more. In the
   others the card waited for its work and that wait lies in the numbers: the line says so.
 - src/Dovakarn/GpuTimeline.h (time stamps, Direct3D only), src/Dovakarn/GpuParts.* (what is what); calls in Dovakarn/ShadowGroups.*, Profiler.cpp
   (BeginPass, EndPass) and Deferred.cpp (each feature's prepass, the reflections' update).
 - python tools/dovakarn-tests/gpu-timeline.py tries the time stamps on this PC's graphics card and plants 11 faults that it has to find.
+
+The far world drawn once instead of twice (2026-12-23, branch dovakarn/far-once on top of dovakarn/gpu-parts). [Perf] FarOnce, read again while
+the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and buildings too, 3 = the far blocks' trees and flat grass too.
+- Skyrim draws the whole scene's depth first and the lit scene after it, so every far triangle goes through the card twice. Nothing between the
+  two passes needs the far world's depth. Now it is drawn in the lit scene only, last, with "test and write", as Skyrim itself draws far land
+  when its bLodZPrepass:Display is 0 (src/Dovakarn/FarOnce.*, vtable slots 0x2A and 0x2B of BSLightingShaderProperty, AE 106516 and 106517).
+- The engine gives every shape of a far block an alpha test, and only the depth pass cuts the holes. The lit pass of such a shape now uses
+  Skyrim's own lit shader that cuts them (DO_ALPHA_TEST), with the same threshold. No shader is changed and none is new.
+- Before the sky (AE 106583 + 0x237) the added depth goes into the copies made after the depth pass (Skyrim's own, or Terrain Blending's three
+  pictures: a small compute shader, compiled in the DLL), so ambient light, fog and sky find the far world where it is.
+- The map, the main menu, loading screens and the picture water reflects keep Skyrim's own way. If the game's code is not the one expected at
+  that place, nothing is hooked.
+- DovakarnFarOnce::AddedDepth() is for other features that draw something in the lit scene only: call it in that frame.
+- FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
+- python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
+  shader on Windows' software card, and plants 17 faults that it has to find.

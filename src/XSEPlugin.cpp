@@ -3,6 +3,7 @@
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "Dovakarn/ClothWindFsmp.h"
+#include "Dovakarn/FarOnce.h"
 #include "Dovakarn/ReflectionPace.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
@@ -102,6 +103,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				EngineFix::InstallOnPostPostLoadFixes();
 				DovakarnShadows::InstallGroupSiteHook();
 				DovakarnReflections::Install();  // after Deferred: ours decides, its hook runs inside
+				DovakarnFarOnce::Install();      // after TruePBR and the engine fixes: they hand out passes too
 				FrameAnnotations::OnPostPostLoad();
 
 				auto shaderCache = globals::shaderCache;

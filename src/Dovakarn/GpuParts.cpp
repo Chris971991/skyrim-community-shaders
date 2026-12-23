@@ -1,5 +1,6 @@
 #include "Dovakarn/GpuParts.h"
 
+#include "Dovakarn/FarOnce.h"
 #include "Dovakarn/GpuTimeline.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
@@ -22,7 +23,7 @@ namespace DovakarnShadows::Gpu
 		constexpr uint32_t kDepth = 8;
 
 		constexpr const char* kKindNames[kKinds] = {
-			"set-up, copies", "grass", "far land", "far objects, solid", "far objects, see-through", "far trees, flat", "ground", "trees and plants",
+			"set-up, copies", "grass", "far land", "far rocks and buildings", "far trees and flat grass", "far trees, one flat card", "ground", "trees and plants",
 			"people and creatures", "things", "effects", "water", "sky", "particles", "full screen", "other"
 		};
 		constexpr const char* kGroupNames[kGroups] = {
@@ -111,10 +112,10 @@ namespace DovakarnShadows::Gpu
 			const auto& shape = a_pass->geometry->GetGeometryRuntimeData();
 			if (flags.any(Flag::kLODLandscape))
 				return Kind::FarLand;
-			if (flags.any(Flag::kLODObjects) || flags.any(Flag::kHDLODObjects)) {
-				const auto* alpha = shape.alphaProperty.get();
-				return alpha && (alpha->GetAlphaTesting() || alpha->GetAlphaBlending()) ? Kind::FarCut : Kind::FarSolid;
-			}
+			if (flags.any(Flag::kLODObjects) || flags.any(Flag::kHDLODObjects))
+				return Kind::FarObjects;
+			if (DovakarnFarOnce::OfFarBlock(a_pass->geometry))
+				return Kind::FarPlants;
 			if (shape.skinInstance)
 				return Kind::People;
 			if (flags.any(Flag::kMultiTextureLandscape))
