@@ -2,6 +2,7 @@
 
 #include "DovakarnShadows.h"
 #include "Dovakarn/FarCascadeCache.h"
+#include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowSchedule.h"
 #include "Features/LightLimitFix.h"
@@ -298,9 +299,9 @@ namespace DovakarnShadows
 	{
 		void LogSettings(const char* a_what)
 		{
-			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} "
+			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} LeafShadows={} "
 						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={} KeptShadows={} ShadowVerify={}",
-				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst,
+				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst, settings.leafShadows,
 				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery, settings.keptShadows, settings.shadowVerify);
 		}
 	}
@@ -347,6 +348,7 @@ namespace DovakarnShadows
 	{
 		if (!Poll())
 			return;
+		Leaves::on = settings.leafShadows;
 		FarCascadeCache::SettingsChanged();
 		// a log line covers one setting only
 		Groups::Reset();
@@ -509,6 +511,7 @@ namespace DovakarnShadows
 			logger::info("[Dovakarn shadows] not on AE: shadow counters and the far cascade cache stay off");
 			return;
 		}
+		Leaves::on = settings.leafShadows;
 		const auto site = REL::ID(107630).address() + 0xFD;
 		if (*reinterpret_cast<const uint8_t*>(site) != 0xE8) {
 			logger::warn("[Dovakarn shadows] geometry group call site is not a call: not hooked");
