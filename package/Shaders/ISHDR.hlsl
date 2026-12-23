@@ -196,6 +196,10 @@ PS_OUTPUT main(PS_INPUT input)
 	{
 		outputColor = Look::Grade(outputColor);
 	}
+	[branch] if (LookAirColour.w > 0 && !isHDR)
+	{
+		outputColor = Look::Night(outputColor);
+	}
 #		endif
 
 #		if defined(FADE)

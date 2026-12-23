@@ -15,6 +15,9 @@ ap.add_argument("out")
 ap.add_argument("--set", action="append", default=[])
 ap.add_argument("--name", default="ours")
 ap.add_argument("--snow", type=int, default=1)
+ap.add_argument("--grass", type=int, default=0)
+ap.add_argument("--land", type=float, default=0)
+ap.add_argument("--shade", type=float, default=1)
 args = ap.parse_args()
 plan = json.loads(pathlib.Path(args.plan).read_text())
 out = pathlib.Path(args.out)
@@ -57,12 +60,29 @@ burnt = (picture.min(2) >= 250 / 255) & ~sky
 scale = 1 / 1.2                                                # the engine's own, on sky and land alike
 f = np.minimum(weather["fogMost"], np.clip((view - weather["fogNear"]) / (weather["fogFar"] - weather["fogNear"]), 0, 1) ** weather["fogPower"])[..., None]
 near, far = np.array(weather["fogNearColour"]) / 255, np.array(weather["fogFarColour"]) / 255
-land = np.maximum(0, (c / scale - f * (near + (far - near) * f)) / (1 - f))
+land = np.maximum(0, (c / scale - f * (near + (far - near) * f)) / np.maximum(1 - f, 0.02)) * (f < 0.98)
 if burnt.any():  # how bright it was nobody can read any more: what the neighbours that did not burn say, a fifth on top
     land[burnt] = np.minimum(land[burnt] * 1.2, 1.4)
 today = np.where(sky[..., None], c, land)
 
 mine = today.copy()
+if args.land:  # what is left of the light on the land, sun and sky's light taken together: a preview, a screenshot does not say which is which
+    lum = (mine @ luminance)[..., None]  # what is dark stands in the shade, what is bright in the sun
+    lit = np.clip((lum - 0.12) / 0.25, 0, 1)
+    mine = np.where(sky[..., None], mine, mine * (args.shade + (args.land - args.shade) * lit))
+if args.grass:  # near by, what RunGrass.hlsl does to the colour of dry grass, on the screenshot's own colours: a preview, no shader has run
+    most, least = np.maximum(picture.max(2), 1e-4), picture.min(2)
+    step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    warm = step(1.03, 1.2, picture[..., 0] / np.maximum(picture[..., 2], 1e-4)) * step(0.9, 1.0, picture[..., 0] / np.maximum(picture[..., 1], 1e-4))
+    colour = step(0.15, 0.35, (most - least) / most) * step(0.3, 0.5, most)  # not the rocks
+    paper = (picture.min(2) > 0.9) & (not plan.get("snowNear"))  # burnt: a plume
+    warm, colour = np.where(paper, 1, warm), np.where(paper, 1, colour)
+    pale = step(0.45, 0.75, most) * step(0.5, 0.75, least / most)
+    blade = (np.array([0.88, 0.66, 0.45]) * (1 - pale[..., None]) + np.array([0.70, 0.57, 0.40]) * pale[..., None]) / np.array(plan.get("grassHas", [1, 1, 1]))
+    where = (warm * np.maximum(colour, pale) * (distance < 14000) * ~sky)[..., None]
+    lit = mine * (1 + (blade - 1) * where)
+    over = np.maximum(0, lit.max(2, keepdims=True) - 0.7) * where
+    mine = lit * (1 - over * (1 - 1 / (1 + over)) / np.maximum(lit.max(2, keepdims=True), 1e-4))
 if args.snow and plan.get("rockSnow"):  # far rock snow in the colour of the snow on the ground (the plugin's part, not the shader's)
     s = plan["rockSnow"]
     grey = 1 - (picture.max(2) - picture.min(2)) / np.maximum(picture.max(2), 1e-3)

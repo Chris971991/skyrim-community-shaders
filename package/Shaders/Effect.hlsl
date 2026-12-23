@@ -611,6 +611,10 @@ float3 GetLightingShadow(float3 color, float3 worldPosition, float2 screenPositi
 }
 #	endif
 
+#	if defined(LOOK) && defined(IS_VOLUMETRIC_FOG)
+#		include "Look/Look.hlsli"
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
@@ -871,6 +875,9 @@ PS_OUTPUT main(PS_INPUT input)
 #			else
 	float3 blendedColor = lerp(lightColor, fogColor, fogFactor.xxx);
 #			endif
+#		endif
+#		if defined(LOOK) && defined(IS_VOLUMETRIC_FOG)
+	blendedColor = Look::Mist(lightColor, blendedColor, input.WorldPosition.xyz);
 #		endif
 #	else
 	float3 blendedColor = lightColor.xyz;

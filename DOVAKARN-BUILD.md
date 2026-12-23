@@ -36,6 +36,13 @@ one bit of difference: run it after every change of the wind (one bit off, and t
 `python tools/wind/cloth-test.py` tests what the gusts do to cloth (`src/Dovakarn/ClothWind.h`) without the game. The Bullet headers that
 `ClothWindFsmp.cpp` needs are in `extern/bullet3-headers`; nothing has to be installed for them.
 
+The look (2026-12-23) is served in the same way: `Look.ini`, `Look\Look.hlsli` and `Look\Clouds.hlsli` from `features/Look`, and `ISHDR`,
+`ISSAOComposite`, `ISTemporalAA`, `Sky`, `Lighting`, `RunGrass` and `Effect` from `package/Shaders`, each as `<name>Look.hlsl`. If one of them is
+missing the look stays off and the log says which.
+`python tools/look/look-test.py` runs those shaders without the game: nothing changes inside 12,000 units in any weather, off is off, and so on.
+`python tools/look/compile.py --cache <a game's Data/ShaderCache>` compiles every shader it touches and counts what a player has to compile.
+`python tools/look/look-picture.py <plan.json> <folder>` puts a screenshot through the last passes, today's and ours, and saves both.
+
 The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
 outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake
 them again whenever those are generated again: `python tools/farshade/bake.py --objects <DynDOLOD's meshes\terrain> --land <xLODGen's

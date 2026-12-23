@@ -287,6 +287,15 @@ namespace WeatherExtensions
 					return;
 				}
 			}
+			// Dovakarn: a share of the sky's light, on a copy for the same reason
+			if (const float left = globals::features::look.SkyLightLeft(&DirectionalAmbientColors); left != 1.0f) {
+				Effects11::DirectionalAmbientColors dimmed = DirectionalAmbientColors;
+				for (auto& axis : dimmed.directionalAmbientColors)
+					for (auto& colour : axis)
+						colour = { colour.red * left, colour.green * left, colour.blue * left };
+				func(dimmed, AmbientSpecularTint, AmbientSpecularFresnel);
+				return;
+			}
 			func(DirectionalAmbientColors, AmbientSpecularTint, AmbientSpecularFresnel);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

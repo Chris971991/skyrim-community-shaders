@@ -10,7 +10,7 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # Exponential Height Fog (unreleased in 1.8.3, off by default with no tuned look).
 # Wind (2026-12-23): Dovakarn's own, after Open Shaders' Wind (its files say so). It also needs this fork's three shaders with
 # the wind in them, copied under names of their own (last lines here; why: DOVAKARN-BUILD.md).
-# Look (2026-12-23): Dovakarn's own (day grade, air past 12,000 units, far trees and snow, grass by day, the sky's dither). Six
+# Look (2026-12-23): Dovakarn's own (day grade, air past 12,000 units, far trees and snow, grass by day, the sky's dither). Seven
 # of this fork's shaders carry it under names of their own too; which file goes under which names: $ours, below.
 # FarShade (2026-12-23): Dovakarn's own (shade and sky light of the far world). Its three shaders lie in package\Shaders\FarShade; its
 # maps (textures\dovakarn\farshade\<World>.<128|64>.far) are baked from the distant views the server serves: tools\farshade\bake.py.
@@ -39,7 +39,7 @@ foreach ($f in $features) {
 # The fork's own versions of official shaders, under names of our own beside them (never over the official file)
 $ours = @{
   Wind = @('RunGrass', 'Lighting', 'Utility')
-  Look = @('ISHDR', 'ISSAOComposite', 'ISTemporalAA', 'Sky', 'RunGrass', 'Lighting')
+  Look = @('ISHDR', 'ISSAOComposite', 'ISTemporalAA', 'Sky', 'RunGrass', 'Lighting', 'Effect')
 }
 foreach ($feature in 'Wind', 'Look') {
   foreach ($name in $ours[$feature]) {

@@ -18,11 +18,13 @@ namespace
 	constexpr UINT kSlot = 13;  // of the pixel shaders; the wind's is the vertex shaders'
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
-	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
-		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl" };
+	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
+		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl",
+		L"Data/Shaders/EffectLook.hlsl" };
 
 	// The types with a shader in ChangesShader
-	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass };
+	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
+		RE::BSShader::Type::Effect };
 
 	using Colour = RE::TESWeather::ColorTypes;
 
@@ -81,6 +83,8 @@ Look::Switches Look::Read()
 	read.log = GetPrivateProfileIntA("Look", "Log", 0, DovakarnShadows::kIniPath) != 0;
 	auto& t = read.tuning;
 	t.curve = number("Curve", 1, 0, 1.5f);
+	t.night = number("Night", 1, 0, 1);
+	t.land = number("Land", 1, 0, 1.5f);
 	t.air = number("Air", 1, 0, 1);
 	t.airThick = number("AirThick", 1, 0, 4);
 	t.airHeight = number("AirHeight", 1, 0.1f, 10);
@@ -90,6 +94,8 @@ Look::Switches Look::Read()
 	t.farSnow = number("FarSnow", 1, 0, 1);
 	t.grass = number("Grass", 1, 0, 1.5f);
 	t.sky = number("Sky", 1, 0, 1);
+	t.clouds = number("Clouds", 1, 0, 1);
+	t.mist = number("Mist", 1, 0, 1);
 	t.grade = number("Grade", 0, 0, 1);
 	return read;
 }
@@ -98,8 +104,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Grade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
 		switches.log);
 }
 
@@ -137,6 +143,7 @@ void Look::PollSwitches()
 		globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &none);
 		buffer.reset();
 		now = shown = {};
+		land = {};
 	}
 	// The compiled shaders of these types were built the other way: they come back from the other way's cache files
 	for (const auto type : kTypes)
@@ -154,8 +161,10 @@ bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) co
 	switch (a_shader.shaderType.get()) {
 	case RE::BSShader::Type::Sky:
 		{
+			using Sky = SIE::ShaderCache::SkyShaderTechniques;
 			const uint32_t technique = a_descriptor & 255;
-			return technique == bit(SIE::ShaderCache::SkyShaderTechniques::SunGlare) || technique == bit(SIE::ShaderCache::SkyShaderTechniques::Sky);
+			return technique == bit(Sky::SunGlare) || technique == bit(Sky::Sky) || technique == bit(Sky::Clouds) || technique == bit(Sky::CloudsLerp) ||
+			       technique == bit(Sky::CloudsFade);
 		}
 	case RE::BSShader::Type::Grass:
 		return (a_descriptor & 0b1111) != bit(SIE::ShaderCache::GrassShaderTechniques::RenderDepth);
@@ -169,6 +178,16 @@ bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) co
 			if (technique == bit(Techniques::LODObjects) || technique == bit(Techniques::LODObjectHD))
 				return (a_descriptor & bit(Flags::ProjectedUV)) && !(a_descriptor & (bit(Flags::WorldMap) | bit(Flags::TruePbr)));
 			return false;
+		}
+	case RE::BSShader::Type::Effect:
+		{
+			// The mist round mountains: Effect.hlsl's own IS_VOLUMETRIC_FOG, seen (not its motion)
+			using Effect = SIE::ShaderCache::EffectShaderFlags;
+			constexpr uint32_t kHas = bit(Effect::Soft) | bit(Effect::Normals) | bit(Effect::Texture) | bit(Effect::Falloff) | bit(Effect::Vc);
+			constexpr uint32_t kHasNot = bit(Effect::Lighting) | bit(Effect::Particles) | bit(Effect::StripParticles) | bit(Effect::Blood) | bit(Effect::Membrane) |
+			                             bit(Effect::AddBlend) | bit(Effect::MultBlend) | bit(Effect::MultBlendDecal) | bit(Effect::AlphaTest) | bit(Effect::Deferred) |
+			                             bit(Effect::Skinned) | bit(Effect::MotionVectorsNormals);
+			return (a_descriptor & (kHas | kHasNot)) == kHas;
 		}
 	case RE::BSShader::Type::ImageSpace:
 		{
@@ -253,6 +272,12 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 	}
 
 	now = DovakarnLook::Fill(moment, switches.tuning);
+	// The engine works both out anew before the next call; the sky's light is taken where it is handed on (SkyLightLeft)
+	land = DovakarnLook::Land(moment, switches.tuning);
+	auto& sunlight = a_sky->skyColor[Colour::kSunlight];
+	sunlight.red *= land.sun;
+	sunlight.green *= land.sun;
+	sunlight.blue *= land.sun;
 	if (now.airShape[2] > 0) {
 		Leave(*a_sky, DovakarnLook::Follow(now, game));
 		ours = FogOf(*a_sky);
@@ -267,6 +292,12 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 	}
 }
 
+float Look::SkyLightLeft(const void* a_cube) const
+{
+	const auto* sky = globals::game::sky;
+	return loaded && sky && a_cube == &sky->directionalAmbientColors ? land.sky : 1.0f;
+}
+
 void Look::Reset()
 {
 	// (State::Reset reads the open menus once a frame, after this; one frame old is soon enough)
@@ -276,6 +307,7 @@ void Look::Reset()
 		PutBack(sky);
 		moment = {};
 		now = DovakarnLook::Fill(moment, switches.tuning);
+		land = {};
 	}
 	Bind();
 
@@ -285,10 +317,10 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
-			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], game.from, game.to, game.power, game.most, ours.from,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
 			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};
