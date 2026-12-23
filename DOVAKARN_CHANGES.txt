@@ -501,6 +501,9 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
   shorter on average, so less of it is drawn over each other.
 - The flat grass of the far blocks gets the same field from the same file in package/Shaders/Lighting.hlsl, so no edge shows where real grass ends.
   It is known by its vertex colour 178,191,191, which the generator (DynDOLOD) gives to every far tuft and to nothing else: keep it to the number.
+  It is also lit like the real grass now: it gets the sun's light through a blade, its blue vertex colour is taken out again, and it is 1.12 times
+  as bright as its picture, which the generator makes a little too dark. Before, it stood behind the real grass less than half as bright, a dark
+  brown band from 10,000 units on.
 - features/Look/Shaders/Look/GrassField.hlsli: the noise, the colours and the numbers of up to four kinds of field. It is written by
   local-tools/looks-distance/grass/put.sh out of the same file the offline pictures are drawn with; do not edit the numbers here.
 - [Look] in CommunityShaders_DovakarnServer.ini, read while the game runs: Field=1 (0: today's grass), FieldKind=1 (1 autumn steppe, what players

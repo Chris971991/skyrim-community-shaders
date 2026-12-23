@@ -1641,6 +1641,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		worldNormal = normalize(lerp(worldNormal, FrameBuffer::ViewToWorld(lookNormal, false), saturate(lookLeaf)));
 	}
 	// Far grass stands in pictures drawn here too: as deep as near grass (RunGrass.hlsl)
+	float3 lookGrass = 0;
 	[branch] if (LookParts.w > 0 && inWorld)
 	{
 		baseColor.xyz *= lerp(1, Look::Straw(rawBaseColor.xyz), Look::FlatGrass(input.WorldPosition.xyz));
@@ -1648,7 +1649,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// and of the same field: no edge shows where the real grass ends (Look/GrassField.hlsli)
 		[branch] if (LookField.x > 0 && IsFlatGrass(input.Color.xyz))
 		{
-			baseColor.xyz = FlatGrassColour(baseColor.xyz, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz);
+			const float3 lookBlade = baseColor.xyz;
+			baseColor.xyz = FlatGrassColour(lookBlade, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz);
+			lookGrass = FlatGrassThrough(lookBlade, baseColor.xyz * input.Color.xyz);
+			lookLeaf = 0;  // it has the real grass's light from here on, not a leaf's
 		}
 #		endif
 	}
@@ -2297,6 +2301,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	lightsSpecularColor += dirLightOutput.specular;
 #	if defined(LOOK) && !defined(LOD)
 	lightsDiffuseColor += lookLeaf * Look::ThroughLeaf(rawBaseColor.xyz, dirLightAngle) * dirLightColor * dirDetailedShadow;
+	[branch] if (any(lookGrass > 0))
+	{
+		lightsDiffuseColor += lookGrass * FlatGrassSoft(dirLightAngle, 2 * SharedData::grassLightingSettings.SubsurfaceScatteringAmount) * dirLightColor * dirDetailedShadow * Color::VanillaNormalization();
+	}
 #	endif
 #	if defined(TRUE_PBR)
 	coatLightsDiffuseColor += dirLightOutput.coatDiffuse;

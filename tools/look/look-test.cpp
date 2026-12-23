@@ -824,9 +824,9 @@ static std::string FlatGrassWrong(const Fault& fault = {})
 	std::ofstream(shaders / "LookTest/GrassField.hlsli", std::ios::binary) << file;
 	std::ofstream(shaders / "FlatGrassTest.hlsl", std::ios::binary) << "#include \"LookTest/GrassField.hlsli\"\nfloat4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { const float3 place = float3(17000 + 900 * floor(p.x), 24500, 0); "
 		"const float3 straw = float3(0.40, 0.33, 0.14), leaf = float3(0.18, 0.27, 0.08); const float3 own = float3(178, 191, 191) / 255; "
-		"if (p.y < 1) return float4(FlatGrassColour(straw, place) * own / FieldLight(own), IsFlatGrass(own)); "
+		"if (p.y < 1) return float4(FlatGrassColour(straw, place) * own / kRealGrass, IsFlatGrass(own)); "
 		"if (p.y < 2) return float4(FieldColour(straw, FieldAt(place.xy), FieldHash(floor(place.xy / 70)), 0.6), IsFlatGrass(float3(177, 191, 191) / 255)); "
-		"return float4(FlatGrassColour(leaf, place), IsFlatGrass(float3(201, 201, 201) / 255)); }";
+		"return float4(FlatGrassColour(leaf, place) * own / kRealGrass, IsFlatGrass(float3(201, 201, 201) / 255)); }";
 	const auto pixel = Pixel("FlatGrassTest.hlsl", {});
 	GpuLook look;
 	look.field[0] = look.field[1] = look.field[2] = 1;
@@ -842,11 +842,46 @@ static std::string FlatGrassWrong(const Fault& fault = {})
 			if (std::abs(flat[c] - real[c]) > 0.03f * real[0] + 0.002f)
 				return "flat grass has another colour than the real grass of the same place";
 		if (std::abs(leaf[0] - 0.18f) + std::abs(leaf[1] - 0.27f) + std::abs(leaf[2] - 0.08f) > 0.002f)
-			return "green flat grass is touched";
+			return "green flat grass is painted";
 		least = std::min(least, flat[1] / flat[0]), most = std::max(most, flat[1] / flat[0]);
 	}
 	std::printf("     40 places 900 units apart: flat grass's green as a share of its red goes from %.2f to %.2f\n", least, most);
 	return most - least > 0.15f ? "" : "every place has the same colour";
+}
+
+static std::string FlatThroughWrong(const Fault& fault = {})
+{
+	// The sun's light through flat grass is what RunGrass.hlsl gives a real blade: its own function beside ours for every angle; a green blade's keeps its colour
+	std::string file = ReadText(shaders / "Look/GrassField.hlsli");
+	if (!fault.first.empty()) {
+		const auto at = file.find(fault.first);
+		if (at == std::string::npos)
+			return "the planted fault finds nothing";
+		file.replace(at, fault.first.size(), fault.second);
+	}
+	const std::string grass = ReadText(shaders / "RunGrass.hlsl");
+	const auto begin = grass.find("float GetSoftLightMultiplier("), end = grass.find("\n}", begin);
+	if (begin == std::string::npos || end == std::string::npos)
+		return "RunGrass.hlsl has no GetSoftLightMultiplier any more";
+	std::filesystem::create_directories(shaders / "LookTest");
+	std::ofstream(shaders / "LookTest/GrassField.hlsli", std::ios::binary) << file;
+	std::ofstream(shaders / "FlatThroughTest.hlsl", std::ios::binary) << "#include \"LookTest/GrassField.hlsli\"\n" + grass.substr(begin, end + 2 - begin) + "\n"
+		"float4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { const float angle = floor(p.x) / 20 - 1; const float3 straw = float3(0.40, 0.33, 0.14), leaf = float3(0.18, 0.27, 0.08); "
+		"if (p.y < 1) return float4(FlatGrassSoft(angle, 2), GetSoftLightMultiplier(angle, 2), FlatGrassSoft(angle, 1), GetSoftLightMultiplier(angle, 1)); "
+		"return float4(FlatGrassThrough(straw, straw).xy, FlatGrassThrough(leaf, leaf).xy); }";
+	const auto pixel = Pixel("FlatThroughTest.hlsl", {});
+	GpuLook look;
+	look.field[0] = look.field[1] = look.field[2] = 1;
+	const float zeros[64][4]{};
+	const auto b13 = Constants(&look, sizeof(look)), none = Constants(zeros, sizeof(zeros));
+	const auto p = ReadBack(Draw(pixel.Get(), 41, 2, {}, { { 5, none.Get() }, { 6, none.Get() }, { 12, none.Get() }, { 13, b13.Get() } }));
+	for (int x = 0; x < 41; ++x)
+		if (std::abs(p[x * 4] - p[x * 4 + 1]) > 1e-3f || std::abs(p[x * 4 + 2] - p[x * 4 + 3]) > 1e-3f)
+			return "flat grass lets through another share of the sun than a real blade";
+	const float* straw = &p[41 * 4];
+	if (!(straw[0] > 0.2f && straw[1] > 0.2f && straw[1] / straw[0] > 0.33f / 0.40f))
+		return "the light through a dry blade is missing or as orange as the blade";
+	return std::abs(straw[2] - 0.18f) + std::abs(straw[3] - 0.27f) < 0.002f ? "" : "the light through a green blade has not its colour";
 }
 
 static std::string LeafWrong(const Fault& fault = {})
@@ -1029,8 +1064,11 @@ int main(int count, char** words)
 	caught("one colour everywhere", FieldWrong({ "float3(input.Field.xy, 1)", "float3(0, 0, 1)" }));
 	caught("green grass painted", FieldWrong({ "albedo = FieldColour(", "albedo = 1.1 * FieldColour(" }));
 	good("flat far grass: known by its vertex colour alone, the colour of the real grass of the same place, green untouched", FlatGrassWrong());
-	caught("flat grass as blue as its vertex colour", FlatGrassWrong({ "FieldLight(kFlatGrass) / kFlatGrass", "float3(1, 1, 1)" }));
+	caught("flat grass as blue as its vertex colour", FlatGrassWrong({ "* kRealGrass / kFlatGrass", "* kRealGrass / FieldLight(kFlatGrass)" }));
 	caught("flat grass in one colour", FlatGrassWrong({ "FieldColour(blade, FieldAt(place.xy)", "FieldColour(blade, FieldAt(0)" }));
+	good("flat far grass: the sun shines through it as through a real blade, green stays green", FlatThroughWrong());
+	caught("half the sun through flat grass", FlatThroughWrong({ "return saturate(bent.x - bent.y);", "return 0.5 * saturate(bent.x - bent.y);" }));
+	caught("green blades shining grey", FlatThroughWrong({ "FIELD_THROUGH * FieldDry(blade)", "FIELD_THROUGH" }));
 	caught("trees taken for grass", FlatGrassWrong({ "< 0.5 / 255", "< 30.0 / 255" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());
 	caught("near leaves lit twice", LeafWrong({ "smoothstep(7000, 12000, length(fromCamera))", "1" }));
