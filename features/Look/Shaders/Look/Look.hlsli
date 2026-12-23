@@ -119,7 +119,7 @@ namespace Look
 	{
 		static const float kEngine = 1.0 / 1.2;  // what the game multiplies the weather's colours with, in the sky and over the land
 		float closed = AirIsOn() ? smoothstep(0.8, 1, GameFog(60000)) : 0;
-		float hidden = GameFog(3000 / max(normalize(ray).z, 0.02));
+		float hidden = GameFog(3000 / pow(max(normalize(ray).z, 0.02), 1.5));  // straight above 3,000 units of it, at a high peak's top 15,000
 		return closed > 0 ? lerp(sky, kEngine * Color::Fog(lerp(LookFogNear.xyz, LookFogFar.xyz, hidden)), closed * hidden) : sky;
 	}
 #endif

@@ -622,10 +622,10 @@ static std::string ClosedWrong(const std::vector<Case>& cases, const Fault& faul
 			if (hides < 0.99f)
 				continue;
 			++shut;
-			// Ten degrees up, where the mountains' tops are, sky and fogged land are one; straight above it is still that weather's own sky, unless
+			// Twenty degrees up, where the highest peaks end, sky and fogged land are one; straight above it is still that weather's own sky, unless
 			// its fog closes within a few steps (some of the invented ones)
-			const std::size_t low = std::size_t(w * 0.15f) * 4, top = std::size_t(w - 1) * 4;
-			const float peak = m.fog.Hidden(17000);
+			const std::size_t low = std::size_t(w * 0.266f) * 4, top = std::size_t(w - 1) * 4;
+			const float peak = m.fog.Hidden(14500);
 			for (int i = 0; i < 3; ++i) {
 				const float land = m.fog.Colour(1)[i] / 1.2f;
 				if (peak > 0.95f && std::abs(is[low + i] - land) > 0.2f * std::abs(own[i] - land) + 0.016f)
