@@ -44,7 +44,7 @@
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 //   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
 //                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
-// Not of the set, and off without it too: SunGatherFirst, LeafShadows and SkylightingEven, in the player's own file, else in the server's unless the player has
+// Not of the set, and off without it too: SunGatherFirst, LeafShadows, SkylightingEven and PrePassSorted, in the player's own file, else in the server's unless the player has
 // "Faster rendering" off (PrefetchNextPass=0):
 //   SunGatherFirst=0       ; 1: what lies outside a sun cascade is taken out of its list before the engine walks it object by object;
 //                          ; the same casters, the same picture (Dovakarn/SunGather.cpp)
@@ -52,6 +52,8 @@
 //                          ; picture instead of up to sixteen (Dovakarn/LeafShadows.h)
 //   SkylightingEven=0      ; read the same way. 1: the four quarters of skylighting's height map take the same direction of the sky one after
 //                          ; the other, so a probe sees the whole sky evenly and settles in a half to a third of the looks (Dovakarn/ShadowRules.h)
+//   PrePassSorted=0        ; read the same way. 1: what casts no shadow (ground, pieces of road) is drawn into the light shafts' map kind by kind
+//                          ; instead of in the order it was found; the same map (Dovakarn/PassOrder.h)
 // A missing file or key means the default shown. Both files are re-read when either changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
@@ -81,6 +83,7 @@ namespace DovakarnShadows
 		float farCascadeMinTexels = 0.0f;
 		bool sunGatherFirst = false;
 		bool leafShadows = false;
+		bool prePassSorted = false;
 		int localShadowEvery = 1;
 		int localShadowStillEvery = 1;
 		float localShadowMaxMove = 8.0f;
@@ -184,6 +187,7 @@ namespace DovakarnShadows
 		s.skylightingEven = Reader::Fast("SkylightingEven", 0) != 0;
 		s.sunGatherFirst = Reader::Fast("SunGatherFirst", 0) != 0;
 		s.leafShadows = Reader::Fast("LeafShadows", 0) != 0;
+		s.prePassSorted = Reader::Fast("PrePassSorted", 0) != 0;
 		settings = s;
 	}
 

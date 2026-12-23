@@ -3,6 +3,7 @@
 #include "DovakarnShadows.h"
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/LeafShadows.h"
+#include "Dovakarn/PassOrder.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowSchedule.h"
 #include "Features/LightLimitFix.h"
@@ -299,9 +300,9 @@ namespace DovakarnShadows
 	{
 		void LogSettings(const char* a_what)
 		{
-			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} LeafShadows={} "
+			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} LeafShadows={} PrePassSorted={} "
 						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={} SkylightingEven={} KeptShadows={} ShadowVerify={}",
-				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst, settings.leafShadows,
+				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst, settings.leafShadows, settings.prePassSorted,
 				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery, settings.skylightingEven, settings.keptShadows, settings.shadowVerify);
 		}
 	}
@@ -440,15 +441,46 @@ namespace DovakarnShadows
 
 	namespace
 	{
+		// What a pass of the sun pre-pass has the engine set up: when all of it is as the pass before had it, next to nothing.
+		PassKind KindOf(const RE::BSRenderPass* a_pass)
+		{
+			PassKind kind;
+			kind.shader = reinterpret_cast<std::uintptr_t>(a_pass->shader);
+			kind.technique = a_pass->passEnum;
+			if (auto* property = a_pass->shaderProperty)
+				kind.material = reinterpret_cast<std::uintptr_t>(property->GetBaseMaterial());
+			if (a_pass->geometry)
+				if (const auto* alpha = static_cast<const RE::NiAlphaProperty*>(a_pass->geometry->GetGeometryRuntimeData().alphaProperty.get()))
+					kind.cutOut = (alpha->alphaFlags & (1u << 9)) != 0;
+			return kind;
+		}
+
+		// [Perf] PrePassSorted: the sun pre-pass's shapes stand in the accumulator's geometry group 15, a plain list (flag 1) in the order they were
+		// gathered, drawn from its head by 107630 and emptied there. Here, just before that and on the same thread, those of one kind are
+		// put together (Dovakarn/PassOrder.h).
+		void SortPrePass(RE::BSShaderAccumulator* a_accumulator)
+		{
+			constexpr size_t kPrePassGroup = 15;
+			auto* data = a_accumulator ? a_accumulator->GetRuntimeData() : nullptr;  // (AE only: InstallGroupSiteHook)
+			auto* batch = data ? data->batchRenderer : nullptr;
+			auto* group = batch ? batch->geometryGroups[kPrePassGroup] : nullptr;
+			if (!group || !(group->flags & 1) || !group->passList.head)
+				return;
+			static PassOrder<RE::BSRenderPass> order;
+			order.Sort(group->passList.head, group->passList.tail, [](RE::BSRenderPass* a_pass) -> RE::BSRenderPass*& { return a_pass->passGroupNext; }, KindOf);
+		}
+
 		// Where the sun pre-pass's time goes ([Perf] ShadowStats=1). It draws the shapes that cast no shadow (mostly the ground) into the light
 		// shafts' own map (target 3): 290 of them took 1.24 ms of the main thread in the woods and 297 took 0.13 at Windhelm's forge (lap of
-		// 23/12/2026), so it is not their number. This tells the target's set-up, the first shape and the slow ones apart, and names the slowest.
+		// 23/12/2026), so it is not their number. This tells the target's set-up, the first shape, those of another kind than the one before and the slow ones
+		// apart, and names the slowest.
 		struct PrePassLook
 		{
 			bool in = false;
 			int64_t begun = 0;  // of the call going on, until its first shape
-			uint64_t calls = 0, shapes = 0, undrawn = 0, slow = 0;
-			int64_t setUp = 0, first = 0, others = 0, slowTicks = 0, undrawnTicks = 0, worst = 0;
+			uint64_t calls = 0, shapes = 0, undrawn = 0, slow = 0, changed = 0;
+			int64_t setUp = 0, first = 0, others = 0, slowTicks = 0, undrawnTicks = 0, changedTicks = 0, worst = 0;
+			PassKind last;
 			CasterKind worstKind = CasterKind::NoRef;
 			char worstName[48]{};
 
@@ -470,6 +502,9 @@ namespace DovakarnShadows
 			{
 				const auto& drawn = Groups::draws[static_cast<size_t>(Groups::Group::MapPrePass)];
 				const auto before = drawn;
+				const PassKind kind = KindOf(a_pass);
+				const bool other = !(kind == last);
+				last = kind;
 				const int64_t start = Groups::Ticks();
 				a_draw();
 				const int64_t took = Groups::Ticks() - start;
@@ -479,6 +514,10 @@ namespace DovakarnShadows
 					begun = 0;
 				} else {
 					others += took;
+					if (other) {
+						++changed;
+						changedTicks += took;
+					}
 				}
 				++shapes;
 				if (Groups::active && drawn == before) {
@@ -501,9 +540,9 @@ namespace DovakarnShadows
 				static_assert(std::size(kinds) == static_cast<size_t>(CasterKind::Count));
 				if (calls && a_frames) {
 					const double f = static_cast<double>(a_frames), ms = qpcToMicroseconds / 1000.0 / f;
-					logger::info("[Dovakarn shadows] sun pre-pass a frame: {:.1f} calls, target set-up {:.3f} ms, the first shape of each {:.3f}, the other shapes {:.3f}; {:.0f} shapes, of which not drawn {:.1f} ({:.3f} ms), "
+					logger::info("[Dovakarn shadows] sun pre-pass a frame: {:.1f} calls, target set-up {:.3f} ms, the first shape of each {:.3f}, the other shapes {:.3f}; {:.0f} shapes, of which of another kind than the one before {:.0f} ({:.3f} ms), not drawn {:.1f} ({:.3f} ms), "
 								 "slower than 0.02 ms {:.1f} ({:.3f} ms); the slowest {:.3f} ms: \"{}\" ({})",
-						calls / f, setUp * ms, first * ms, others * ms, shapes / f, undrawn / f, undrawnTicks * ms, slow / f, slowTicks * ms, worst * qpcToMicroseconds / 1000.0, worstName, kinds[static_cast<size_t>(worstKind)]);
+						calls / f, setUp * ms, first * ms, others * ms, shapes / f, changed / f, changedTicks * ms, undrawn / f, undrawnTicks * ms, slow / f, slowTicks * ms, worst * qpcToMicroseconds / 1000.0, worstName, kinds[static_cast<size_t>(worstKind)]);
 				}
 				*this = PrePassLook{};
 			}
@@ -550,6 +589,8 @@ namespace DovakarnShadows
 					QueryPerformanceCounter(&start);
 				if (scope.on)
 					prePassLook.Begin();
+				if (settings.prePassSorted && a_descriptor)
+					SortPrePass(a_descriptor->shaderAccumulator.get());
 				func(a_light, a_descriptor, a_arg2, a_flags);
 				if (prePassLook.in)
 					prePassLook.End();

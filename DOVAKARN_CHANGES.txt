@@ -326,6 +326,15 @@ frame, always from another direction of the sky, for probes that average what th
 - With ShadowStats=1 the log takes the sun pre-pass's time on the main thread apart: the target's set-up, the first shape, the slow ones and the
   slowest by name (src/Dovakarn/ShadowStats.cpp, PrePassLook). A measurement only.
 
+The sun's pre-pass kind by kind (2026-12-23, branch dovakarn/sunshade). What casts no shadow (ground, pieces of road) is drawn into the light
+shafts' own map from a plain list, in the order it was found. A road's pieces each have a cut-out shape and a solid one, so on a road nearly
+every shape has the engine set shaders, states and pictures up again.
+- [Perf] PrePassSorted=1: just before the list is drawn, those of one kind (shader, technique, cut-out or not, material) are put together,
+  otherwise in the order they came (src/Dovakarn/PassOrder.h, src/Dovakarn/ShadowStats.cpp SortPrePass). Only depth is drawn, and the
+  nearest wins in any order: the same map. From the player's own file, else the server's unless "Faster rendering" is off.
+- The log line "sun pre-pass a frame" (ShadowStats=1) also says how many shapes were of another kind than the one before, and their time.
+- Tests: tools/dovakarn-tests/pass-order.cpp, with planted faults in pass-order.py; the switch in shadow-rules.cpp.
+
 Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
 launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
 picture, on purpose, when it is on.
