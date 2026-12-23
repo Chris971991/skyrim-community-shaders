@@ -51,6 +51,10 @@ namespace DovakarnLook
 		float field = 1;       // how far one stretch of grass differs from the next (Shaders/GrassField); the kind of it, its height, one to spare
 		float fieldKind = 1, fieldTall = 1, fieldSpare = 0;
 		float flame = 1;       // fire and what it lights stay orange when they are bright
+		float dayFire = 1;     // lamps and fires out of doors give way to daylight
+		float dayFireGlow = 0.35f;   // ... the strongest is this bright in full sun; a plain torch by night is 1 and a bit
+		float dayFireReach = 130;    // ... and reaches this far, in units: an arm's length or two
+		float dayFireShade = 0.2f;   // ... but not where so little of the sky is seen, or less: there it is dark, and they keep all of their light
 	};
 
 	/** @brief The game's fog: nothing up to `from`, then a power curve to `to`, never more than `most`. */
@@ -116,6 +120,7 @@ namespace DovakarnLook
 		float cameraNear = 15, cameraFar = 353840;
 		bool flames = false;  // anywhere in the world, indoors too, with no map, load screen or main menu open
 		float sunUp = 0;      // how much of day it is (Hour::day) under any world's sky, 0 indoors; `sunlight` is that sky's then
+		float daylight = 0;   // what a fire stands against under that sky (Daylight below), whatever menu is open
 	};
 
 	// The shader's buffer, register b13
@@ -351,6 +356,49 @@ namespace DovakarnLook
 		const float from = depth(9000), to = depth(14000);
 		g.fire[1] = from;
 		g.fire[2] = 1 / (to - from);
+	}
+
+	/**
+	 * @brief How much daylight a fire out of doors stands against: 1 in full sun, a little more than half of it under rain, storm and fog, 0 by night.
+	 * Nothing either under a sky that never has a sun (the Soul Cairn, a cave with a sky of its own): it is as dark there at noon.
+	 */
+	inline float Daylight(float sunUp, const Rgb& sunlight)
+	{
+		const float light = Light(sunlight);  // clear skies have 0.8 and more, closed ones 0.4
+		return std::clamp(sunUp, 0.0f, 1.0f) * Smooth(0.2f, 0.4f, light) * Mix(0.55f, 1, Smooth(0.35f, 0.8f, light));
+	}
+
+	/** @brief What is left of a lamp's light: shares of its strength and of how far it reaches. */
+	struct LampLeft
+	{
+		float strength = 1, reach = 1;
+	};
+
+	/**
+	 * @brief Lamps and fires by day. Their lights are made for the night; at noon the same light would paint a whole yard orange.
+	 *
+	 * An eye that is used to daylight sees next to nothing of a fire's light on a wall in the sun, and all of it in a dark arch. So what counts is how
+	 * many times stronger than a glow by day it is: a forge comes down much further than a torch, and both end up as that glow, close round the flames.
+	 * No light is switched, none ever gets brighter, and a stronger one stays the stronger one.
+	 * @param strength As the game has it: its fade times the strongest of its three colours.
+	 * @param reach In units.
+	 * @param sky The share of the open sky that is seen from where it burns.
+	 */
+	inline LampLeft LampByDay(float strength, float reach, float sky, float daylight, const Tuning& t)
+	{
+		constexpr float kOpen = 0.6f;  // a lamp on an open wall sees half of the sky
+		const float day = std::clamp(t.dayFire, 0.0f, 1.0f) * daylight * Smooth(t.dayFireShade, std::max(kOpen, t.dayFireShade + 0.1f), sky);
+		if (day <= 0)
+			return {};
+		return { 1 / (1 + day * std::max(strength, 0.0f) / std::max(t.dayFireGlow, 0.01f)), 1 / (1 + day * std::max(reach, 0.0f) / std::max(t.dayFireReach, 1.0f)) };
+	}
+
+	/** @brief The directions a lamp looks for the sky in: spread evenly, each for the same share of the light that falls on level ground. */
+	inline constexpr int kSkyRays = 16;
+	inline Rgb SkyRay(int number)
+	{
+		const float flat = (number + 0.5f) / kSkyRays, round = number * 2.399963f;
+		return { std::sqrt(flat) * std::cos(round), std::sqrt(flat) * std::sin(round), std::sqrt(1 - flat) };
 	}
 
 	inline GpuLook Fill(const Moment& m, const Tuning& t)
