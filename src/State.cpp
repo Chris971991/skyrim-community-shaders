@@ -31,6 +31,7 @@
 #include "Features/Wind.h"
 #include "Dovakarn/FarOnce.h"
 #include "Dovakarn/FarShade.h"
+#include "Dovakarn/GrassJoin.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
 #include "SettingsOverrideManager.h"
@@ -255,6 +256,7 @@ void State::Reset()
 	globals::features::wind.PollSwitches();
 	globals::features::look.PollSwitches();
 	DovakarnFarShade::Tick();
+	DovakarnGrassJoin::Tick();
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while

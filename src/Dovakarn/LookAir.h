@@ -48,6 +48,8 @@ namespace DovakarnLook
 		float clouds = 1;      // our own clouds lit from where the sun is; 0: grey
 		float mist = 1;        // the mist round far mountains keeps its own light
 		float grade = 0;       // contrast and colour taken out of what is far; not needed on top of the air
+		float field = 1;       // how far one stretch of grass differs from the next (Shaders/GrassField); the kind of it, its height, one to spare
+		float fieldKind = 1, fieldTall = 1, fieldSpare = 0;
 	};
 
 	/** @brief The game's fog: nothing up to `from`, then a power curve to `to`, never more than `most`. */
@@ -129,14 +131,15 @@ namespace DovakarnLook
 		float fogFar[4]{ 0, 0, 0, 1 };      // w: how much brighter the open sky is than the light it gives the land
 		float sharpen[4]{};                 // device depth where it starts to ease off, 1 / the depth from there to where it is done, share left, 1: on
 		float parts[4]{};                   // light through far leaves, the edge of far snow, the sky's dither, grass
+		float field[4]{};                   // Tuning::field and what follows it, at any hour and in any place: a field must not jump
 	};
-	static_assert(sizeof(GpuLook) == 13 * 16);
+	static_assert(sizeof(GpuLook) == 14 * 16);
 
 	/** @brief Our air at the camera's height, per unit, for red, green and blue. */
 	inline Rgb Rate(const Moment& m, const Tuning& t)
 	{
 		// A clear noon. Blue goes first, red last: that is what makes each range of hills bluer than the one before it
-		constexpr float kClear = 4.0e-5f;
+		constexpr float kClear = 2.8e-5f;  // as Chris liked it in the game, 23/12/2026
 		constexpr Rgb kColours{ 0.84f, 1.0f, 1.12f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
 		const float hour = 1.15f * m.hour.dawn + 1.0f * m.hour.day + 1.1f * m.hour.dusk + 1.0f * m.hour.night;
@@ -163,8 +166,16 @@ namespace DovakarnLook
 		return std::max(cameraHeight - kPlains, 0.0f) / scale;
 	}
 
-	/** @brief What the air ends in: the sky just above the horizon, which is mostly the horizon's own colour. */
-	inline Rgb AirColour(const Moment& m) { return Mix(m.horizon, m.skyLower, 0.12f); }
+	/** @brief What the air ends in: the sky just above the horizon, which is mostly the horizon's own colour. Under a closed sky of rain or snow
+	 * a mountain stands before cloud, greyer and darker than the strip of light over the horizon, and must not shine in front of it. */
+	inline Rgb AirColour(const Moment& m)
+	{
+		Rgb colour = Mix(m.horizon, m.skyLower, 0.12f);
+		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f), grey = Light(colour);
+		for (float& c : colour)
+			c = Mix(c, grey, 0.5f * wet) * (1 - 0.2f * wet);
+		return colour;
+	}
 
 	/** @brief The share of light that comes through our air alone for each colour, along a ray from the camera. The shader's own sum (Look.hlsli). */
 	inline Rgb Clear(const GpuLook& g, float distance, float up = 0)
@@ -234,7 +245,7 @@ namespace DovakarnLook
 		}
 		g.airDeep[3] = Mix(13000, 8000, wet);
 		g.airShape[0] = 1 / scale;
-		g.airShape[1] = 1.2f + thinner;  // from a peak the valleys lie in all of the air there is
+		g.airShape[1] = 0.2f + thinner;  // from a peak the valleys lie in all of the air there is, a little more than on the plains
 		g.airShape[2] = 1;
 		g.airShape[3] = 0.72f;
 
@@ -334,6 +345,7 @@ namespace DovakarnLook
 			g.airColour[3] = std::clamp(t.night, 0.0f, 1.0f) * m.hour.night;
 		}
 		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
+		g.field[0] = std::clamp(t.field, 0.0f, 1.0f), g.field[1] = t.fieldKind, g.field[2] = t.fieldTall, g.field[3] = t.fieldSpare;
 		g.glow[3] = std::clamp(t.clouds, 0.0f, 1.0f);
 		g.fogFar[3] = 1 / Land(m, t).sky;
 		return g;

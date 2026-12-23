@@ -1,4 +1,5 @@
-# Dovakarn: builds and runs tools/look/look-test.cpp (the look's numbers and the real shaders that hold it, without the game).
+# Dovakarn: builds and runs tools/look/look-test.cpp (the look's numbers and the real shaders that hold it, without the game) and, where the
+# DLL has been built once, fsr-test.cpp (AMD's FSR 3 as the DLL holds it, with our last step in place of its own).
 #   python tools/look/look-test.py [--weathers <weathers.json>]
 # The weathers are a list of what each WTHR record says (name, flags, fogNear, fogFar, fogPower, fogMax for day and night, and the colours near,
 # far, horizon, skyLower, sunlight for sunrise, day, sunset, night). Without the file the test runs on the skies it invents.
@@ -28,11 +29,22 @@ with tempfile.TemporaryDirectory() as tmp:
                     line += [f"{c / 255:.6f}" for c in w[colour][h]]
             lines.append(" ".join(map(str, line)))
     (tmp / "weathers.txt").write_text("\n".join(lines))
-    build = tmp / "build.cmd"
-    build.write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\r\n@cl /nologo /utf-8 /std:c++20 /O2 /EHsc /W4 /DNOMINMAX "{root}\\tools\\look\\look-test.cpp" /Fe:"{tmp}\\look-test.exe" /Fo:"{tmp}\\\\" d3d11.lib d3dcompiler.lib dxguid.lib\r\n')
-    r = subprocess.run(["cmd", "/c", str(build)], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit("\n".join((r.stdout + r.stderr).splitlines()[:25]))
-    if "warning" in r.stdout:
-        print("\n".join(l for l in r.stdout.splitlines() if "warning" in l))
-    sys.exit(subprocess.run([str(tmp / "look-test.exe"), str(shaders), str(tmp / "weathers.txt")]).returncode)
+
+    def run(name, more, *words):
+        build = tmp / "build.cmd"
+        build.write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\r\n@cl /nologo /utf-8 /std:c++20 /O2 /EHsc /W4 /DNOMINMAX {more} "{root}\\tools\\look\\{name}.cpp" /Fe:"{tmp}\\{name}.exe" /Fo:"{tmp}\\\\" d3d11.lib d3dcompiler.lib dxguid.lib\r\n')
+        r = subprocess.run(["cmd", "/c", str(build)], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("\n".join((r.stdout + r.stderr).splitlines()[:25]))
+        if "warning" in r.stdout:
+            print("\n".join(l for l in r.stdout.splitlines() if "warning" in l))
+        return subprocess.run([str(tmp / f"{name}.exe"), str(shaders), *words]).returncode
+
+    failed = run("look-test", "", str(tmp / "weathers.txt"))
+    libraries = [root / "bin/ffx_sdk" / f"ffx_{name}_x64.lib" for name in ("backend_dx11", "fsr3", "fsr3upscaler", "frameinterpolation", "opticalflow")]
+    if all(library.exists() for library in libraries):
+        more = f'/MD /external:W0 /external:I "{root}\\extern\\FidelityFX-SDK\\sdk\\include" ' + " ".join(f'"{library}"' for library in libraries)
+        failed |= run("fsr-test", more)
+    else:
+        print("not run: fsr-test (build the DLL once, it makes FSR's libraries)")
+    sys.exit(failed)

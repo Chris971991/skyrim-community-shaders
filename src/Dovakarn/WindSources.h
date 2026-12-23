@@ -162,6 +162,15 @@ namespace DovakarnWind
 		return gust;
 	}
 
+	// The weather's wind on a clock every player's game has in common (2026-12-23): SkyrimPlatform knows it, see Wind.cpp
+	struct SharedWeather
+	{
+		float speed = 0, angle = 0;              // the weather now, as SetWeather takes them
+		float speedBefore = 0, angleBefore = 0;  // the one it changed from
+		float lasts = 0;                         // seconds that change takes; 0: nothing before it
+		double began = 0, seconds = 0;           // when it began, and now, on that clock
+	};
+
 	// Share of the full travel speed at a weather wind of 0 to 1
 	inline float TravelResponse(float a_wind)
 	{
@@ -182,6 +191,7 @@ namespace DovakarnWind
 			waves.clear();
 			flows.clear();
 			started = false;
+			shared = false;
 		}
 
 		// The weather's wind: strength 0 to 1, the angle it blows to in radians from east, anticlockwise
@@ -190,6 +200,15 @@ namespace DovakarnWind
 			targetWind = std::isfinite(a_speed) ? std::clamp(a_speed, 0.0f, 1.0f) : 0.0f;
 			if (std::isfinite(a_angle))
 				targetAngle = a_angle;
+		}
+
+		// Told before every step it is known for: the gusts of the weather are then where every other game has them
+		void SetShared(const SharedWeather& a_weather)
+		{
+			shared = std::isfinite(a_weather.speed) && std::isfinite(a_weather.angle) && std::isfinite(a_weather.speedBefore) &&
+			         std::isfinite(a_weather.angleBefore) && std::isfinite(a_weather.lasts) && std::isfinite(a_weather.began) &&
+			         std::isfinite(a_weather.seconds);
+			common = a_weather;
 		}
 
 		void Add(const Gust& a_gust)
@@ -224,7 +243,8 @@ namespace DovakarnWind
 		void Step(float a_seconds)
 		{
 			const float seconds = std::isfinite(a_seconds) ? std::clamp(a_seconds, 0.0f, 0.1f) : 0.0f;
-			if (!started) {
+			const bool first = !started;
+			if (first) {
 				wind = targetWind;
 				angle = targetAngle;
 				started = true;
@@ -241,6 +261,27 @@ namespace DovakarnWind
 			const double travel = static_cast<double>(tuning.travelSpeed) * TravelResponse(wind) * seconds;
 			const double stepX = std::cos(angle) * travel, stepY = std::sin(angle) * travel;
 			step = { -stepX / tuning.gustSize, -stepY / tuning.gustSize, -stepX * tuning.fineSpeed / tuning.fineSize, -stepY * tuning.fineSpeed / tuning.fineSize };
+			if (shared) {
+				// Where the pattern is in every game. A first step lands on it; after that whatever is missing is made up for a little at
+				// a time, so nobody sees it jump
+				for (std::size_t i = 0; i < 4; i += 2) {
+					const double cells = i ? tuning.fineSpeed / tuning.fineSize : 1 / tuning.gustSize;  // to a unit of ground
+					double x = Shorter(CommonPlace(i, cells) - carried[i] - step[i]), y = Shorter(CommonPlace(i + 1, cells) - carried[i + 1] - step[i + 1]);
+					if (first) {
+						carried[i] += x;
+						carried[i + 1] += y;
+						continue;
+					}
+					const double away = std::hypot(x, y), most = kCatchUp * cells * seconds;
+					if (away > most) {
+						x *= most / away;
+						y *= most / away;
+					}
+					step[i] += x;
+					step[i + 1] += y;
+				}
+				shared = false;
+			}
 			for (std::size_t i = 0; i < 4; ++i)
 				carried[i] = Wrap(carried[i] + step[i]);
 
@@ -359,6 +400,36 @@ namespace DovakarnWind
 		static float Left(const Wave& a) { return 1 - a.previousAge / (a.gust.range / a.gust.speed + kWaveTail); }
 		static float Score(float a_strength, const Vec3& a_from) { return a_strength / (1 + Length(a_from) / 1500); }
 		static double Wrap(double a) { return a - std::floor(a / 256) * 256; }
+		static double Shorter(double a) { return a - std::round(a / 256) * 256; }
+
+		// How far one weather's wind carries the pattern along an axis in a second, in cells
+		[[nodiscard]] double Carries(float a_speed, float a_angle, std::size_t a_axis, double a_cells) const
+		{
+			const double along = a_axis % 2 ? std::sin(static_cast<double>(a_angle)) : std::cos(static_cast<double>(a_angle));
+			return -along * tuning.travelSpeed * TravelResponse(std::clamp(a_speed, 0.0f, 1.0f)) * a_cells;
+		}
+
+		// Where the pattern stands along an axis now, by the common clock alone. Each weather has a place of its own at every second.
+		// From one weather to the next the pattern goes on from where it stood, faster or slower as the wind does over the change, and what
+		// is then missing to the new one's own place it makes up for over kSlide, the shorter way round its 256 cells
+		[[nodiscard]] double CommonPlace(std::size_t a_axis, double a_cells) const
+		{
+			const double now = Carries(common.speed, common.angle, a_axis, a_cells), passed = common.seconds - common.began;
+			if (!(common.lasts > 0) || passed >= std::max<double>(kSlide, common.lasts))
+				return now * common.seconds;
+			const double was = Carries(common.speedBefore, common.angleBefore, a_axis, a_cells) * common.began;
+			if (passed <= 0)
+				return was + Carries(common.speedBefore, common.angleBefore, a_axis, a_cells) * passed;
+			// (the wind turns to the new weather's side as the change begins, and rises or falls as it goes on)
+			const double slow = Carries(common.speedBefore, common.angle, a_axis, a_cells), lasts = common.lasts;
+			const double blown = slow * passed + (now - slow) * (passed < lasts ? passed * passed / (2 * lasts) : passed - lasts / 2);
+			const double missing = Shorter(now * common.began - was + (now - slow) * lasts / 2);
+			const double share = std::min(passed / kSlide, 1.0);
+			return was + blown + missing * share * share * (3 - 2 * share);
+		}
+
+		static constexpr double kSlide = 600;    // seconds; no weather is followed by the next sooner than 900
+		static constexpr double kCatchUp = 300;  // units a second: as fast again as a storm's gusts
 
 		std::vector<Wave> waves;
 		std::vector<FlowState> flows;
@@ -368,5 +439,7 @@ namespace DovakarnWind
 		float wind = 0, previousWind = 0, angle = 0, previousAngle = 0;
 		std::size_t used = 0;
 		bool started = false;
+		bool shared = false;  // told since the last step
+		SharedWeather common;
 	};
 }

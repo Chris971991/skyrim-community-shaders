@@ -298,11 +298,18 @@ picture, on purpose, when it is on.
 - [Wind] in CommunityShaders_Dovakarn.ini (the player's own): Enabled=0 (default) or 1, and the debug keys. [Wind] in
   CommunityShaders_DovakarnServer.ini (the server's): Enabled=0 is off for everyone; Strength, Reach, FineGusts, Trees and
   KeptShadowsUpTo set its look and its cost. All of them are listed in src/Features/Wind.h and read again when a file changes.
-- Its vertex shaders have cache files of their own ("-wind4" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
+- Its vertex shaders have cache files of their own ("-wind5" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
   player's compiled shaders away. Raise Wind::kShaderRevision with every change of the shader code.
 - src/ShaderCache.cpp, GetUtilityShaderDefines: WIND is handed to the depth and shadow shaders of leaves there. The official function asks
   no feature, so until 2026-12-23 the leaves' depth was drawn without the wind and their colour, drawn only where the depth is equal,
   nowhere: white shapes. tools/wind/depth-match.py takes that function as it is and holds both shaders to the same last bit.
+
+The same gusts in every game (2026-12-23, branch dovakarn/onesky). The pattern of the weather's gusts used to be carried on from each game's start.
+- src/Features/Wind.cpp asks SkyrimPlatformImpl.dll (Dovakarn's own build of SkyMP's SkyrimPlatform, function DovakarnSharedWind) for the
+  weather, the one before it and the server's clock. A game without that DLL or function runs its gusts by itself as before.
+- src/Dovakarn/WindSources.h, Field::SetShared: each weather's pattern has a place of its own at every second of that clock; from one weather to
+  the next it moves over within ten minutes, and a game that is behind makes up for it at 300 units a second, so nothing jumps. The shaders
+  are as they were (no new cache). Cloaks follow, as they take the shader's numbers. tools/wind/wind-test.cpp, SharedTests.
 
 Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Part of the wind above and only there with it.
 - src/Dovakarn/ClothWindFsmp.*: a listener on hdtSMP64 (Faster HDT-SMP, https://github.com/DaymareOn/hdtSMP64, GPL-3.0), taken through
@@ -330,17 +337,27 @@ when it is on. Off, every picture is the one of before, to the bit: also when it
   Look.cpp hands them fog numbers fitted to ours (DovakarnLook::Follow).
 - The sky (Sky.hlsl): its dither is one step of 255 high again. Community Shaders 1.8.0 (ee5037eaf) made it ten, a checkerboard on the
   screen. Our own cloud pictures are lit from where the sun is (features/Look/Shaders/Look/Clouds.hlsli); other clouds are left alone.
+  In a storm or a fog that hides every mountain the foot of the sky fades into that fog too (Look::Closed), or they stand as pale
+  cut-outs before dark clouds. In any weather one can see through (8 tenths or less hidden at 60,000 units) the sky stays to the bit.
 - Far trees, far snow and grass (Lighting.hlsl, RunGrass.hlsl): the sun through far leaves, a softer edge of the snow on far rock, shade at
-  the foot of the grass and no white tips.
+  the foot of the grass and calm tips. Both only take light away: the hue of a blade is its picture's own (Chris: "very orange").
 - The mist round far mountains (Effect.hlsl, only the kind the file itself calls IS_VOLUMETRIC_FOG) is given our air where it really hangs, half
   of it, in place of the fog of a level look, which made it bluer than the rock behind it.
-- Native anti-aliasing (ISTemporalAA.hlsl) sharpens what is far a third as much as what is near.
+- What is far is sharpened a third as much as what is near: in native anti-aliasing (ISTemporalAA.hlsl), and after FSR and DLSS, which leave
+  their last step, AMD's RCAS, to a pass of ours in its place (features/Look/Shaders/Look/SharpenCS.hlsl, Look::Sharpen, called from
+  Upscaling::ApplySharpening). FSR writes into a texture of its own for that; off, indoors and on the map it sharpens by itself as before.
 - Without the LOOK define all seven files compile to the same code as before. In a game's folder they are ISHDRLook, ISSAOCompositeLook,
-  ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 32 of a player's 3,435 compiled
-  shaders are made anew, in cache files of their own ("-look2", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+  ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 39 of a player's 3,435 compiled
+  shaders are made anew, in cache files of their own ("-look3", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+- The look or the wind switched in a running game throws shaders away, and until they are back the game draws with its own, whose buffers
+  hold something else. ScreenSpaceGI takes the light it bounces off things from them and hands it from frame to frame: it keeps nothing until
+  the compiler is done and 30 frames longer (ScreenSpaceGI::ForgetWhileCompiling).
 - [Look] in CommunityShaders_DovakarnServer.ini: Enabled=0 (default) or 1, and one number for each part, all listed in src/Features/Look.h and
   read again when the file changes. The same keys in the player's own CommunityShaders_Dovakarn.ini win, for a trial.
-- tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check.
+- Both halves of the grass and its depth pass have the LOOK define and come from RunGrassLook.hlsl while the look is on, so that a blade can be
+  given another height in all three. The vertex shader finds the look's numbers in slot b3, as b13 is the wind's there.
+- tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check, and AMD's
+  own FSR 3 with our last step in place of its own.
 
 Shade and sky light of the far world (2026-12-23, branch dovakarn/farshade on top of the look). Off, to the bit, until the server's
 file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_DovakarnServer.ini, both 0 when not named.
@@ -359,6 +376,35 @@ file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_
   FarShadowFrames (frames for one round over the map, 256).
 - tools/farshade: bake.py makes the maps from generated distant views (.btr and .bto), far.py runs the real shaders on them and draws
   pictures, near.py walks bridges, arches, towns and cliffs for anything wrongly dark.
+
+All grass of one type in one draw, and less of it far away (2026-12-23, branch dovakarn/grassjoin on top of the far shade): what grass costs
+the main thread and the graphics card. Off until a file says so: [GrassJoin] Enabled=1 in CommunityShaders_DovakarnServer.ini, or in the player's own file.
+- What it is for: the game keeps one shape for a grass type and 12 x 12 cells, but draws it a quarter of a cell at a time, twice a frame:
+  1,800 draws in open country, 5,000 and more with long grass, for 25 types. Now it is two draws for each shape in view.
+- src/Dovakarn/GrassJoin.*: hooks the shape's look at what is in view, the place where its pieces are drawn, and the two that let pieces
+  go. A piece's tufts are copied bit for bit into one store on the card (the game's small buffer of them is let go, so it takes no
+  more of the card), and the shape is drawn once from there, by the game's own function. What cannot be joined is drawn by the game as
+  before: pieces not copied yet, and everything while the shaders are missing or the effects are off.
+- A piece that has wholly faded out with distance is not drawn at all (DropFaded): about a third of the draws of long grass.
+- 32 tufts are drawn as one instance, with a mesh that is the tuft's 32 times over (Bundles): cards are slow at instances of a dozen
+  corners. The same picture dot for dot. On an RTX 4090, long grass at the reference spot without the game: 12.4 ms as the game draws
+  it, 5.6 ms so.
+- Far away a share of the tufts is drawn, each wider (ThinFrom=6000, ThinLeast=25, ThinWider=75): from 6,000 units on it falls with the
+  square of the distance, to a quarter at 12,000. The tufts are stored in the order in which they are left out, spread evenly over the
+  land, so a far piece's draw simply ends earlier; each grows out of the ground over some hundreds of units, none comes at once. The same
+  spot: about 2.5 ms. ThinFrom=0 gives the game's own picture.
+- Near pieces are drawn first.
+- src/Dovakarn/GrassJoinStore.h and GrassJoinRules.h: the store, the list of what to draw and the sums, with no game code in them.
+- package/Shaders/RunGrass.hlsl: with GRASS_JOIN the vertex shader looks its tuft up in the store (GrassJoin/GrassJoin.hlsli) and then goes
+  on as always, wind, feet and fades included. Without GRASS_JOIN it compiles to the same code as before. In a game's folder it is
+  RunGrassJoin.hlsl, its compiled shaders have cache files of their own ("-join1", src/ShaderCache.cpp): eight or fewer on a player's PC.
+  Raise DovakarnGrassJoin::kShaderRevision with every change of the grass vertex shader.
+- The idea of one store that the vertex shader reads all tufts from is that of Community Shaders' own Grass Optimizations (version 1.9 and
+  later, by the Community Shaders team). None of its code is used: it replaces the game's shapes, this draws them in place.
+- Needs game version 1.6.1130 or later. All switches are listed in src/Dovakarn/GrassJoin.h.
+- tools/grassjoin/join-test.py: the real shaders and the store on this PC, on tufts of the real grass cache: every corner of every
+  triangle to the last bit, pictures dot by dot, a planted fault for each check. field.py: the real field at a spot, with the grass models
+  and textures of a game folder: its cost on this PC's card pass by pass, how much ground the grass hides by distance, pictures.
 
 The reflection picture at a steady pace (2026-12-23, branch dovakarn/reflect-pace on top of dovakarn/farshade). Off until a file says so.
 - Outdoors Skyrim draws two of the six sides of the picture that water reflects in every frame, water in view or not. With

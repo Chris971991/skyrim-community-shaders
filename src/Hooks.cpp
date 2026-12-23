@@ -4,6 +4,7 @@
 #include "Utils/ExternalEmittance.h"
 
 #include "Feature.h"
+#include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -95,6 +96,8 @@ struct BSShader_LoadShaders
 				auto pixelShaderDescriptor = entry->id;
 				state->ModifyShaderLookup(*shader, vertexShaderDesriptor, pixelShaderDescriptor);
 				shaderCache->GetVertexShader(*shader, vertexShaderDesriptor);
+				if (DovakarnGrassJoin::HasTwin(*shader))
+					shaderCache->GetVertexShader(*shader, vertexShaderDesriptor | DovakarnGrassJoin::kJoined);
 			}
 			for (const auto& entry : shader->pixelShaders) {
 				if (entry->shader && shaderCache->IsDump()) {

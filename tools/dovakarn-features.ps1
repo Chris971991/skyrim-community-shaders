@@ -14,6 +14,7 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # of this fork's shaders carry it under names of their own too; which file goes under which names: $ours, below.
 # FarShade (2026-12-23): Dovakarn's own (shade and sky light of the far world). Its three shaders lie in package\Shaders\FarShade; its
 # maps (textures\dovakarn\farshade\<World>.<128|64>.far) are baked from the distant views the server serves: tools\farshade\bake.py.
+# Joined grass (2026-12-23): Dovakarn's own (GrassJoin.h). RunGrass.hlsl under one more name, and package\Shaders\GrassJoin.
 # Screen-Space Shadows is a core feature (the Nexus download has it too); it is served because Dovakarn changed it (its
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
 # Hair Specular (2026-12-19): the one released add-on that changes the picture and was not served; the Nexus 1.8.3
@@ -40,15 +41,18 @@ foreach ($f in $features) {
 $ours = @{
   Wind = @('RunGrass', 'Lighting', 'Utility')
   Look = @('ISHDR', 'ISSAOComposite', 'ISTemporalAA', 'Sky', 'RunGrass', 'Lighting', 'Effect')
+  Join = @('RunGrass')
 }
-foreach ($feature in 'Wind', 'Look') {
+foreach ($feature in 'Wind', 'Look', 'Join') {
   foreach ($name in $ours[$feature]) {
     Copy-Item (Join-Path $root "package\Shaders\$name.hlsl") (Join-Path $Out "Shaders\$name$feature.hlsl") -Force
     "Shaders\$name$feature.hlsl"
   }
 }
-New-Item -ItemType Directory -Force (Join-Path $Out 'Shaders\FarShade') | Out-Null
-foreach ($file in Get-ChildItem (Join-Path $root 'package\Shaders\FarShade') -File) {
-  Copy-Item $file.FullName (Join-Path $Out "Shaders\FarShade\$($file.Name)") -Force
-  "Shaders\FarShade\$($file.Name)"
+foreach ($folder in 'FarShade', 'GrassJoin') {
+  New-Item -ItemType Directory -Force (Join-Path $Out "Shaders\$folder") | Out-Null
+  foreach ($file in Get-ChildItem (Join-Path $root "package\Shaders\$folder") -File) {
+    Copy-Item $file.FullName (Join-Path $Out "Shaders\$folder\$($file.Name)") -Force
+    "Shaders\$folder\$($file.Name)"
+  }
 }

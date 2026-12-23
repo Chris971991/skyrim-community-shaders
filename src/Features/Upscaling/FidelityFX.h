@@ -72,8 +72,10 @@ public:
 	 * @param a_transparencyCompositionMask Mask for transparency and composition handling.
 	 * @param a_motionVectors Per-pixel motion vectors for temporal reprojection.
 	 * @param a_sharpness RCAS sharpening strength applied after upscaling.
+	 * @param a_unsharpened Dovakarn: where the picture goes without that sharpening; null: back into a_upscalingTexture, sharpened.
+	 * @return Whether FSR took the work.
 	 */
-	void Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors, float a_sharpness);
+	bool Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors, float a_sharpness, ID3D11Resource* a_unsharpened = nullptr);
 
 private:
 	// FSR scratch buffer - needs to be freed in DestroyFSRResources

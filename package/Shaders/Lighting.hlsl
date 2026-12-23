@@ -1637,10 +1637,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		lookNormal.z = -abs(lookNormal.z);
 		worldNormal = normalize(lerp(worldNormal, FrameBuffer::ViewToWorld(lookNormal, false), saturate(lookLeaf)));
 	}
-	// Far grass stands in pictures drawn here too: the colour near grass has (RunGrass.hlsl)
+	// Far grass stands in pictures drawn here too: as deep as near grass (RunGrass.hlsl)
 	[branch] if (LookParts.w > 0 && inWorld)
 	{
-		baseColor.xyz *= lerp(1, Look::Straw(rawBaseColor.xyz), Look::FarAway(input.WorldPosition.xyz));
+		baseColor.xyz *= lerp(1, Look::Straw(rawBaseColor.xyz), Look::FlatGrass(input.WorldPosition.xyz));
 	}
 #	endif
 

@@ -4,11 +4,13 @@
 // this is, where the idea comes from and its switches.
 //
 // Everything a gust needs is known on this PC already: the sky's wind, the cone a shout sends out, an explosion, and the
-// dragons near the player. Nothing is asked of the server.
+// dragons near the player. Nothing is asked of the server; SkyrimPlatform has its clock, by which the weather's gusts are at
+// the same place in every game (SharedSky below).
 
 #include "Buffer.h"
 #include "Dovakarn/ClothWindFsmp.h"
 #include "DovakarnShadows.h"
+#include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -32,6 +34,29 @@ namespace
 	// The game's folder must hold all of it: a shader compiled without its wind half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Wind/Wind.hlsli", L"Data/Shaders/RunGrassWind.hlsl", L"Data/Shaders/LightingWind.hlsl",
 		L"Data/Shaders/UtilityWind.hlsl" };
+
+	// SkyrimPlatform's DovakarnSharedWind (skyrp SharedWeather.cpp), the same struct there. Without it, an older one or a game that
+	// is not on the server, the gusts run on by themselves as before
+	struct SharedWindData
+	{
+		uint32_t size;
+		float speed, angle, speedBefore, angleBefore, lasts;
+		double began, seconds;
+	};
+	static_assert(sizeof(SharedWindData) == 40);
+
+	bool SharedSky(SharedWindData& a_out)
+	{
+		using ask_t = bool (*)(SharedWindData*);
+		static const auto ask = [] {
+			const auto plugin = GetModuleHandleW(L"SkyrimPlatformImpl.dll");
+			const auto found = plugin ? reinterpret_cast<ask_t>(GetProcAddress(plugin, "DovakarnSharedWind")) : nullptr;
+			logger::info("[Dovakarn wind] {}", found ? "the weather's gusts follow the server's clock" : "the weather's gusts run on this game's own clock");
+			return found;
+		}();
+		a_out = { sizeof(SharedWindData) };
+		return ask && ask(&a_out);
+	}
 
 	bool Contains(const char* a_text, std::string_view a_part)
 	{
@@ -141,6 +166,7 @@ void Wind::PollSwitches()
 		if (HasShaderDefine(type))
 			globals::shaderCache->Clear(type);
 	}
+	globals::features::screenSpaceGI.ForgetWhileCompiling();
 }
 
 // Must cover every permutation whose code changes with WIND: all of the grass, and leaves (TREE_ANIM) of the lit and the
@@ -477,6 +503,9 @@ void Wind::Reset()
 		arrived.clear();
 	}
 
+	SharedWindData common;
+	if (outside && !loading && switches.testWind < 0 && switches.testAngle < 0 && SharedSky(common))
+		field.SetShared({ common.speed, common.angle, common.speedBefore, common.angleBefore, common.lasts, common.began, common.seconds });
 	field.Step(seconds);
 	DovakarnWind::GpuWind data;
 	field.Fill(data, ToVec(camera));

@@ -36,7 +36,7 @@ one bit of difference: run it after every change of the wind (one bit off, and t
 `python tools/wind/cloth-test.py` tests what the gusts do to cloth (`src/Dovakarn/ClothWind.h`) without the game. The Bullet headers that
 `ClothWindFsmp.cpp` needs are in `extern/bullet3-headers`; nothing has to be installed for them.
 
-The look (2026-12-23) is served in the same way: `Look.ini`, `Look\Look.hlsli` and `Look\Clouds.hlsli` from `features/Look`, and `ISHDR`,
+The look (2026-12-23) is served in the same way: `Look.ini`, `Look\Look.hlsli`, `Look\Clouds.hlsli` and `Look\SharpenCS.hlsl` from `features/Look`, and `ISHDR`,
 `ISSAOComposite`, `ISTemporalAA`, `Sky`, `Lighting`, `RunGrass` and `Effect` from `package/Shaders`, each as `<name>Look.hlsl`. If one of them is
 missing the look stays off and the log says which.
 `python tools/look/look-test.py` runs those shaders without the game: nothing changes inside 12,000 units in any weather, off is off, and so on.
@@ -49,3 +49,10 @@ them again whenever those are generated again: `python tools/farshade/bake.py --
 meshes\terrain> --out <Data folder>` (Python 3 with numpy and moderngl, texconv; about 2 minutes for Tamriel on an RTX 4090).
 `python tools/farshade/compile.py` compiles its shaders in every set of switches; `far.py picture` draws a view with it and
 `near.py` looks for places near a player that would be wrongly dark.
+
+Joined grass (2026-12-23) is this fork's `RunGrass.hlsl` once more, as `RunGrassJoin.hlsl`, and `package/Shaders/GrassJoin`; the same script
+copies both. If one is missing it stays off and the log says so.
+`python tools/grassjoin/join-test.py --cache <a grass cache's Data/Grass>` holds a joined draw against the game's way of drawing, to the last
+bit, on the graphics card and on Windows' software renderer: run it after every change of the grass vertex shader or the wind.
+`python tools/grassjoin/field.py --out <folder>` draws the real grass at the reference spot and says what it costs the card: for choosing the
+Thin switches.
