@@ -3,6 +3,7 @@
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "Dovakarn/ClothWindFsmp.h"
+#include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -100,6 +101,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Hooks::Install();
 				EngineFix::InstallOnPostPostLoadFixes();
 				DovakarnShadows::InstallGroupSiteHook();
+				DovakarnGrassJoin::Load();
 				FrameAnnotations::OnPostPostLoad();
 
 				auto shaderCache = globals::shaderCache;

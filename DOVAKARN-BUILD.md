@@ -49,3 +49,10 @@ them again whenever those are generated again: `python tools/farshade/bake.py --
 meshes\terrain> --out <Data folder>` (Python 3 with numpy and moderngl, texconv; about 2 minutes for Tamriel on an RTX 4090).
 `python tools/farshade/compile.py` compiles its shaders in every set of switches; `far.py picture` draws a view with it and
 `near.py` looks for places near a player that would be wrongly dark.
+
+Joined grass (2026-12-23) is this fork's `RunGrass.hlsl` once more, as `RunGrassJoin.hlsl`, and `package/Shaders/GrassJoin`; the same script
+copies both. If one is missing it stays off and the log says so.
+`python tools/grassjoin/join-test.py --cache <a grass cache's Data/Grass>` holds a joined draw against the game's way of drawing, to the last
+bit, on the graphics card and on Windows' software renderer: run it after every change of the grass vertex shader or the wind.
+`python tools/grassjoin/field.py --out <folder>` draws the real grass at the reference spot and says what it costs the card: for choosing the
+Thin switches.
