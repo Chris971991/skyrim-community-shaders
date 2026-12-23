@@ -79,7 +79,7 @@ int main(int argc, char** argv)
 	std::memcpy(composite[2], m.fog.farColour.data(), 12);
 	composite[1][3] = 1 / 1.2f;
 	composite[3][0] = m.cameraNear, composite[3][1] = m.cameraFar;
-	tone[2][1] = 1;
+	tone[2][1] = one("white", 1), tone[2][2] = one("filmic");
 	tone[3][0] = one("saturation", 0.8f), tone[3][2] = one("contrast", 1), tone[3][3] = one("brightness", 1.5f);
 	shared[kBufferDim][0] = static_cast<float>(width), shared[kBufferDim][1] = static_cast<float>(height), shared[kBufferDim][2] = 1.0f / width, shared[kBufferDim][3] = 1.0f / height;
 

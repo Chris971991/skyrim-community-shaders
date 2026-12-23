@@ -21,7 +21,7 @@ float Glare(float away)
 {
 	float heart = away / 0.016, fall = away / 0.055, veil = away / 0.22;
 	heart = 1 + heart * heart, fall = 1 + fall * fall, veil = 1 + veil * veil;
-	return 1.5 / (heart * sqrt(heart)) + 0.42 / (fall * sqrt(fall)) + 0.10 / (veil * veil);
+	return 3.6 / (heart * sqrt(heart)) + 1.0 / (fall * sqrt(fall)) + 0.18 / (veil * veil);
 }
 
 // The fine uneven streaks round a strong light: no star with counted points
@@ -54,9 +54,10 @@ float3 Ghost(float2 here, float2 sun, float at, float size, float rim, float3 co
 	{
 		float2 way = Beams.Load(int3(dot_, 0)), round_ = Round.Load(int3(dot_, 0));
 		float more = way.x / max(way.y, 1e-6) - round_.x / max(round_.y, 1e-6);
+		more *= saturate(4 * round_.y / max(way.y, 1e-6));  // in the picture's corners there is nothing round it to go by
 		// The more air there is before a thing the more of a beam shows; the sky has all of it
 		float range = SunRight.w / max(SunUp.w - Depth.Load(int3(dot_ * 4 + 2, 0)), 1e-9) / ray.z;
-		float air = lerp(0.35, 1, 1 - exp(-range / 9000));
+		float air = lerp(0.45, 1, 1 - exp(-range / 9000));
 		float strength = Forward(towards, 0.62) * air;
 		light += SunRays.xyz * (strength * max(0, more));
 		shade = SunRays.w * strength * max(0, -more);
@@ -64,14 +65,14 @@ float3 Ghost(float2 here, float2 sun, float at, float size, float rim, float3 co
 
 	[branch] if (any(SunGlow.xyz > 0))
 	{
-		float glare = Glare(away) + 0.10 * Streaks(ray.xy / ray.z - SunTo.xy / SunTo.z, away);
+		float glare = Glare(away) + 0.25 * Streaks(ray.xy / ray.z - SunTo.xy / SunTo.z, away);
 		// Where it is strongest it is white, whatever the sun's colour
 		light += lerp(SunGlow.xyz, max(SunGlow.x, max(SunGlow.y, SunGlow.z)), 0.75 * saturate(glare)) * (glare * seen);
 		[branch] if (SunGlow.w > 0 && seen > 0)
 		{
 			float2 aspect = float2(SunFull.x * SunFull.w, 1), here = (uv - 0.5) * aspect, sun = (SunAt.xy - 0.5) * aspect;
-			float3 ghosts = Ghost(here, sun, 0.52, 0.030, 0.2, float3(1.0, 0.72, 0.42)) * 0.045 + Ghost(here, sun, 0.24, 0.060, 0.7, float3(0.55, 0.85, 0.80)) * 0.020 +
-			                Ghost(here, sun, -0.38, 0.042, 0.4, float3(0.95, 0.62, 0.50)) * 0.030 + Ghost(here, sun, -0.86, 0.150, 0.85, float3(0.60, 0.75, 1.0)) * 0.018;
+			float3 ghosts = Ghost(here, sun, 0.52, 0.030, 0.2, float3(1.0, 0.72, 0.42)) * 0.090 + Ghost(here, sun, 0.24, 0.060, 0.7, float3(0.55, 0.85, 0.80)) * 0.045 +
+			                Ghost(here, sun, -0.38, 0.042, 0.4, float3(0.95, 0.62, 0.50)) * 0.060 + Ghost(here, sun, -0.86, 0.150, 0.85, float3(0.60, 0.75, 1.0)) * 0.036;
 			// With the sun in the middle of the picture they all lie on it
 			light += ghosts * SunGlow.xyz * (SunGlow.w * seen * seen * smoothstep(0.02, 0.2, length(sun)));
 		}

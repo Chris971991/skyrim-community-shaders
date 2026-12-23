@@ -23,7 +23,10 @@ static const float kApart[2] = { 0.02327, 0.13963 };  // radians between two loo
 	{
 		float s, c;
 		sincos((i - 2.5) * kApart[Which], s, c);
-		sum += From.SampleLevel(Border, SunAt.xy + float2(away.x * c - away.y * s, away.x * s + away.y * c) * SunSize.zw, 0);
+		float2 at = SunAt.xy + float2(away.x * c - away.y * s, away.x * s + away.y * c) * SunSize.zw;
+		// The wide pass lets go of a look bit by bit as it leaves the picture: no line along the picture's edge
+		float2 inside = Which ? saturate(min(at, 1 - at) * 16) : 1;
+		sum += From.SampleLevel(Border, at, 0) * (inside.x * inside.y);
 	}
 	Out[dot_] = sum / 6;
 }

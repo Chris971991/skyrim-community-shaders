@@ -101,7 +101,7 @@ namespace DovakarnSunlight
 		float at[4]{};       // where the light is in the picture (0 to 1; may lie outside); how much of all is left there; how much a new look at it counts
 		float view[4]{};     // the picture's edges as tangents; 1: the clouds' cube is there; 1: beams are wanted
 		float to[4]{};       // the way to the light as the camera sees it: right, up, ahead; 1: the moon
-		float size[4]{};     // of the small picture, and 1 over it
+		float size[4]{};     // of the tiny picture, and 1 over it
 		float full[4]{};     // of the whole picture, and 1 over it
 		float rays[4]{};     // the light of the beams; how much the shade between them takes away
 		float glow[4]{};     // the light of the glare; how much of the reflections
@@ -112,7 +112,7 @@ namespace DovakarnSunlight
 	};
 	static_assert(sizeof(GpuSun) == 13 * 16);
 
-	inline constexpr uint32_t kShare = 4;    // one dot of the small picture for so many of the whole one, each way
+	inline constexpr uint32_t kShare = 4;    // one dot of the tiny picture for so many of the whole one, each way
 	inline constexpr int kTaps = 8;          // of the blur, in each of its three passes
 	inline constexpr float kReach = 1.9f;    // the blur looks from a dot up to 1 - 1 / e^this of the way to the sun
 
@@ -145,15 +145,15 @@ namespace DovakarnSunlight
 		g.at[3] = a_seconds > 0 ? 1 - std::exp(-a_seconds / 0.09f) : 1.0f;
 		g.view[0] = v.wide, g.view[1] = v.high, g.view[2] = a_clouds ? 1.0f : 0.0f, g.view[3] = s.rays > 0 ? 1.0f : 0.0f;
 		g.to[0] = x, g.to[1] = y, g.to[2] = z, g.to[3] = s.moon ? 1.0f : 0.0f;
-		const float full[2]{ static_cast<float>(v.width), static_cast<float>(v.height) }, small[2]{ static_cast<float>(Small(v.width)), static_cast<float>(Small(v.height)) };
+		const float full[2]{ static_cast<float>(v.width), static_cast<float>(v.height) }, tiny[2]{ static_cast<float>(Small(v.width)), static_cast<float>(Small(v.height)) };
 		for (int i = 0; i < 2; ++i)
-			g.full[i] = full[i], g.full[i + 2] = 1 / full[i], g.size[i] = small[i], g.size[i + 2] = 1 / small[i];
+			g.full[i] = full[i], g.full[i + 2] = 1 / full[i], g.size[i] = tiny[i], g.size[i + 2] = 1 / tiny[i];
 		// Light through air goes white where there is much of it: the beams keep the sun's colour, the glare half of it
 		for (int i = 0; i < 3; ++i) {
-			g.rays[i] = s.colour[i] * s.rays * left * 0.42f;
+			g.rays[i] = s.colour[i] * s.rays * left * 1.5f;
 			g.glow[i] = s.colour[i] * s.glow * left;
 		}
-		g.rays[3] = std::min(0.30f * s.rays * left, 0.6f);
+		g.rays[3] = std::min(0.55f * s.rays * left, 0.8f);
 		g.glow[3] = s.glow > 0 ? s.ghosts / s.glow : 0.0f;
 		for (int i = 0; i < 3; ++i)
 			g.right[i] = v.right[i], g.up[i] = v.up[i], g.ahead[i] = v.ahead[i];

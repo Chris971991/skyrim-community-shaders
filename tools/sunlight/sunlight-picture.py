@@ -214,7 +214,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     "fogNear": [fog("fogNear")], "fogFar": [fog("fogFar")], "fogPower": [fog("fogPower")], "fogNearColour": at(hour, w["near"]), "fogFarColour": at(hour, w["far"]), "horizon": at(hour, w["horizon"]),
                     "skyLower": at(hour, w["skyLower"]), "sunlight": at(hour, w["sunlight"]), "disc": at(hour, w["sun"]), "stars": [night * ("Pleasant" in w["flags"])] * 3, "moon": [0, 0, 1] if moon is None else moon,
                     "moonlight": [0 if moon is None else 1], "cloudy": [int("Cloudy" in w["flags"])], "rain": [int("Rain" in w["flags"])], "snow": [int("Snow" in w["flags"])], "gamma": [1.0],
-                    "brightness": [w["image"][1][0]], "saturation": [w["image"][1][1]]}
+                    "saturation": [w["image"][1][1]],
+                    # the game's filmic curve, as Azurite Weathers III.ini switches it on (lane firelight): white at 1.04, a tenth less bright
+                    "brightness": [w["image"][1][0] + (w["image"][3][0] - w["image"][1][0]) * night - 0.1], "filmic": [1], "white": [1.04]}
         settings["horizon"] = view.at([v or [8, 8, 12] for v in weathers.KINDS[kind]["sky"]["Horizon"]], shares(hour)) / 255
         settings["skyLower"] = view.at([v or [8, 8, 12] for v in weathers.KINDS[kind]["sky"]["Lower"]], shares(hour)) / 255
         for k, v in chosen.items():
