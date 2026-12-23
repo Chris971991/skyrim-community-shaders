@@ -30,7 +30,7 @@ bits = {0: "VC", 1: "SKINNED", 2: "MODELSPACENORMALS", 4: "DEFERRED", 9: "SPECUL
 
 def changes(kind, d):  # Look::ChangesShader
     if kind == "Sky":
-        return d & 255 in (1, 8)
+        return d & 255 in (1, 4, 5, 6, 8)
     if kind == "RunGrass":
         return d & 15 != 8
     technique = d >> 24 & 63
@@ -40,7 +40,7 @@ def changes(kind, d):  # Look::ChangesShader
 
 def defines(kind, d):
     if kind == "Sky":
-        return (["TEX", "DITHER"] if d & 255 == 1 else ["DITHER"]) + (["DEFERRED"] if d >> 8 else [])
+        return {1: ["TEX", "DITHER"], 4: ["TEX", "CLOUDS"], 5: ["TEX", "CLOUDS", "TEXLERP"], 6: ["TEX", "CLOUDS", "TEXFADE"], 8: ["DITHER"]}[d & 255] + (["DEFERRED"] if d >> 8 else [])
     if kind == "RunGrass":
         return ["DO_ALPHA_TEST"] if d & 0x10000 else []
     return [n for b, n in bits.items() if d >> b & 1] + {0: [], 13: ["LODOBJECTS"], 15: ["LODOBJECTSHD"]}[d >> 24 & 63]

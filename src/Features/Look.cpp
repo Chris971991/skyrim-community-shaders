@@ -18,7 +18,7 @@ namespace
 	constexpr UINT kSlot = 13;  // of the pixel shaders; the wind's is the vertex shaders'
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
-	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
+	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
 		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl" };
 
 	// The types with a shader in ChangesShader
@@ -90,6 +90,7 @@ Look::Switches Look::Read()
 	t.farSnow = number("FarSnow", 1, 0, 1);
 	t.grass = number("Grass", 1, 0, 1.5f);
 	t.sky = number("Sky", 1, 0, 1);
+	t.clouds = number("Clouds", 1, 0, 1);
 	t.grade = number("Grade", 0, 0, 1);
 	return read;
 }
@@ -98,8 +99,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Grade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Grade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.grade,
 		switches.log);
 }
 
@@ -154,8 +155,10 @@ bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) co
 	switch (a_shader.shaderType.get()) {
 	case RE::BSShader::Type::Sky:
 		{
+			using Sky = SIE::ShaderCache::SkyShaderTechniques;
 			const uint32_t technique = a_descriptor & 255;
-			return technique == bit(SIE::ShaderCache::SkyShaderTechniques::SunGlare) || technique == bit(SIE::ShaderCache::SkyShaderTechniques::Sky);
+			return technique == bit(Sky::SunGlare) || technique == bit(Sky::Sky) || technique == bit(Sky::Clouds) || technique == bit(Sky::CloudsLerp) ||
+			       technique == bit(Sky::CloudsFade);
 		}
 	case RE::BSShader::Type::Grass:
 		return (a_descriptor & 0b1111) != bit(SIE::ShaderCache::GrassShaderTechniques::RenderDepth);

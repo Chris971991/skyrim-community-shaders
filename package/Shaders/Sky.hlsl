@@ -175,6 +175,9 @@ Texture2D<float> TexDepthSampler : register(t17);
 
 #	if defined(LOOK)
 #		include "Look/Look.hlsli"
+#		if defined(CLOUDS)
+#			include "Look/Clouds.hlsli"
+#		endif
 #	endif
 
 #	if defined(EFFECTS11)
@@ -284,6 +287,16 @@ PS_OUTPUT main(PS_INPUT input)
 
 	psout.Color.w = input.Color.w * baseColor.w;
 	psout.Color.xyz = Color::Sky(input.Color.xyz) * baseColor.xyz + skyScale;
+
+#			if defined(LOOK) && defined(CLOUDS)
+	// Our own clouds are lit from where the sun is; anybody else's keep the sum above
+#				if defined(TEXLERP)
+	float3 lookCloud = LookClouds::Paint(psout.Color.xyz, TexBaseSampler, SampBaseSampler, TexBlendSampler, SampBlendSampler, input.TexCoord0.xy, TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy).w, blendColor.w, PParams.x, normalize(input.WorldPosition.xyz), input.Color.xyz);
+#				else
+	float3 lookCloud = LookClouds::Paint(psout.Color.xyz, TexBaseSampler, SampBaseSampler, input.TexCoord0.xy, normalize(input.WorldPosition.xyz), input.Color.xyz);
+#				endif
+	psout.Color.xyz = lerp(psout.Color.xyz, lookCloud, LookGlow.w);
+#			endif
 
 #			if defined(CLOUDS) && defined(EFFECTS11)
 	if (SharedData::enbSettings.Enable) {

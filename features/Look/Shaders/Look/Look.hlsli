@@ -15,7 +15,7 @@ cbuffer LookPerFrame : register(b13)
 	float4 LookAirShape : packoffset(c3);   // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the glow
 	float4 LookAirDeep : packoffset(c4);    // its colour while there is little of it; the units over which it gathers
 	float4 LookAirColour : packoffset(c5);  // what it ends in
-	float4 LookGlow : packoffset(c6);       // the sun's light in it
+	float4 LookGlow : packoffset(c6);       // the sun's light in it; w: our own clouds' light (Clouds.hlsli)
 	float4 LookSun : packoffset(c7);        // where the sun is; w: how much far contrast is taken out
 	float4 LookFog : packoffset(c8);        // the game's own fog (the shader's own numbers are ours by now)
 	float4 LookFogNear : packoffset(c9);    // w: what it hides at the start of our air (only the DLL needs it)
@@ -77,8 +77,10 @@ namespace Look
 		float g = LookAirShape.w;
 		float glow = pow((1 - g) * (1 - g) / (1 + g * g - 2 * g * dot(look, LookSun.xyz)), 1.5);
 		float full = (1 - ours.y) * (1 - ours.y);
-		return seen * through + (lerp(LookAirDeep.xyz, LookAirColour.xyz, full) + LookGlow.xyz * glow * through) * (1 - ours) +
-		       (ours - through) * lerp(LookFogNear.xyz, LookFogFar.xyz, here + atStart - here * atStart);
+		float3 theirs = lerp(LookFogNear.xyz, LookFogFar.xyz, here + atStart - here * atStart);
+		// Where the game's fog lets nothing through nothing shows, neither a mountain's shape in the colour of the air before it
+		float3 air = lerp(theirs, lerp(LookAirDeep.xyz, LookAirColour.xyz, full) + LookGlow.xyz * glow * through, smoothstep(0, 0.4, game));
+		return seen * through + air * (1 - ours) + theirs * (ours - through);
 	}
 
 	// The game's tile holds 0 to 63 of 255 in an order that spreads evenly; half a step up and half a step down of a picture of 8 bits, as
@@ -96,25 +98,36 @@ namespace Look
 		return 1 - 0.55 * LookParts.w * (1 - smoothstep(0, 0.22, give)) * saturate(down * 2 - 0.2);
 	}
 
-	// Blades in the sun stay under white: dry straw a tone deeper, pale plumes straw rather than paper. Snow on grass (not warm) keeps its colour
-	float3 Grass(float3 lit, float3 blade)
+	// Dry grass a tone deeper and redder, as in autumn, and pale plumes straw rather than paper: what a picture's colour is multiplied by. Snow on
+	// grass and green blades (neither warm) keep their colour
+	float3 Straw(float3 blade)
 	{
 		float most = max(max(blade.x, blade.y), max(blade.z, 1e-4)), least = min(min(blade.x, blade.y), blade.z);
 		float warm = smoothstep(1.03, 1.2, blade.x / max(blade.z, 1e-4)) * smoothstep(0.9, 1.0, blade.x / max(blade.y, 1e-4));
 		float pale = smoothstep(0.45, 0.75, most) * smoothstep(0.5, 0.75, least / most);
-		float3 deeper = lerp(1, lerp(float3(0.97, 0.87, 0.72), float3(0.74, 0.65, 0.48), pale), warm);
-		lit *= lerp(1, deeper, saturate(LookParts.w));
+		return lerp(1, lerp(float3(0.98, 0.80, 0.58), float3(0.76, 0.62, 0.43), pale), warm * saturate(LookParts.w));
+	}
 
+	// ... and blades in the sun stay under white
+	float3 Grass(float3 lit, float3 blade)
+	{
+		lit *= Straw(blade);
 		float strongest = max(max(lit.x, lit.y), max(lit.z, 1e-4));
-		float over = max(0, strongest - 0.45) * LookParts.w;
-		return lit * (1 - over * (1 - 1 / (1 + 1.8 * over)) / strongest);
+		float over = max(0, strongest - 0.7) * LookParts.w;
+		return lit * (1 - over * (1 - 1 / (1 + over)) / strongest);
+	}
+
+	// Where near models have given way to those of the distant views
+	float FarAway(float3 fromCamera)
+	{
+		return smoothstep(7000, 12000, length(fromCamera));
 	}
 
 	// 1 on a green leaf far away, 0 on bark, rock and everything near: near trees have a shader of their own for this
 	float FarLeaf(float3 texel, float3 fromCamera)
 	{
 		float green = smoothstep(0.86, 0.96, texel.y / max(texel.x, 1e-3)) * smoothstep(1.05, 1.2, texel.y / max(texel.z, 1e-3));
-		return LookParts.x * green * smoothstep(7000, 12000, length(fromCamera));
+		return LookParts.x * green * FarAway(fromCamera);
 	}
 
 	// The sun's light that comes through a leaf, as the game does it for near ones (soft light, strength 5): most where the sun is behind it

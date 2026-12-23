@@ -13,6 +13,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -31,12 +32,18 @@ inline void Must(HRESULT hr, const char* what)
 
 struct Include : ID3DInclude
 {
+	// A planted fault for a file that is included: its first place is spoilt
+	inline static std::pair<std::string, std::string> fault;
+	inline static bool spoilt = false;
+
 	HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR name, LPCVOID, LPCVOID* data, UINT* bytes) override
 	{
 		std::ifstream in(shaders / name, std::ios::binary);
 		if (!in)
 			return E_FAIL;
 		std::string text((std::istreambuf_iterator<char>(in)), {});
+		if (const auto at = fault.first.empty() ? std::string::npos : text.find(fault.first); at != std::string::npos)
+			text.replace(at, fault.first.size(), fault.second), spoilt = true;
 		char* copy = new char[text.size()];
 		std::memcpy(copy, text.data(), text.size());
 		*data = copy;
@@ -86,14 +93,17 @@ inline ComPtr<ID3D11PixelShader> Pixel(const char* file, std::vector<D3D_SHADER_
 	defines.insert(defines.begin(), { "PSHADER", nullptr });
 	std::string source = ReadText(shaders / file);
 	if (!fault.first.empty()) {
-		const auto at = source.find(fault.first);
-		if (at == std::string::npos) {
-			std::printf("FAIL the planted fault finds nothing to spoil in %s\n", file);
-			std::exit(2);
-		}
-		source.replace(at, fault.first.size(), fault.second);
+		if (const auto at = source.find(fault.first); at != std::string::npos)
+			source.replace(at, fault.first.size(), fault.second), Include::spoilt = true;
+		else
+			Include::fault = fault;
 	}
 	const auto code = CompileBlob(source, file, defines, "ps_5_0");
+	Include::fault = {};
+	if (!fault.first.empty() && !std::exchange(Include::spoilt, false)) {
+		std::printf("FAIL the planted fault finds nothing to spoil in %s\n", file);
+		std::exit(2);
+	}
 	ComPtr<ID3D11PixelShader> shader;
 	Must(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), file);
 	return shader;

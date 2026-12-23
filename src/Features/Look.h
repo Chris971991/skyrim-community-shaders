@@ -14,13 +14,14 @@
 //   FarSnow     a softer edge of the snow on far rock
 //   Grass       shade at the foot of the grass, no paper-white tips
 //   Sky         the sky's own dither one step high again, not ten: that was a checkerboard on a still picture
+//   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
-// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
+// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
 // SkyLook, LightingLook and RunGrassLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
-// player's compiled shaders stay valid but for the two dozen that change) and, section [Look]:
+// player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
-//   Curve=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Grade=0
+//   Curve=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Grade=0
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
@@ -33,7 +34,7 @@ class ConstantBuffer;
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 1;
+	static constexpr int kShaderRevision = 2;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }
