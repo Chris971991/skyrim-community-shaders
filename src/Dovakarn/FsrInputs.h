@@ -23,12 +23,12 @@ namespace DovakarnFsr
 	{
 		Lens lens;
 		const double up = a_lens[1][1], z = a_lens[2][2], w = a_lens[3][2];
-		if (!(up > 0) || !(z > 1) || !(w < 0) || a_lens[2][3] != 1.0f)
+		if (!(up > 0) || !(z > 1) || a_lens[2][3] != 1.0f)
 			return lens;
 		lens.nearest = float(-w / z);
 		lens.farthest = float(w / (1 - z));
 		lens.tall = float(2 * std::atan(1 / up));
-		lens.known = std::isfinite(lens.farthest) && lens.nearest > 0 && lens.farthest > lens.nearest;
+		lens.known = lens.nearest > 0;  // (the far end is beyond it then: z is above 1)
 		return lens;
 	}
 

@@ -17,7 +17,7 @@ def build_and_run(header, text, test, folder):
     at.parent.mkdir(parents=True, exist_ok=True)
     at.write_text(text, encoding='utf-8')
     bat = folder / 'go.bat'
-    bat.write_text(f'@echo off\r\n{vcvars()}cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /I "{folder / "src"}" /I "{ROOT / "src"}" "{HERE / test}" /Fe:t.exe >cl.txt || (type cl.txt & exit /b 9)\r\n.\\t.exe\r\n')
+    bat.write_text(f'@echo off\r\n{vcvars()}cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /I "{folder / "src"}" /I "{ROOT / "src"}" /I "{ROOT / "include"}" "{HERE / test}" /Fe:t.exe >cl.txt || (type cl.txt & exit /b 9)\r\n.\\t.exe\r\n')
     return subprocess.run(['cmd', '/c', str(bat)], cwd=folder, capture_output=True, text=True)
 
 def main(header, test, faults):

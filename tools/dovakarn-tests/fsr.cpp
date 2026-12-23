@@ -40,19 +40,26 @@ namespace
 		// As they stood in a running game (first person, walking, indoors, 2026-12-23 00:08; tools/dovakarn-tests/history.cpp has the whole entries)
 		constexpr float kWorld[4][4]{ { 0.571035922f, 0, 0, 0 }, { 0, 1.36413682f, 0, 0 }, { 0, 0, 1.00146699f, 1 }, { 0, 0, -15.0220041f, 0 } };
 		constexpr float kHands[4][4]{ { 0.571035922f, 0, 0, 0 }, { 0, 1.36413682f, 0, 0 }, { 0, 0, 1.00048852f, 1 }, { 0, 0, -5.00244284f, 0 } };
-		const auto world = DovakarnFsr::LensOf(kWorld), hands = DovakarnFsr::LensOf(kHands);
+		static DovakarnFsr::Lens (*volatile lensOf)(const float (&)[4][4]) = &DovakarnFsr::LensOf;  // (so that the compiler cannot work it out beforehand)
+		const auto world = lensOf(kWorld), hands = lensOf(kHands);
 		Check(world.known && Near(world.nearest, 15, 0.01), "the world is drawn from 15 units on");
 		Check(Near(world.farthest, 10240, 10), "indoors to 10,240");
 		Check(Near(world.tall * 180 / 3.14159265, 72.5, 0.1), "72.5 degrees tall");
 		Check(hands.known && Near(hands.nearest, 5, 0.01), "the first person's from 5");
 		constexpr float kOutside[4][4]{ { 0.571035922f, 0, 0, 0 }, { 0, 1.36413682f, 0, 0 }, { 0, 0, 1.0000424f, 1 }, { 0, 0, -15.000636f, 0 } };
-		const auto outside = DovakarnFsr::LensOf(kOutside);
+		const auto outside = lensOf(kOutside);
 		Check(outside.known && Near(outside.farthest / 353840, 1, 0.01), "outside to 353,840");
 		constexpr float kNothing[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } }, kFlat[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1.01f, 0 }, { 0, 0, -1, 1 } };
-		Check(!DovakarnFsr::LensOf(kNothing).known, "an empty lens is not believed");
-		Check(!DovakarnFsr::LensOf(kFlat).known, "nor one without depth");
+		Check(!lensOf(kNothing).known, "an empty lens is not believed");
+		Check(!lensOf(kFlat).known, "nor one without depth");
 		constexpr float kUnset[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 1 }, { 0, 0, 0, 0 } };
-		Check(!DovakarnFsr::LensOf(kUnset).known, "nor one that ends nowhere");
+		Check(!lensOf(kUnset).known, "nor one that was never set");
+		constexpr float kEndless[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 1 }, { 0, 0, -15, 0 } }, kBehind[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0.5f, 1 }, { 0, 0, -1, 0 } };
+		constexpr float kNoHeight[4][4]{ { 1, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 1.01f, 1 }, { 0, 0, -15, 0 } }, kFromTheEye[4][4]{ { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1.01f, 1 }, { 0, 0, 0, 0 } };
+		Check(!lensOf(kEndless).known, "nor one that ends nowhere");
+		Check(!lensOf(kBehind).known, "nor one that ends behind the eye");
+		Check(!lensOf(kFromTheEye).known, "nor one that begins in it");
+		Check(!lensOf(kNoHeight).known, "nor one without a height");
 	}
 
 	// ---- which drawings count ------------------------------------------------------------------------------------------------------
