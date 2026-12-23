@@ -105,8 +105,17 @@ namespace DovakarnUpscale
 		settings.mask = GetPrivateProfileIntA("Upscale", "Mask", int(GetPrivateProfileIntA("Upscale", "Mask", 1, kServer)), kIni) != 0;
 		settings.widen = GetPrivateProfileIntA("Upscale", "Widen", int(GetPrivateProfileIntA("Upscale", "Widen", 1, kServer)), kIni) != 0;
 		settings.mip = std::clamp(ReadFloat("Upscale", "Mip", ReadFloat("Upscale", "Mip", 1.0f, kServer), kIni), 0.0f, 1.0f);
-		logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={} Preset={} Mask={} Widen={} Mip={}", settings.settle, settings.settleSeconds, "0JKLM"[settings.preset],
-			int(settings.mask), int(settings.widen), settings.mip);
+		const auto shared = [](const char* a_key, float a_default, float a_min, float a_max) {
+			return std::clamp(ReadFloat("Upscale", a_key, ReadFloat("Upscale", a_key, a_default, kServer), kIni), a_min, a_max);
+		};
+		settings.fsrMip = shared("FsrMip", 0.5f, 0.0f, 1.0f);
+		settings.fsrHdr = shared("FsrHdr", 1.0f, 0.0f, 1.0f) != 0.0f;
+		settings.fsrLens = shared("FsrLens", 1.0f, 0.0f, 1.0f) != 0.0f;
+		settings.flies = shared("Flies", 1.0f, 0.0f, 1.0f);
+		settings.fliesRain = shared("FliesRain", 1.0f, 0.0f, 4.0f);
+		logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={} Preset={} Mask={} Widen={} Mip={}; FSR: FsrMip={} FsrHdr={} FsrLens={} Flies={} FliesRain={}", settings.settle,
+			settings.settleSeconds, "0JKLM"[settings.preset], int(settings.mask), int(settings.widen), settings.mip, settings.fsrMip, int(settings.fsrHdr), int(settings.fsrLens),
+			settings.flies, settings.fliesRain);
 		scale = settings.maxScale;
 		DovakarnUpscaleScale = scale;
 		QueryPerformanceFrequency(&qpf);

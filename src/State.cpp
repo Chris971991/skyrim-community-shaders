@@ -1109,6 +1109,8 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 				data.MipBias = std::log2f(renderSize.x / screenSz.x);
 				if (upscaleMethod == Upscaling::UpscaleMethod::kDLSS)
 					data.MipBias -= DovakarnUpscale::settings.mip;  // Dovakarn: 1 unless [Upscale] Mip= says less
+				else if (upscaleMethod == Upscaling::UpscaleMethod::kFSR)
+					data.MipBias -= DovakarnUpscale::settings.fsrMip;  // Dovakarn: [Upscale] FsrMip=
 			} else {
 				data.MipBias = 0;
 			}

@@ -2,6 +2,7 @@
 
 #include <directx/d3dx12.h>
 
+#include "../../Dovakarn/FsrInputs.h"
 #include "../../Dovakarn/MainCamera.h"
 #include "../../DovakarnUpscale.h"
 #include "../../State.h"
@@ -231,6 +232,11 @@ void FidelityFX::Present(bool a_useFrameGeneration, bool a_isHDR)
 	isFrameGenActive = a_useFrameGeneration;
 }
 
+bool FidelityFX::Stale() const
+{
+	return fsrScratchBuffer && madeForHdr != (globals::features::hdrDisplay.loaded || DovakarnUpscale::settings.fsrHdr);
+}
+
 void FidelityFX::CreateFSRResources()
 {
 	// Prevent multiple allocations
@@ -281,8 +287,12 @@ void FidelityFX::CreateFSRResources()
 	contextDescription.displaySize.width = displayWidth;
 	contextDescription.displaySize.height = displayHeight;
 	contextDescription.flags = FFX_FSR3_ENABLE_UPSCALING_ONLY | FFX_FSR3_ENABLE_AUTO_EXPOSURE;
-	if (globals::features::hdrDisplay.loaded) {
+	// Dovakarn: what FSR gets is the picture before the game's own tone, on every screen: it goes above white (upstream #3076). Without the word
+	// for it a bright sky eats the leaves before it
+	madeForHdr = globals::features::hdrDisplay.loaded || DovakarnUpscale::settings.fsrHdr;
+	if (madeForHdr)
 		contextDescription.flags |= FFX_FSR3_ENABLE_HIGH_DYNAMIC_RANGE;
+	if (globals::features::hdrDisplay.loaded) {
 		contextDescription.backBufferFormat = FFX_SURFACE_FORMAT_R10G10B10A2_UNORM;
 	} else {
 		contextDescription.backBufferFormat = FFX_SURFACE_FORMAT_R8G8B8A8_UNORM;
@@ -295,8 +305,8 @@ void FidelityFX::CreateFSRResources()
 		fsrScratchBuffer = nullptr;
 		return;
 	}
-	logger::info("[FidelityFX] Created FSR3 context (Display: {}x{}, Render: {}x{})",
-		displayWidth, displayHeight, renderWidth, renderHeight);
+	logger::info("[FidelityFX] Created FSR3 context (Display: {}x{}, Render: {}x{}, above white: {})",
+		displayWidth, displayHeight, renderWidth, renderHeight, madeForHdr ? "yes" : "no");
 }
 
 void FidelityFX::DestroyFSRResources()
@@ -373,6 +383,19 @@ bool FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	dispatchParameters.enableSharpening = !a_unsharpened;
 	dispatchParameters.sharpness = a_sharpness;
 	dispatchParameters.cameraFovAngleVertical = Util::GetVerticalFOVRad();
+	// Dovakarn: the main camera's own, never what the last camera left in the engine's globals (Dovakarn/FsrInputs.h)
+	if (const auto& camera = DovakarnCamera::Now(); DovakarnUpscale::settings.fsrLens && camera.known)
+		if (const auto lens = DovakarnFsr::LensOf(camera.lens); lens.known) {
+			static bool said = false;
+			if (!said && std::abs(lens.nearest - dispatchParameters.cameraNear) > 0.02f * lens.nearest) {
+				said = true;
+				logger::info("[Dovakarn] Upscale: the world is drawn from {:.1f} to {:.0f} units, and the engine's globals said {:.1f} to {:.0f}: FSR gets the first", lens.nearest, lens.farthest,
+					dispatchParameters.cameraNear, dispatchParameters.cameraFar);
+			}
+			dispatchParameters.cameraNear = lens.nearest;
+			dispatchParameters.cameraFar = lens.farthest;
+			dispatchParameters.cameraFovAngleVertical = lens.tall;
+		}
 	dispatchParameters.viewSpaceToMetersFactor = 0.01428222656f;
 	dispatchParameters.reset = upscaling.resetHistory;
 	dispatchParameters.preExposure = 1.0f;

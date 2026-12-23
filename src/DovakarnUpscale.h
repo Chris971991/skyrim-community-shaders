@@ -20,7 +20,12 @@
 //   Mask=1                ; 0: the upscaler is not told where the game's own smoothing takes less of the last picture (its TAA mask)
 //   Widen=1               ; 0: DLSS gets the game's motion as it is; 1: what is far takes the motion of a nearer dot within 2 dots
 //   Mip=1                 ; how much finer than for its own small size DLSS has pictures on things read (0 to 1; NVIDIA: 1)
-// A missing file or key means the default shown. Settle, SettleSeconds, Preset, Mask, Widen and Mip are the server's to set for
+//   FsrMip=0.5            ; the same for FSR (AMD's own rule says 1; on our ground 0.5 is as near the true picture or nearer, with less shimmer)
+//   FsrHdr=1              ; 1: FSR is told that the picture goes above white, as ours does (a bright sky, a fire); 0: it takes it for one that does not
+//   FsrLens=1             ; 1: FSR gets the main camera's own near, far and view; 0: the engine's globals, whichever camera set them last
+//   Flies=1               ; FSR is told where embers, sparks, flames and magic fly, and how much of it (0 to 1; Dovakarn/Flies.h); 0: it is not
+//   FliesRain=1           ; with that: how many times its own cover rain and snow count (1 to 4: more shows more of the rain, and rougher edges behind it)
+// A missing file or key means the default shown. All from Settle down are the server's to set for
 // everybody too (CommunityShaders_DovakarnServer.ini); the player's own file wins. With LiveReload=1 ([Perf]) all are read again when
 // the player's file changes, so one game run can compare them.
 //
@@ -72,6 +77,11 @@ namespace DovakarnUpscale
 		bool mask = true;
 		bool widen = true;
 		float mip = 1.0f;
+		float fsrMip = 0.5f;
+		bool fsrHdr = true;
+		bool fsrLens = true;
+		float flies = 1.0f;
+		float fliesRain = 1.0f;
 	};
 
 	inline Settings settings{};

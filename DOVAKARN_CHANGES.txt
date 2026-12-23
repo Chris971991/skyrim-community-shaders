@@ -487,6 +487,21 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
   shader on Windows' software card, and plants 29 faults that it has to find.
 
+FSR gets what it needs (2026-12-23, branch dovakarn/amd on top of dovakarn/one-4). For every card without DLSS: Radeon, Arc, older GeForce. Each part has
+  its key in [Upscale] of CommunityShaders_Dovakarn.ini, or of the server's file for everybody, and is read again while the game runs.
+- Flies=1, FliesRain=1 (src/Dovakarn/Flies.h and .cpp, features/Look/Shaders/Look/FliesCS.hlsl): the game blends embers, sparks, flames and magic
+  over the world and writes no motion for them, so FSR left out half of their light. The picture is kept before BSShaderAccumulator's effects
+  (ids 99940, 106585) and compared after: what light came is told to FSR as its reactive mask, 0.9 at most, with rain's and snow's own cover from
+  the game's mask. Wide soft mist counts little, so that leaves behind it stay smooth. What the effects left in FSR's other mask was the blue of
+  their colour by accident: it is emptied. In place of the encode pass, only while FSR draws. DLSS does not read these masks (tried).
+- FsrHdr=1: FSR is told that the picture goes above white, so an edge before a bright sky is
+  smoothed as one. A change of the key makes FSR anew.
+- FsrLens=1: near, far and height of the view out of the main camera's own lens instead of the engine's globals, which hold whatever camera asked last.
+- FsrMip=0.5: textures as much finer as half of what DLSS gets; AMD's own rule says all of it, on our ground half is nearer the true picture.
+- The mend of the DLSS note below (the upscaler forgot its memory) holds for FSR too: one answer for both.
+- tools/dovakarn-tests/fsr.py: the lens, which drawings count, both steps of the shader on Windows' software card, and what stays bound; each with
+  planted faults. Pictures and numbers: local-tools/perf/upscale/dlss-probe/fsr-leaves.cpp in the workspace.
+
 DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
 it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.
 - A picture never starts with the place before in it: DLSS and FSR both keep a history of the last frames, and were never told when to

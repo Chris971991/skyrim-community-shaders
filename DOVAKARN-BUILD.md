@@ -36,7 +36,7 @@ one bit of difference: run it after every change of the wind (one bit off, and t
 `python tools/wind/cloth-test.py` tests what the gusts do to cloth (`src/Dovakarn/ClothWind.h`) without the game. The Bullet headers that
 `ClothWindFsmp.cpp` needs are in `extern/bullet3-headers`; nothing has to be installed for them.
 
-The look (2026-12-23) is served in the same way: `Look.ini`, `Look\Look.hlsli`, `Look\Clouds.hlsli` and `Look\SharpenCS.hlsl` from `features/Look`, and `ISHDR`,
+The look (2026-12-23) is served in the same way: `Look.ini`, `Look\Look.hlsli`, `Look\Clouds.hlsli`, `Look\SharpenCS.hlsl` and `Look\FliesCS.hlsl` from `features/Look`, and `ISHDR`,
 `ISSAOComposite`, `ISTemporalAA`, `Sky`, `Lighting`, `RunGrass` and `Effect` from `package/Shaders`, each as `<name>Look.hlsl`. If one of them is
 missing the look stays off and the log says which.
 `python tools/look/look-test.py` runs those shaders without the game: nothing changes inside 12,000 units in any weather, off is off, and so on.
@@ -47,6 +47,9 @@ The light round the sun (2026-12-23) goes with the look: its seven files lie in 
 and `ISHDRLook.hlsl` puts it on. If one of the seven is missing it stays off and the log says so. After a change of `Sunlight.hlsli` or of the
 `SUNLIGHT` block in `ISHDR.hlsl` raise `DovakarnSunlight::kShaderRevision` (`src/Dovakarn/Sunlight.h`); the compute shaders need nothing. Test:
 `python tools/sunlight/sunlight-test.py` (`--cost` for the card's time, `--cost Radeon` for another card of the PC by its name), pictures: `python tools/sunlight/sunlight-picture.py <folder> <scene>...`.
+
+What FSR is told (2026-12-23): `Look\FliesCS.hlsl` finds embers and flames for it (`src/Dovakarn/Flies.h`). Without that file FSR draws as Community Shaders does it
+and the log says so. `python tools/dovakarn-tests/fsr.py` tests it on Windows' software card, with planted faults.
 
 The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
 outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake
