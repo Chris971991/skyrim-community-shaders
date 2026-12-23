@@ -596,6 +596,25 @@ or in the player's own CommunityShaders_Dovakarn.ini, which wins. Read again whi
 - tools/sunlight/sunlight-test.py: the real shaders on this PC with a planted fault for each check; --cost: what it costs the card.
   sunlight-picture.py: pictures with and without it on the real land, trees and clouds, with no game.
 
+Relief in the ground (2026-12-23, branch dovakarn/ground). Stones, tufts and ruts near the eye stand up instead of being painted on flat land.
+- src/Dovakarn/GroundDepth.*, GroundDepthRules.h: when Skyrim puts a land material together, the height picture beside each of its pictures is
+  loaded too (<picture>_p.dds, as Terrain Helper names them), and handed to the land's own pixel shader at t92 to t97. No record, plugin
+  or texture set is read. A picture without one is flat. It stands down when Terrain Helper is there.
+- package/Shaders/Ground/Ground.hlsli, in Lighting.hlsl only where GROUND is defined, and that file is compiled for the land as LightingGround.hlsl
+  (cache name -ground1): 16 pixel shaders compile once more, all others stay byte for byte. For these it takes the place of
+  Community Shaders' own parallax of the land. Not for True PBR.
+- Heights count from the picture's own average, so the ground as a whole does not move and two pictures meet without a step. The shift is the
+  true one down to 9 degrees; the steps follow its length in texels, 3 to Steps, then two finer looks; where two pictures meet the
+  higher one lies on top; from half of Far to Far it all goes back to flat. In water reflections it is flat.
+- It follows Extended Materials' own switches: EnableParallax (relief), EnableShadows (small shadows of its own from the sun and near lamps),
+  EnableHeightBlending (borders).
+- INI [Ground], the player's own file, else the server's, else the default (off): Enabled=0 (read when the game starts), and while it runs
+  Depth=80 (hundredths; 100 is 12 cm up and down from the average), Far=3072 (units), Steps=8 (4 to 32), Flat= (pictures that stay
+  flat, a comma between two), Log=0 (a line for each height picture found).
+- Height reads for a dot of ground, two pictures mixed, seen from a person's eyes: 14 on average and 36 to 40 at most, with its shadows 22 and 52 to 56.
+- tools/dovakarn-tests/ground-depth.py (names, switches, flags; eleven planted faults), tools/ground/compile.py (every land shader compiles, the
+  others are unchanged), ground-picture.py (sheets of the ground with and without, drawn with the real shader without the game).
+
 A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dovakarn/one). Part of the look: on where the look is on.
 - Skyrim's tundra is six nearly alike yellow pictures of grass in one height, and light that came through a blade was multiplied with the
   blade's colour twice, which turned straw into orange. Now the place a tuft stands on decides: wheat on most of the ground, olive where it is

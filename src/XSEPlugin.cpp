@@ -5,6 +5,7 @@
 #include "Dovakarn/ClothWindFsmp.h"
 #include "Dovakarn/FarOnce.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/GroundDepth.h"
 #include "Dovakarn/ReflectionPace.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
@@ -105,6 +106,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				EngineFix::InstallOnPostPostLoadFixes();
 				DovakarnShadows::InstallGroupSiteHook();
 				DovakarnGrassJoin::Load();
+				DovakarnGroundDepth::Load();
 				DovakarnReflections::Install();  // after Deferred: ours decides, its hook runs inside
 				DovakarnFarOnce::Install();      // after TruePBR and the engine fixes: they hand out passes too
 				FrameAnnotations::OnPostPostLoad();

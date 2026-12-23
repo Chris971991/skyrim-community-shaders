@@ -844,6 +844,14 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #		include "ExtendedMaterials/ExtendedMaterials.hlsli"
 #	endif
 
+// Dovakarn: the ground's own relief, only in LightingGround.hlsl (this file under a name of its own; GroundDepth.h)
+#	if defined(GROUND) && !(defined(EMAT) && defined(LANDSCAPE) && !defined(TRUE_PBR))
+#		undef GROUND
+#	endif
+#	if defined(GROUND)
+#		include "Ground/Ground.hlsli"
+#	endif
+
 #	if defined(SCREEN_SPACE_SHADOWS)
 #		include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 #	endif
@@ -1215,7 +1223,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float4 blendedRMAOS = 0;
 #		endif
 
-#		if defined(EMAT)
+#		if defined(GROUND)
+	const bool groundRelief = SharedData::extendedMaterialSettings.EnableParallax && inWorld && !inReflection && viewPosition.z < Ground::Far() &&
+	                          (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0;
+	Ground::Relief relief = (Ground::Relief)0;
+	float groundHeight = 0;
+	const float2 groundUvDx = ddx(uv);
+	const float2 groundUvDy = ddy(uv);
+	[branch] if (groundRelief)
+	{
+		relief = Ground::Begin(uv, groundUvDx, groundUvDy, viewPosition.z, input.LandBlendWeights1, input.LandBlendWeights2.xy, sharedOffset);
+		relief.scale *= displacementParams[0].HeightScale;
+		uv = Ground::Meet(uv, mul(tbnTr, viewDirection), displacementParams[0].FlattenAmount, relief, groundHeight);
+		if (SharedData::extendedMaterialSettings.EnableHeightBlending)
+			Ground::Blend(uv, relief, input.LandBlendWeights1, input.LandBlendWeights2.xy);
+	}
+#		elif defined(EMAT)
 	if (LANDSCAPE_PARALLAX_ENABLED) {
 		float terrainMaxTexDim = 0.0;
 		ExtendedMaterials::InitializeTerrainMipLevels(uv, mipLevels, terrainMaxTexDim);
@@ -1314,7 +1337,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(LANDSCAPE)
 #		if defined(TERRAIN_VARIATION)
+#			if defined(GROUND)  // the shifted place jumps from dot to dot where a stone ends: not what tells how far away the ground is
+	g_terrainStochasticLodBase = ComputeTerrainStochasticLodBase(uvOriginal);
+#			else
 	g_terrainStochasticLodBase = ComputeTerrainStochasticLodBase(uv);
+#			endif
 #			define SampleTerrain(TEX, SAMP, UV, OFFSET) StochasticEffect(TEX, SAMP, UV, OFFSET)
 #		else
 #			define SampleTerrain(TEX, SAMP, UV, OFFSET) TEX.SampleBias(SAMP, UV, SharedData::MipBias)
@@ -2229,7 +2256,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (inWorld && SharedData::extendedMaterialSettings.EnableShadows)
 	{
 		float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
-#		if defined(LANDSCAPE)
+#		if defined(GROUND)
+		[branch] if (groundRelief && dirLightAngle > 0.0 && dirDetailedShadow > 0.0)
+			dirDetailedShadow *= Ground::Through(uv, groundHeight, dirLightDirectionTS, 4, screenNoise, relief);
+#		elif defined(LANDSCAPE)
 		if (LANDSCAPE_PARALLAX_ENABLED && dirLightAngle > 0.0) {
 			if (hasCachedDirectionalTerrainParallaxShadow) {
 				dirDetailedShadow *= cachedDirectionalTerrainParallaxShadow;
@@ -2447,6 +2477,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				if defined(PARALLAX)
 			[branch] if (SharedData::extendedMaterialSettings.EnableParallax)
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams);
+#				elif defined(GROUND)
+			[branch] if (groundRelief && viewPosition.z < ExtendedMaterials::ParallaxCheapDistance)
+				parallaxShadow = Ground::Through(uv, groundHeight, lightDirectionTS, 2, screenNoise, relief);
 #				elif defined(LANDSCAPE)
 			[branch] if (hasTerrainParallaxShadow)
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplierTerrain(input, uv, terrainShadowMipLevels, lightDirectionTS, sh0, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset);

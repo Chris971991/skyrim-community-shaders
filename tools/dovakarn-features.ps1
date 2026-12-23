@@ -15,6 +15,8 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # FarShade (2026-12-23): Dovakarn's own (shade and sky light of the far world). Its three shaders lie in package\Shaders\FarShade; its
 # maps (textures\dovakarn\farshade\<World>.<128|64>.far) are baked from the distant views the server serves: tools\farshade\bake.py.
 # Joined grass (2026-12-23): Dovakarn's own (GrassJoin.h). RunGrass.hlsl under one more name, and package\Shaders\GrassJoin.
+# The ground's relief (2026-12-23): Dovakarn's own (GroundDepth.h). Lighting.hlsl under one more name, and package\Shaders\Ground. The height
+# pictures come with the mod they belong to, not from here.
 # Screen-Space Shadows is a core feature (the Nexus download has it too); it is served because Dovakarn changed it (its
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
 # Hair Specular (2026-12-19): the one released add-on that changes the picture and was not served; the Nexus 1.8.3
@@ -43,8 +45,9 @@ $ours = @{
   Wind = @('RunGrass', 'Lighting', 'Utility')
   Look = @('ISHDR', 'ISSAOComposite', 'ISTemporalAA', 'Sky', 'RunGrass', 'Lighting', 'Effect')
   Join = @('RunGrass')
+  Ground = @('Lighting')
 }
-foreach ($feature in 'Wind', 'Look', 'Join') {
+foreach ($feature in 'Wind', 'Look', 'Join', 'Ground') {
   foreach ($name in $ours[$feature]) {
     Copy-Item (Join-Path $root "package\Shaders\$name.hlsl") (Join-Path $Out "Shaders\$name$feature.hlsl") -Force
     "Shaders\$name$feature.hlsl"
@@ -61,3 +64,6 @@ foreach ($folder in 'FarShade', 'GrassJoin') {
     "Shaders\$folder\$($file.Name)"
   }
 }
+New-Item -ItemType Directory -Force (Join-Path $Out 'Shaders\Ground') | Out-Null
+Copy-Item (Join-Path $root 'package\Shaders\Ground\Ground.hlsli') (Join-Path $Out 'Shaders\Ground\Ground.hlsli') -Force
+'Shaders\Ground\Ground.hlsli'

@@ -34,6 +34,7 @@
 #include "Dovakarn/FarOnce.h"
 #include "Dovakarn/FarShade.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/GroundDepth.h"
 #include "Dovakarn/Sunlight.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
@@ -260,6 +261,7 @@ void State::Reset()
 	globals::features::look.PollSwitches();
 	DovakarnFarShade::Tick();
 	DovakarnGrassJoin::Tick();
+	DovakarnGroundDepth::Tick();
 	DovakarnSunlight::Tick();
 	if (DovakarnCardCuts::Tick())
 		logger::info("[Dovakarn] SsgiLess={} SsgiFarSlices={} SsgiFarFrom={} SoftShadowLess={} IblOnlyWhenOn={}", DovakarnCardCuts::on.ssgiLess, DovakarnCardCuts::on.ssgiFarSlices, DovakarnCardCuts::on.ssgiFarFrom, DovakarnCardCuts::on.softShadowLess, DovakarnCardCuts::on.iblOnlyWhenOn);
