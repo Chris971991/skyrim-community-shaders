@@ -38,7 +38,7 @@ namespace DovakarnSunlight
 
 		struct Pictures
 		{
-			std::unique_ptr<Texture2D> ways[3];  // how open the way to the sun is; the last: on the whole, round it
+			std::unique_ptr<Texture2D> ways[3];  // how open the way to the sun is; in the end the first: with soft edges, the last: on the whole, round it
 			std::unique_ptr<Texture2D> light;
 			std::unique_ptr<ConstantBuffer> numbers, which[3];
 			winrt::com_ptr<ID3D11Buffer> eye;  // what was seen of the sun, from frame to frame
@@ -334,7 +334,7 @@ namespace DovakarnSunlight
 				pass(shaders.turn.get(), { p.ways[i ? 0 : 1]->srv.get() }, p.ways[i ? 2 : 0]->uav.get(), x, y);
 			}
 		}
-		pass(shaders.light.get(), { depth, beams ? p.ways[1]->srv.get() : nullptr, beams ? p.ways[2]->srv.get() : nullptr, p.eyeSRV.get() }, p.light->uav.get(), x, y);
+		pass(shaders.light.get(), { depth, beams ? p.ways[0]->srv.get() : nullptr, beams ? p.ways[2]->srv.get() : nullptr, p.eyeSRV.get() }, p.light->uav.get(), x, y);
 
 		ID3D11Buffer* noBuffers[2]{};
 		ID3D11ShaderResourceView* noViews[4]{};

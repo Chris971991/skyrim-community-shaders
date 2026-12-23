@@ -7,7 +7,7 @@ import argparse, pathlib, re, subprocess, sys, tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 ap = argparse.ArgumentParser()
 ap.add_argument("--cost", action="store_true")
-ap.add_argument("--base", default="16ed00694")
+ap.add_argument("--base", default="9ef06a0eb")
 args = ap.parse_args()
 source = (root / "tools/wind/compile.py").read_text()
 scope = {"pathlib": pathlib, "re": re, "subprocess": subprocess, "shutil": __import__("shutil"), "root": root}

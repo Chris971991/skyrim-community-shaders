@@ -114,7 +114,7 @@ struct SunPasses
 				Pass("turn", turn.Get(), { i ? a.view.Get() : b.view.Get(), nullptr }, (i ? c : a).written.Get(), x, y);
 			}
 		}
-		Pass("light", light.Get(), { depth, beams ? b.view.Get() : nullptr, beams ? c.view.Get() : nullptr, eyeView.Get() }, out.written.Get(), x, y);
+		Pass("light", light.Get(), { depth, beams ? a.view.Get() : nullptr, beams ? c.view.Get() : nullptr, eyeView.Get() }, out.written.Get(), x, y);
 		context->ClearState();
 		return &out;
 	}

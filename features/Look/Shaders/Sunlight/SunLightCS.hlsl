@@ -54,7 +54,6 @@ float3 Ghost(float2 here, float2 sun, float at, float size, float rim, float3 co
 	{
 		float2 way = Beams.Load(int3(dot_, 0)), round_ = Round.Load(int3(dot_, 0));
 		float more = way.x / max(way.y, 1e-6) - round_.x / max(round_.y, 1e-6);
-		more *= saturate(4 * round_.y / max(way.y, 1e-6));  // in the picture's corners there is nothing round it to go by
 		// The more air there is before a thing the more of a beam shows; the sky has all of it
 		float range = SunRight.w / max(SunUp.w - Depth.Load(int3(dot_ * 4 + 2, 0)), 1e-9) / ray.z;
 		float air = lerp(0.45, 1, 1 - exp(-range / 9000));

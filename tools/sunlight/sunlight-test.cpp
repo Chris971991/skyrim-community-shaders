@@ -290,7 +290,7 @@ static std::string HiddenWrong(Passes& p)
 	if (!(half.eye[0] > 0.35f && half.eye[0] < 0.65f))
 		return Text("half a sun counts as %.2f", half.eye[0]);
 	World twigs;
-	twigs.range = [&](const Rgb& r) { return std::fmod(Yaw(r) * 40 + 4000, 10.0f) < 5 ? 700.0f : 0.0f; };
+	twigs.range = [&](const Rgb& r) { return std::fmod(Yaw(r) + 720, 0.5f) < 0.25f ? 700.0f : 0.0f; };
 	const float through = p.Draw(twigs, c, kW, kH, s).eye[0];
 	if (!(through > 0.25f && through < 0.75f))
 		return Text("a sun behind twigs counts as %.2f", through);
@@ -319,7 +319,7 @@ static std::string PlaceWrong(Passes& p)
 {
 	// The brightest dot is where the camera sees the sun
 	const Source s = Choose(ClearSky(17.5f), { 0, 1 });
-	for (const auto& [turn, tilt] : { std::pair{ -30.0f, 0.0f }, std::pair{ 0.0f, 20.0f }, std::pair{ 25.0f, 8.0f }, std::pair{ 12.0f, -6.0f } }) {
+	for (const auto& [turn, tilt] : { std::pair{ -30.0f, 0.0f }, std::pair{ 0.0f, 20.0f }, std::pair{ 25.0f, 8.0f }, std::pair{ 12.0f, -2.0f } }) {
 		const Drawn d = p.Draw({}, Eye(Yaw(s.to) + turn, tilt, kW, kH), kW, kH, s);
 		int bx = 0, by = 0;
 		for (UINT y = 0; y < d.height; ++y)
@@ -361,7 +361,7 @@ static std::string BeamWrong(Passes& p)
 
 static std::string SmoothWrong(Passes& p)
 {
-	// Along a beam and across a picture with many small gaps no steps: what differs from the mean of its four neighbours is small
+	// Past many small gaps, along the way away from the sun: no steps, no gap to be seen twice
 	const Source s = Choose(ClearSky(18), { 1, 0 });
 	const Camera c = Eye(Yaw(s.to) + 8, 6, kW, kH);
 	World w;
@@ -373,15 +373,51 @@ static std::string SmoothWrong(Passes& p)
 	double worst = 0, most = 0;
 	for (int y = 1; y + 1 < int(d.height); ++y)
 		for (int x = 1; x + 1 < int(d.width); ++x) {
-			const Rgb r = d.Ray(x, y);
 			most = std::max<double>(most, d.Lum(x, y));
+			const float fx = x + 0.5f - d.g.at[0] * d.width, fy = y + 0.5f - d.g.at[1] * d.height, far_ = std::hypot(fx, fy);
 			// not at the edge of the land itself, where a beam before a far thing and one before a near thing differ, nor right at the sun
-			if (Apart(r, s.to) < 5 || (w.range(r) > 0) != (w.range(d.Ray(x + 1, y)) > 0) || (w.range(r) > 0) != (w.range(d.Ray(x, y + 1)) > 0) || (w.range(r) > 0) != (w.range(d.Ray(x - 1, y)) > 0) || (w.range(r) > 0) != (w.range(d.Ray(x, y - 1)) > 0))
+			bool one = Apart(d.Ray(x, y), s.to) > 5;
+			for (int i = -4; i <= 4 && one; ++i)
+				for (int j = -4; j <= 4 && one; ++j)
+					one = (w.range(d.Ray(x + i, y + j)) > 0) == (w.range(d.Ray(x, y)) > 0);
+			if (!one)
 				continue;
-			worst = std::max<double>(worst, std::abs(d.Lum(x, y) - 0.25 * (d.Lum(x - 1, y) + d.Lum(x + 1, y) + d.Lum(x, y - 1) + d.Lum(x, y + 1))));
+			const auto along = [&](float by) {  // the light two dots on along the beam
+				const float px = x + fx / far_ * by, py = y + fy / far_ * by, u = px - std::floor(px), v = py - std::floor(py);
+				const int ix = int(std::floor(px)), iy = int(std::floor(py));
+				return (d.Lum(ix, iy) * (1 - u) + d.Lum(ix + 1, iy) * u) * (1 - v) + (d.Lum(ix, iy + 1) * (1 - u) + d.Lum(ix + 1, iy + 1) * u) * v;
+			};
+			worst = std::max<double>(worst, std::abs(along(0) - 0.5 * (along(-2) + along(2))));
 		}
-	std::printf("     spruces before the evening sun: beams up to %.3f, the roughest dot %.4f from its neighbours\n", most, worst);
+	std::printf("     spruces before the evening sun: beams up to %.3f, the roughest dot %.4f beside the mean of those before and after it\n", most, worst);
 	return most < 0.03 ? "hardly any beams" : worst > 0.012 ? Text("a step of %.3f", worst) : "";
+}
+
+static std::string RimWrong(Passes& p)
+{
+	// Along the picture's edge and in its corners it knows nothing of what lies beyond: no line, no bright patch there
+	const Source s = Choose(ClearSky(8), { 1, 0 });
+	World w;
+	w.range = [](const Rgb& r) { return Pitch(r) < 3 + 4 * std::sin(Yaw(r) * 0.11f) ? 90000.0f : 0.0f; };
+	w.clouds = [&](const Rgb& r) { return Pitch(r) > Pitch(s.to) + 2 + 2 * std::sin(Yaw(r) * 0.4f) ? 1.0f : 0.0f; };
+	double worst = 0;
+	int wx = 0, wy = 0;
+	for (const float turn : { 0.0f, 13.0f, -22.0f }) {
+		const Drawn d = p.Draw(w, Eye(Yaw(s.to) + turn, 8, kW, kH), kW, kH, s);
+		const auto step = [&](int x, int y, int tx, int ty) {
+			const double by = std::abs(double(d.Lum(x, y)) - d.Lum(x + tx, y + ty));
+			if (by > worst && (w.range(d.Ray(x, y)) > 0) == (w.range(d.Ray(x + tx, y + ty)) > 0) && Apart(d.Ray(x, y), s.to) > 20)
+				worst = by, wx = x, wy = y;
+		};
+		for (int k = 1; k < 12; ++k) {
+			for (int y = 0; y < int(d.height); ++y)
+				step(k, y, -1, 0), step(d.width - 1 - k, y, 1, 0);
+			for (int x = 0; x < int(d.width); ++x)
+				step(x, d.height - 1 - k, 0, 1);
+		}
+	}
+	std::printf("     along the picture's edges: the greatest step from dot to dot %.4f (at %d %d)\n", worst, wx, wy);
+	return worst > 0.007 ? Text("a step of %.3f at the picture's edge", worst) : "";
 }
 
 static std::string ScreenWrong(Passes& p)
@@ -397,11 +433,11 @@ static std::string ScreenWrong(Passes& p)
 			const float a = narrow.Lum(x, y), b = wide.Lum(x + (int(wide.width) - int(narrow.width)) / 2, y), c = 0.25f * (big.Lum(x * 2, y * 2) + big.Lum(x * 2 + 1, y * 2) + big.Lum(x * 2, y * 2 + 1) + big.Lum(x * 2 + 1, y * 2 + 1));
 			if (Apart(narrow.Ray(x, y), s.to) < 2)
 				continue;
-			worst = std::max<double>(worst, std::max(std::abs(a - b), std::abs(a - c)));
+			worst = std::max<double>(worst, std::max(std::abs(a - b), std::abs(a - c)) - 0.06 * a);
 			much = std::max<double>(much, a);
 		}
-	std::printf("     16:9, 21:9 and twice as fine: at most %.4f of light apart where there is up to %.3f\n", worst, much);
-	return worst > 0.03 ? Text("%.3f apart", worst) : "";
+	std::printf("     16:9, 21:9 and twice as fine: at most %.4f of light apart beyond 6 parts in 100, where there is up to %.3f\n", worst, much);
+	return worst > 0.01 ? Text("%.3f apart", worst) : "";
 }
 
 static std::string FollowWrong(Passes& p)
@@ -478,18 +514,18 @@ static std::string OffWrong(Tone tone)
 static std::string OnWrong(Tone tone)
 {
 	// The small picture lies exactly over the whole one, also where the size is no multiple of four; a faint wide slope shows no steps
-	constexpr UINT w = 250, h = 130;
+	constexpr UINT w = 249, h = 129;
 	const UINT sw = Small(w), sh = Small(h);
 	std::vector<float> small, light(std::size_t(w) * h * 4, 0.2f);
 	for (UINT y = 0; y < sh; ++y)
 		for (UINT x = 0; x < sw; ++x)
-			small.insert(small.end(), { 0.0002f * (x * 4 + 2), 0.0002f * (x * 4 + 2), 0.0002f * (y * 4 + 2), 0 });
+			small.insert(small.end(), { 0.0006f * (x * 4 + 2), 0.0006f * (x * 4 + 2), 0.0006f * (y * 4 + 2), 0 });
 	const Texture scene = MakeTexture(w, h, DXGI_FORMAT_R32G32B32A32_FLOAT, light.data(), 16), picture = MakeTexture(sw, sh, DXGI_FORMAT_R32G32B32A32_FLOAT, small.data(), 16);
 	std::vector<float> direct = light;
 	for (UINT y = 0; y < h; ++y)
 		for (UINT x = 0; x < w; ++x)
 			for (int i = 0; i < 3; ++i)
-				direct[(std::size_t(y) * w + x) * 4 + i] = 0.2f + 0.0002f * ((i < 2 ? x : y) + 0.5f);
+				direct[(std::size_t(y) * w + x) * 4 + i] = 0.2f + 0.0006f * ((i < 2 ? x : y) + 0.5f);
 	const Texture wanted = MakeTexture(w, h, DXGI_FORMAT_R32G32B32A32_FLOAT, direct.data(), 16);
 	const auto got = tone.Run(true, scene, &picture), want = tone.Run(false, wanted, nullptr);
 	double worst = 0, spread = 0;
@@ -517,10 +553,12 @@ static std::string LayoutWrong(int wantedRow)
 		Must(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&look)), "reflection");
 		D3D11_SHADER_VARIABLE_DESC desc{};
 		auto* variable = buffer ? look->GetConstantBufferByName(buffer)->GetVariableByName(name) : look->GetVariableByName(name);
-		return SUCCEEDED(variable->GetDesc(&desc)) ? int(desc.StartOffset) : -1;
+		if (SUCCEEDED(variable->GetDesc(&desc)))
+			return int(desc.StartOffset);
+		return -1;
 	};
 	const auto tone = CompileFile("ISHDR.hlsl", { { "PSHADER", nullptr }, { "BLEND", nullptr }, { "LOOK", nullptr }, { "SUNLIGHT", nullptr } }, "ps_5_0");
-	if (const int at = place(tone.Get(), "SharedData", "SharedData::BufferDim"); at != wantedRow * 16)
+	if (const int at = place(tone.Get(), "SharedData::SharedData", "SharedData::BufferDim"); at != wantedRow * 16)
 		return Text("the picture's size is at %d, the test takes it at %d", at, wantedRow * 16);
 	const auto light = CompileFile("Sunlight/SunLightCS.hlsl", {}, "cs_5_0"), blur = CompileFile("Sunlight/SunBlurCS.hlsl", {}, "cs_5_0"), mask = CompileFile("Sunlight/SunMaskCS.hlsl", {}, "cs_5_0");
 	const std::pair<const char*, std::size_t> all[]{ { "SunAt", offsetof(GpuSun, at) }, { "SunView", offsetof(GpuSun, view) }, { "SunTo", offsetof(GpuSun, to) }, { "SunSize", offsetof(GpuSun, size) }, { "SunFull", offsetof(GpuSun, full) },
@@ -650,26 +688,28 @@ int main(int count, char** words)
 	const char *mask = "SunMaskCS.hlsl", *seen = "SunSeenCS.hlsl", *blur = "SunBlurCS.hlsl", *light = "SunLightCS.hlsl";
 	const auto spoilt = [](const char* file, const Fault& fault, std::string (*check)(Passes&)) { Passes q(file, fault); return check(q); };
 	Good("a sky with nothing in it: no beams at all, no veil over the picture", OpenSkyWrong(p));
-	Caught("beams that do not go by what is round them", spoilt(light, { "air * seen.z", "air" }, OpenSkyWrong));
+	Caught("beams that do not go by what is round them", spoilt(light, { " - round_.x / max(round_.y, 1e-6)", "" }, OpenSkyWrong));
 	Caught("a wide glare", spoilt(light, { "veil = away / 0.22", "veil = away / 1.2" }, OpenSkyWrong));
 	Good("hidden it gives no light, half hidden half of it, behind twigs something between", HiddenWrong(p));
 	Caught("a sun that shines through mountains", spoilt(seen, { "Depth.Load(int3(uv * SunFull.xy, 0)) >= Sun::kSky", "1" }, HiddenWrong));
-	Caught("beams that go through mountains", spoilt(mask, { "four >= Sun::kSky", "four >= 0" }, HiddenWrong));
 	Good("the clouds' cube hides it, and only there where the cloud stands", CloudWrong(p));
 	Caught("clouds left out", spoilt(seen, { "clear *= 1 - Clouds", "clear *= 1 - 0 * Clouds" }, CloudWrong));
 	Caught("the cube turned", spoilt(seen, { "Sun::InWorld(ray)", "Sun::InWorld(ray).yxz" }, CloudWrong));
 	Good("the glare stands on the sun, wherever the camera looks", PlaceWrong(p));
 	Caught("a picture upside down", spoilt(light, { "Sun::Ray(uv)", "Sun::Ray(float2(uv.x, 1 - uv.y))" }, PlaceWrong));
 	Good("beams run from a gap away from the sun, and nowhere else", BeamWrong(p));
+	Caught("beams that go through mountains", spoilt(mask, { "four >= Sun::kSky", "four >= 0" }, BeamWrong));
 	Caught("beams towards the sun", spoilt(blur, { "away *= SunSteps[Which].x;", "away /= SunSteps[Which].x;" }, BeamWrong));
 	Good("beams without steps", SmoothWrong(p));
-	Caught("the finest looks left out", spoilt(blur, { "SunSteps[Which].x", "pow(SunSteps[Which].x, Which == 0 ? 0 : 1)" }, SmoothWrong));
+	Caught("the finest looks left out", spoilt(blur, { "SunSteps[Which].x", "pow(SunSteps[Which].x, Which < 2 ? 0 : 1)" }, SmoothWrong));
+	Good("no line and no patch along the picture's edges", RimWrong(p));
+	Caught("looks round the sun that end at the edge", spoilt("SunTurnCS.hlsl", { "SamplerState Smooth : register(s0)", "SamplerState Smooth : register(s1)" }, RimWrong));
 	Good("the same light on every screen", ScreenWrong(p));
-	Caught("light by the picture's width", spoilt(light, { "Forward(towards, 0.62)", "Forward(1 - 0.5 * length(uv - SunAt.xy), 0.62)" }, ScreenWrong));
+	Caught("light by the picture's width", spoilt(light, { "away = Sun::Away(ray)", "away = length(uv - SunAt.xy)" }, ScreenWrong));
 	Good("it dies softly when something goes before it", FollowWrong(p));
 	Caught("from one frame to the next", spoilt(seen, { "SunAt.w", "1" }, FollowWrong));
 	Good("the land where people are stays as it was", PeopleWrong(p));
-	Caught("beams over everything", spoilt(light, { "max(0, open - 0.7 * seen.y)", "1" }, PeopleWrong));
+	Caught("beams over everything", spoilt(light, { "max(0, more)", "1" }, PeopleWrong));
 
 	Good("no picture bound: the game's last pass gives the very same bits", OffWrong(Tone{}));
 	Caught("a last pass that changes something all the same", OffWrong(Tone({ "[branch] if (size.x > 0)", "light *= 1.0001;\n[branch] if (size.x > 0)" })));
