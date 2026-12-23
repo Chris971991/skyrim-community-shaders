@@ -35,6 +35,7 @@ namespace DovakarnLook
 	{
 		float curve = 1;       // the day grade: a soft top, fuller colours
 		float night = 1;       // moonlit things blue
+		float moon = 1.5f;     // how strong the moon's light is on everything, 1 as the game has it; what lies in its shadow stays as dark
 		float land = 1;        // less sun on everything under a sky that stays as bright
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
@@ -296,14 +297,16 @@ namespace DovakarnLook
 	 *
 	 * The game lights both so that a meadow is as bright as the clouds over it. This is a share of the game's own two lights (the shaders know
 	 * nothing of it), so water, smoke, people and shadows follow by themselves. By day only the sun is taken down: what stands against the
-	 * light keeps all of the sky's and a wall beside a torch all of the torch's. The moon's light stays; under rain clouds there is little to do.
+	 * light keeps all of the sky's and a wall beside a torch all of the torch's. Under rain clouds there is little to do. The moon's light goes the
+	 * other way: what it falls on stands out from the dark round it, and the dark stays dark.
 	 */
 	inline LandLight Land(const Moment& m, const Tuning& t)
 	{
 		if (!m.grade)
 			return {};
 		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
-		return { 1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low), 1 - much * (0.10f * low + 0.15f * m.hour.night) };
+		return { (1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low)) * Mix(1, std::clamp(t.moon, 0.0f, 3.0f), m.hour.night),
+			1 - much * (0.10f * low + 0.15f * m.hour.night) };
 	}
 
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */

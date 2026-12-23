@@ -542,12 +542,12 @@ static void Lights(const std::vector<Case>& cases)
 	bool sun = true, moon = true;
 	for (const auto& [name, m] : cases) {
 		const auto left = Land(m, {});
-		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, left.sun, left.sky });
-		sun &= left.sun <= 1 && (m.hour.day < 1 || left.sky >= left.sun);
+		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, m.hour.night > 0 ? 0 : left.sun, left.sky });
+		sun &= (m.hour.night > 0 || left.sun <= 1) && (m.hour.day < 1 || left.sky >= left.sun);
 		if (m.hour.night == 1)
-			moon &= left.sun == 1;
+			moon &= left.sun == Tuning{}.moon;
 		Tuning off;
-		off.land = 0;
+		off.land = 0, off.moon = 1;
 		const auto none = Land(m, off);
 		if (none.sun != 1 || none.sky != 1)
 			least = -1;
@@ -559,8 +559,8 @@ static void Lights(const std::vector<Case>& cases)
 		step = std::max({ step, std::abs(a.sun - b.sun), std::abs(a.sky - b.sky) });
 	}
 	const auto indoors = Land(Moment{}, {});
-	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
-	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's stays");
+	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0 with Moon=1 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
+	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's light is what Moon says");
 	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
@@ -647,11 +647,18 @@ static std::string DayFireWrong(const std::vector<Case>& cases, const LampRule& 
 	return "";
 }
 
-static std::string NightWrong(const Fault& fault = {})
+static std::string NightWrong(const Fault& fault = {}, bool talk = false)
 {
-	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky, black
-	constexpr float kSeen[][3]{ { 0.18f, 0.17f, 0.11f }, { 0.10f, 0.10f, 0.12f }, { 0.30f, 0.33f, 0.42f }, { 0.80f, 0.52f, 0.20f }, { 0.30f, 0.17f, 0.08f }, { 0.9f, 0.92f, 1.0f }, { 0.04f, 0.13f, 0.27f }, { 0, 0, 0 } };
-	std::string source = "#include \"Look/Look.hlsli\"\nTexture2D<float4> Seen : register(t0); float4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { return float4(Look::Night(Seen[uint2(p.xy)].xyz), 1); }";
+	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky,
+	// black, the far windows of Dragonsreach and of Whiterun's houses, a dark wall
+	constexpr float kSeen[][3]{ { 0.18f, 0.17f, 0.11f }, { 0.10f, 0.10f, 0.12f }, { 0.30f, 0.33f, 0.42f }, { 0.80f, 0.52f, 0.20f }, { 0.30f, 0.17f, 0.08f }, { 0.9f, 0.92f, 1.0f }, { 0.04f, 0.13f, 0.27f }, { 0, 0, 0 },
+		{ 81 / 255.0f, 68 / 255.0f, 54 / 255.0f }, { 76 / 255.0f, 65 / 255.0f, 47 / 255.0f }, { 14 / 255.0f, 13 / 255.0f, 21 / 255.0f } };
+	constexpr UINT kFirst = static_cast<UINT>(std::size(kSeen)), w = 256;
+	// Rows of what a lamp lights fading into what the moon lights, left to right, each darker than the one before: stone, planks, shingles, bark, a clay roof
+	constexpr Rgb kThings[]{ { 0.35f, 0.35f, 0.36f }, { 0.67f, 0.59f, 0.49f }, { 0.42f, 0.33f, 0.28f }, { 0.30f, 0.22f, 0.17f }, { 0.45f, 0.26f, 0.20f } }, kLamp{ 1, 0.56f, 0.15f }, kMoon{ 0.55f, 0.65f, 1.0f };
+	constexpr float kBright[]{ 1.0f, 0.6f, 0.35f, 0.15f };
+	constexpr UINT kRows = static_cast<UINT>(std::size(kThings) * std::size(kBright));
+	std::string source = "#include \"Look/Look.hlsli\"\nTexture2D<float4> Seen : register(t0); float4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { float4 seen = Seen[uint2(p.xy)]; return float4(Look::Night(seen.xyz, seen.w), 1); }";
 	if (!fault.first.empty())
 		Include::fault = fault;
 	const auto code = CompileBlob(source, "night", {}, "ps_5_0");
@@ -659,31 +666,75 @@ static std::string NightWrong(const Fault& fault = {})
 	ComPtr<ID3D11PixelShader> shader;
 	Must(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), "night");
 	std::vector<float> dots;
-	for (const auto& c : kSeen)
-		dots.insert(dots.end(), { c[0], c[1], c[2], 1 });
-	const Texture seen = MakeTexture(8, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, dots.data(), 16);
+	for (UINT x = 0; x < w; ++x)
+		for (int c = 0; c < 4; ++c)
+			dots.push_back(c == 3 ? 0.99f : x < kFirst ? kSeen[x][c] : 0);
+	for (const Rgb& thing : kThings)
+		for (const float bright : kBright)
+			for (UINT x = 0; x < w; ++x) {
+				const Rgb light = Mix(kLamp, kMoon, x / (w - 1.0f));
+				for (int c = 0; c < 3; ++c)
+					dots.push_back(thing[c] * light[c] * bright);
+				dots.push_back(0.99f);
+			}
+	// The last row: the violet of a spell near by, and the sky's own violet, straw and grey at depth 1
+	constexpr float kOwn[][4]{ { 0.5f, 0.15f, 0.7f, 0.98f }, { 0.25f, 0.07f, 0.4f, 0.98f }, { 0.24f, 0.16f, 0.3f, 1 }, { 0.2f, 0.14f, 0.2f, 1 } };
+	for (UINT x = 0; x < w; ++x)
+		for (int c = 0; c < 4; ++c)
+			dots.push_back(x < 4 ? kOwn[x][c] : 0);
+	const Texture seen = MakeTexture(w, kRows + 2, DXGI_FORMAT_R32G32B32A32_FLOAT, dots.data(), 16);
 	const auto run = [&](float amount) {
 		GpuLook look;
 		look.airColour[3] = amount;
 		const auto b13 = Constants(&look, sizeof(look));
-		return ReadBack(Draw(shader.Get(), 8, 1, { { 0, &seen } }, { { 13, b13.Get() } }));
+		return ReadBack(Draw(shader.Get(), w, kRows + 2, { { 0, &seen } }, { { 13, b13.Get() } }));
 	};
-	const auto off = run(0), on = run(1);
-	const auto light = [](const std::vector<float>& p, int i) { return Light({ p[i * 4], p[i * 4 + 1], p[i * 4 + 2] }); };
-	std::printf("     olive grass by moonlight %.2f %.2f %.2f, snow %.2f %.2f %.2f, a wall by a fire %.2f %.2f %.2f\n", on[0], on[1], on[2], on[8], on[9], on[10], on[16], on[17], on[18]);
-	for (int i = 0; i < 8; ++i) {
+	const auto off = run(0), on = run(1), half = run(0.5f);
+	const auto light = [](const std::vector<float>& p, UINT i) { return Light({ p[i * 4], p[i * 4 + 1], p[i * 4 + 2] }); };
+	if (talk)
+		std::printf("     olive grass by moonlight %.2f %.2f %.2f, snow %.2f %.2f %.2f, a wall by a fire %.2f %.2f %.2f\n", on[0], on[1], on[2], on[8], on[9], on[10], on[16], on[17], on[18]);
+	for (UINT i = 0; i < w * (kRows + 2); ++i) {
 		for (int c = 0; c < 3; ++c)
-			if (std::abs(off[i * 4 + c] - kSeen[i][c]) > 1e-6f)
+			if (std::abs(off[i * 4 + c] - dots[i * 4 + c]) > 1e-6f)
 				return "off is not off";
 		if (!(std::abs(light(on, i) - light(off, i)) <= 0.03f * light(off, i) + 1e-6f))
-			return Text("dot %.0f is not as bright as it was", float(i));
+			return Text("dot %u of row %u is not as bright as it was", i % w, i / w);
 	}
-	if (!(on[2] > on[0] * 1.3f && on[6] > on[4] * 1.6f && on[10] > on[8] * 1.6f))
-		return "grass, rock and snow are not blue";
-	for (int i : { 3, 4, 5, 6, 7 })
+	if (!(on[2] > on[0] * 1.3f && on[6] > on[4] * 1.6f && on[10] > on[8] * 1.6f && on[10 * 4 + 2] > on[10 * 4] * 2))
+		return "grass, rock, snow and a dark wall are not blue";
+	for (UINT i : { 3, 4, 5, 6, 7, 8, 9 })
 		for (int c = 0; c < 3; ++c)
-			if (std::abs(on[i * 4 + c] - kSeen[i][c]) > 0.02f)
-				return Text("dot %.0f, a light or blue already, changed", float(i));
+			if (std::abs(on[i * 4 + c] - dots[i * 4 + c]) > (i >= 8 ? 0.002f : 0.02f))
+				return Text("dot %u, a light or blue already, changed", i);
+	float violet = 0, was = 0, jump = 0, blue = 0;
+	for (UINT row = 1; row <= kRows; ++row)
+		for (UINT x = 0; x < w; ++x) {
+			const float *a = &dots[(row * w + x) * 4], *p = &on[(row * w + x) * 4], *h = &half[(row * w + x) * 4];
+			const float most = std::max({ p[0], p[1], p[2] });
+			if (most > 0.45f)
+				continue;
+			was = std::max(was, (std::min(a[0], a[2]) - a[1]) / most), violet = std::max({ violet, (std::min(p[0], p[2]) - p[1]) / most, (std::min(h[0], h[2]) - h[1]) / most });
+			for (int c = 0; c < 3; ++c)
+				jump = std::max(jump, x ? std::abs(p[c] - p[c - 4]) * 255 : 0);
+			if (x == w - 1 && row > kRows - std::size(kBright))
+				blue = std::max(blue, p[2] / p[0]);
+			// All lamp and no moon: not a dot is touched
+			if (x == 0 && std::abs(p[0] - a[0]) + std::abs(p[1] - a[1]) + std::abs(p[2] - a[2]) > 1e-4f)
+				return Text("what only a lamp lights changed in row %u", row);
+		}
+	if (talk)
+		std::printf("     lamplight fading into moonlight on stone and wood: green lies at most %.0f%% below red and blue (before %.0f%%), %.1f steps of 255 from one dot to the next, blue %.1f times red on the clay roof\n", violet * 100, was * 100, jump, blue);
+	if (violet > 0.02f)
+		return Text("wood goes violet: green %.0f%% under red and blue", violet * 100);
+	if (jump > 4)
+		return Text("a step of %.1f where lamplight fades into moonlight", jump);
+	if (blue > 1.6f)
+		return Text("a clay roof as blue as stone: %.1f times red", blue);
+	const float* own = &on[std::size_t(kRows + 1) * w * 4];
+	for (int i = 0; i < 4; ++i)
+		for (int c = 0; c < 3; ++c)
+			if (std::abs(own[i * 4 + c] - kOwn[i][c]) > 0.02f)
+				return Text(i < 2 ? "a spell's violet %.0f changed" : "the sky's violet %.0f changed", float(i));
 	return "";
 }
 
@@ -1314,8 +1365,13 @@ int main(int count, char** words)
 	caught("a grade without its switch", ToneWrong({ "if (LookGrade.x > 0 && !isHDR)", "if (!isHDR)" }));
 	caught("a torch's light taken down", ToneWrong({ "return min(light, LookGrade.z) + width", "return light * 0.9 * min(1, LookGrade.z / light) + width" }));
 	caught("a hard top", ToneWrong({ "outputColor = Look::Grade(outputColor);", "outputColor = 1.4 * Look::Grade(outputColor);" }));
-	good("night: grass, rock and snow blue and as bright as before; windows, fires, stars and the blue sky as they were", NightWrong());
-	caught("a wall by a fire gone blue", NightWrong({ "dim * (1 - flame) * (1 - blue)", "dim * (1 - blue)" }));
+	good("night: grass, rock and snow blue and as bright as before, wood grey and never violet; windows near and far, fires, stars, spells and the sky as they were", NightWrong({}, true));
+	caught("lamplight gone blue", NightWrong({ "* (1 - lamp) *", "*" }));
+	caught("far windows white as they were", NightWrong({ "(1 - smoothstep(0.9, 0.97, c.y / c.x))", "(1 - smoothstep(0.76, 0.9, c.y / c.x))" }));
+	caught("violet wood as it was", NightWrong({ "seen.y += max(0", "seen.y += 0 * max(0" }));
+	caught("wood as blue as stone", NightWrong({ "lerp(1, 0.35 * land, brown)", "1" }));
+	caught("a spell and the night sky gone grey", NightWrong({ "depth < 1 ? smoothstep(0.4, 0.65, c.y / min(c.x, c.z)) : 0", "1" }));
+	caught("the sky taken for land", NightWrong({ "depth < 1 ?", "true ?" }));
 	good("fire: planks, walls and faces by a brazier are orange when bright, a flame's body too, its heart burns white; snow, cloth, blood, cream light and every weather's sky to the bit as before; nothing in a low sun", FireWrong(real.empty() ? cases : real, {}, true));
 	caught("snow and a cream lamp made deeper too", FireWrong(few, { "smoothstep(0.64, 0.82, green)", "0" }));
 	caught("an evening sky gone orange", FireWrong(few, { "lerp(max(near, burns), near * smoothstep(1.5, 2.2, red), LookFire.w)", "1" }));
