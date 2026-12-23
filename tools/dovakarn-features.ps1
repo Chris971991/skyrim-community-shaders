@@ -19,12 +19,13 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # distance fade, DOVAKARN_CHANGES.txt), and its shaders must match this DLL's constant buffer.
 # Hair Specular (2026-12-19): the one released add-on that changes the picture and was not served; the Nexus 1.8.3
 # Lighting.hlsl already carries its CS_HAIR code, so only its INI, Hair.hlsli and TangentShift.dds are needed.
-# Upscaling: its FSR 3.1 upscaler is built into the plugin (MIT, AMD FidelityFX SDK); only its INI and shaders are served.
-# Never its Streamline folder (NVIDIA's DLSS and Reflex: their licences are the server owner's to accept first; with that
-# folder added later, the same plugin uses DLSS on RTX cards by itself) or its FidelityFX folder (FSR frame generation
-# through a D3D12 swap chain: not offered, measured to halve the real frame rate on a main-thread bound PC).
+# Upscaling: its FSR 3.1 upscaler is built into the plugin (MIT, AMD FidelityFX SDK). NVIDIA's DLSS is served too since
+# 2026-12-23: the four files it needs and their two licences, unchanged, from its Streamline folder. Not from there: NVIDIA
+# Reflex and PCL (sl.reflex.dll, sl.pcl.dll, a licence of its own); without them the plugin asks for DLSS alone. Never its
+# FidelityFX folder (FSR frame generation through a D3D12 swap chain: not offered, measured to halve the real frame rate on
+# a main-thread bound PC).
 $features = @('Wetness Effects', 'Skylighting', 'Terrain Blending', 'Terrain Variation', 'Screen Space GI', 'Screen-Space Shadows', 'Hair Specular', 'Upscaling', 'Wind', 'Look')
-$skip = @('Upscaling\Streamline\', 'Upscaling\FidelityFX\')
+$skip = @('Upscaling\FidelityFX\', 'Upscaling\Streamline\sl.reflex.dll', 'Upscaling\Streamline\sl.pcl.dll', 'Upscaling\Streamline\reflex.license.txt')
 foreach ($f in $features) {
   $src = Join-Path $root "features\$f\Shaders"
   if (-not (Test-Path $src)) { throw "$f has no Shaders folder at $src" }

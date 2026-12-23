@@ -12,14 +12,14 @@ feature files are the official ones, except Screen-Space Shadows' shaders (its d
 4. Output: `build/Dovakarn/Release/CommunityShaders.dll` (+ `.pdb`).
 
 Switches for each change: `Data/SKSE/Plugins/CommunityShaders_Dovakarn.ini`, see `src/DovakarnPerf.h` ([Perf]) and
-`src/DovakarnUpscale.h` ([Upscale], dynamic resolution).
+`src/DovakarnUpscale.h` ([Upscale], dynamic resolution, when DLSS waits) and `src/Dovakarn/CardWatchGame.h` ([Card], a reset graphics card).
 
 ## Feature files Dovakarn serves (2026-10-24)
 
 Besides the DLL, Dovakarn's server hands its players seven features from this fork's `features` folder, at the same
 commit as the DLL, so the shaders always match the plugin that compiles them: Wetness Effects, Skylighting, Terrain
-Blending, Terrain Variation, Screen Space GI and Upscaling (2026-12-19; FSR only, without the Streamline and FidelityFX
-DLL folders) unchanged, and Screen-Space Shadows with Dovakarn's distance fade
+Blending, Terrain Variation, Screen Space GI and Upscaling (2026-12-19; since 2026-12-23 with NVIDIA's DLSS files, without
+Reflex's and without the FidelityFX folder) unchanged, and Screen-Space Shadows with Dovakarn's distance fade
 (2026-10-25, DOVAKARN_CHANGES.txt; its constant buffer must match this DLL's). `powershell -File tools\dovakarn-features.ps1 -Out <folder>`
 copies each one's `Shaders\Features\<Name>.ini` and shader folder into `<folder>\Shaders`; Dovakarn copies them into
 its server's player-settings folder. Not served: Terrain Helper (needs its own plugin, TerrainHelper.esp) and

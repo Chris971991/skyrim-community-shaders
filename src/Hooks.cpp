@@ -5,6 +5,8 @@
 
 #include "Feature.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/CardWatch.h"
+#include "Dovakarn/CardWatchGame.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -339,6 +341,7 @@ struct IDXGISwapChain_Present
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
 		DovakarnShadows::Groups::PresentStart();  // Dovakarn: [Perf] ShadowStats, one branch when off
+		DovakarnCard::Mark(DovakarnCard::Part::Interface);
 		globals::state->Reset();
 
 		HRESULT retval = globals::features::hdrDisplay.HandleSwapChainPresent(
@@ -353,6 +356,8 @@ struct IDXGISwapChain_Present
 
 		TracyD3D11Collect(globals::state->tracyCtx);
 		DovakarnShadows::Groups::PresentDone();
+		DovakarnCard::NoteScene();
+		DovakarnCard::Presented(retval);  // Dovakarn: Windows reset the graphics card: say so and end, never stand still for ever
 
 		return retval;
 	}
@@ -551,6 +556,7 @@ namespace Hooks
 			stl::detour_vfunc<23, ID3D11Device_CreateSamplerState>(globals::d3d::device);
 
 			globals::InstallD3DHooks(globals::d3d::context);
+			DovakarnCard::WatchGame();
 
 			globals::menu->Init();
 		}

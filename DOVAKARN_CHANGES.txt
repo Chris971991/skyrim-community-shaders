@@ -446,3 +446,28 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 - FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
   shader on Windows' software card, and plants 17 faults that it has to find.
+
+DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
+it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.
+- A picture never starts with the place before in it: DLSS and FSR both keep a history of the last frames, and were never told when to
+  drop it. Now they are, on the first picture after a loading screen or the main menu, and whenever the camera is suddenly more than 1,000
+  units from where it was a frame ago (a teleport, the camera of a scene). src/Features/Upscaling.cpp, TakeHistoryReset; the reset
+  flags of src/Features/Upscaling/Streamline.cpp and FidelityFX.cpp. (Upstream had a flag for it that nothing set or read.)
+- Reflex and PCL are asked for only where their files are (src/Features/Upscaling/Streamline.cpp): Dovakarn serves DLSS alone, and
+  asking for what is not there filled the log with warnings.
+- DovakarnUpscaleOverride (src/DovakarnUpscale.h), the switch of the measuring tools, knows DLSS: 5 Quality, 6 Balanced, 7 full size
+  (DLAA), and 8 for FSR at full size.
+- tools/dovakarn-features.ps1 copies the DLSS files and their licences, and leaves Reflex, PCL and frame generation out.
+- DLSS waits for the game to settle (src/Dovakarn/Settle.h, src/DovakarnUpscale.h): twice on 2026-12-23 Windows reset the graphics card in a
+  game that had DLSS on when it first arrived in the world, two to three seconds after the arrival. What stopped the card is not known. In the
+  main menu, in a loading screen and until the game has settled after one (5 seconds, the last 2 without a hitch, 30 at the most) the picture
+  is drawn at full size with Skyrim's own smoothing, and DLSS is made anew after it. INI [Upscale] Settle=1 (0: as before, and no history
+  is dropped either; 2: FSR waits too), SettleSeconds=5.
+- What DLSS or FSR holds is given back when it is switched off after a start at full size (upstream #2873), and DLSS is not asked for a
+  picture under 16 dots, which a minimised window is (upstream #3370). src/Features/Upscaling.cpp, src/Features/Upscaling/Streamline.cpp.
+- The card watch (src/Dovakarn/CardWatch.h, CardWatchGame.h): when Windows resets the graphics card, for any reason, Skyrim stands still for
+  ever, because its wait for the card (id 77271) never looks at a failed answer. Now the log gets Windows' reason, the part of the frame the
+  card did not finish and what was drawn, a freeze report for the launcher is written, one Windows message says it, and the game ends. It is
+  told by Windows, by Present's answer and by that wait; nothing happens while the card answers. INI [Card] Message=1, Marks=1.
+  DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
+- tools/dovakarn-tests/settle.cpp and card-watch.cpp try both without the game (the second on Windows' software card, really taken away).
