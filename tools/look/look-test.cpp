@@ -579,6 +579,66 @@ static std::string CloudsWrong(const Fault& fault = {})
 	return wrong;
 }
 
+static std::string ClosedWrong(const std::vector<Case>& cases, const Fault& fault = {})
+{
+	// The sky's dome and a layer of clouds, dark as in a storm, from the horizon at the left to straight above at the right; every sky of the list
+	const float middle = 31.5f / 255;  // of the game's tile: neither half a step up nor half a step down
+	const Texture white = Flat(1, 1, 1, 1), tile = Flat(middle, middle, middle, 1);
+	constexpr UINT w = 128;
+	const Rgb own{ 0.15f, 0.16f, 0.18f };
+	std::string wrong;
+	int open = 0, shut = 0;
+	for (const bool clouds : { false, true }) {
+		std::vector<D3D_SHADER_MACRO> defines{ { clouds ? "CLOUDS" : "DITHER", nullptr } };
+		if (clouds)
+			defines.push_back({ "TEX", nullptr });
+		const auto before = Before("Sky.hlsl", defines, "o.Position = clip; o.Color = float4(0.15, 0.16, 0.18, 1); o.WorldPosition = float4(0, 1000 * (1 - at.x), 1000 * at.x, 1);");
+		defines.push_back({ "LOOK", nullptr });
+		const auto ours = Pixel("Sky.hlsl", defines, fault);
+		for (const auto& [name, m] : cases) {
+			const GpuLook look = Fill(m, {});
+			GpuLook without = look;
+			without.airShape[2] = 0;
+			const auto run = [&](const GpuLook& with) {
+				float frame[45][4]{};
+				frame[42][0] = 1;
+				for (int i = 0; i < 4; ++i)
+					frame[43][i] = frame[44][i] = 1;
+				const float zeros[256][4]{};
+				const auto b12 = Constants(frame, sizeof(frame)), none = Constants(zeros, sizeof(zeros)), b13 = Constants(&with, sizeof(with));
+				return ReadBack(Draw(ours.Get(), w, 1, { { 0, &white }, { 1, &white }, { 2, &tile } }, { { 2, none.Get() }, { 5, none.Get() }, { 6, none.Get() }, { 11, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } }, before.Get()));
+			};
+			const auto was = run(without), is = run(look);
+			const float hides = m.fog.Hidden(60000);
+			float apart = 0;
+			for (std::size_t i = 0; i < is.size(); ++i)
+				apart = std::isfinite(is[i]) ? std::max(apart, std::abs(is[i] - was[i]) * 255) : 1e9f;
+			if (hides <= 0.8f) {
+				++open;
+				if (apart != 0)
+					wrong = name + ": the sky of an open weather changed" + Text(" by %.1f", apart);
+				continue;
+			}
+			if (hides < 0.99f)
+				continue;
+			++shut;
+			// Twenty degrees up, where the highest peaks end, sky and fogged land are one; straight above it is still that weather's own sky, unless
+			// its fog closes within a few steps (some of the invented ones)
+			const std::size_t low = std::size_t(w * 0.266f) * 4, top = std::size_t(w - 1) * 4;
+			const float peak = m.fog.Hidden(14500);
+			for (int i = 0; i < 3; ++i) {
+				const float land = m.fog.Colour(1)[i] / 1.2f;
+				if (peak > 0.95f && std::abs(is[low + i] - land) > 0.2f * std::abs(own[i] - land) + 0.016f)
+					wrong = name + Text(": fogged land stands %.0f steps off the sky", std::abs(is[low + i] - land) * 255);
+				if (m.fog.Hidden(3000) < 0.75f && std::abs(is[top + i] - was[top + i]) > 0.8f * std::abs(m.fog.Colour(m.fog.Hidden(3000))[i] / 1.2f - was[top + i]) + 0.004f)
+					wrong = name + ": no sky left above";
+			}
+		}
+	}
+	std::printf("     %d skies one can see through, %d that hide everything (each as dome and as clouds)\n", open / 2, shut / 2);
+	return shut && open ? wrong : "no such weather in the list";
+}
+
 static std::string MistWrong(const Fault& fault = {})
 {
 	// A grey sheet of the kind that hangs round mountains, from 2,000 units away at the left to 130,000 at the right, a tenth of that up, on a clear noon
@@ -688,8 +748,13 @@ static std::string GrassWrong(const Fault& fault = {})
 			return "off is not off";
 	if (!(at(b, 4, 30, 0) < 0.65f * at(b, 4, 1, 0)))
 		return "no shade at the foot";
-	if (!(at(b, 4, 1, 0) > 0.75f * at(a, 4, 1, 0)))
+	if (!(at(b, 4, 1, 0) > 0.85f * at(a, 4, 1, 0)))
 		return "the straw itself went dark";
+	for (int x : { 4, 28 })
+		for (int y : { 1, 16, 30 })
+			for (int c : { 1, 2 })
+				if (std::abs(at(b, x, y, c) / at(b, x, y, 0) - at(a, x, y, c) / at(a, x, y, 0)) > 0.02f)
+					return "the grass has another hue";
 	if (!(at(b, 28, 1, 0) < 0.8f * at(a, 28, 1, 0)))
 		return "the plumes are as white as before";
 	return "";
@@ -861,10 +926,14 @@ int main(int count, char** words)
 	good("our own clouds are lit from the sun's side; anybody else's to the bit as before, and ours too with Clouds=0", CloudsWrong());
 	caught("every cloud taken for ours", CloudsWrong({ "return size.x == size.y * 2 && size.y >= 512;", "return true;" }));
 	caught("the sun taken from the wrong side", CloudsWrong({ "float3(ray.y, -ray.x, 0)", "float3(-ray.y, ray.x, 0)" }));
+	good("in a fog that hides every mountain the foot of the sky goes with them; in any other weather the sky is as it was", ClosedWrong(cases));
+	caught("a veil over every sky", ClosedWrong(cases, { "smoothstep(0.8, 1, GameFog(60000))", "1.0" }));
+	caught("mountains cut out of a storm's sky", ClosedWrong(cases, { "smoothstep(0.8, 1, GameFog(60000))", "0.0" }));
 	good("the mist round far mountains: nothing new inside 12,000 units, lighter and less blue beyond, hides as much as before, off is off", MistWrong());
 	caught("mist changed up close", MistWrong({ "if (!AirIsOn() || beyond <= 0)", "if (!AirIsOn())" }));
 	caught("mist with all of the haze", MistWrong({ "GameFog(range), LookMist.y)", "GameFog(range), 3)" }));
-	good("grass: shade at its foot, plumes straw and not paper, off is today's", GrassWrong());
+	good("grass: shade at its foot, calm plumes, the hue it had, off is today's", GrassWrong());
+	caught("orange grass", GrassWrong({ "lit *= Straw(blade);", "lit *= Straw(blade) * float3(1, 0.85, 0.6);" }));
 	caught("shade that is not there", GrassWrong({ "diffuseColor = Look::Grass(diffuseColor * shade, albedo);", "diffuseColor = Look::Grass(diffuseColor, albedo);" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());
 	caught("near leaves lit twice", LeafWrong({ "smoothstep(7000, 12000, length(fromCamera))", "1" }));

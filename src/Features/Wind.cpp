@@ -9,6 +9,7 @@
 #include "Buffer.h"
 #include "Dovakarn/ClothWindFsmp.h"
 #include "DovakarnShadows.h"
+#include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -141,6 +142,7 @@ void Wind::PollSwitches()
 		if (HasShaderDefine(type))
 			globals::shaderCache->Clear(type);
 	}
+	globals::features::screenSpaceGI.ForgetWhileCompiling();
 }
 
 // Must cover every permutation whose code changes with WIND: all of the grass, and leaves (TREE_ANIM) of the lit and the

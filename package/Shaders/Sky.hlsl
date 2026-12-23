@@ -263,6 +263,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	psout.Color.xyz *= 1.0 + noiseGrad;
 #				if defined(LOOK)
+	psout.Color.xyz = Look::Closed(psout.Color.xyz, input.WorldPosition.xyz);
 	psout.Color.xyz += Look::Dither(lookTile) * LookParts.z;
 #				endif
 	psout.Color.w = input.Color.w;
@@ -295,7 +296,7 @@ PS_OUTPUT main(PS_INPUT input)
 #				else
 	float3 lookCloud = LookClouds::Paint(psout.Color.xyz, TexBaseSampler, SampBaseSampler, input.TexCoord0.xy, normalize(input.WorldPosition.xyz), input.Color.xyz);
 #				endif
-	psout.Color.xyz = lerp(psout.Color.xyz, lookCloud, LookGlow.w);
+	psout.Color.xyz = Look::Closed(lerp(psout.Color.xyz, lookCloud, LookGlow.w), input.WorldPosition.xyz);
 #			endif
 
 #			if defined(CLOUDS) && defined(EFFECTS11)
