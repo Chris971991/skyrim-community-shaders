@@ -10,7 +10,7 @@
 //   Moon        how strong the moon's light is, 1 as the game has it: only what it falls on, its shadows stay as dark
 //   Shade       shade at noon near by is dim, never black: what sees no sky gets 0.15 of the sky's light where Skylighting left 0.04 to 0.1, and what
 //               the game's curve pushes to nothing gets up to twice its light back; nothing brighter than a fifth of white, nothing far, nothing with a low sun
-//   FogLight    under a white fog the sky's light is up to twice as strong, as it comes from everywhere; storms and dark fogs stay
+//   FogLight    under a white fog the sky's light is as strong as the fog is bright (up to three times), as it comes from everywhere; storms and dark fogs stay
 //   Land        a third less of a bright day's sun on everything under the sky, so that the sky is the brightest thing. Shade keeps the sky's
 //               light and lamps, torches and fires keep all of theirs
 //   Air         past 12,000 units (where the server stops showing players to each other) our own haze: real distance, blue first,

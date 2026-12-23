@@ -1,7 +1,7 @@
 # Dovakarn: tests of the far shade without the game, on a small made-up world whose answers can be worked out by hand: a plain, a
 # round mountain, a round pit, a bridge over a trench and a wood. Every test is also run with a planted fault, which it must catch.
 #   python tools/farshade/test.py            (about 2 minutes, one graphics card, no window)
-import difflib, pathlib, sys, tempfile
+import difflib, pathlib, re, sys, tempfile
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -87,6 +87,7 @@ class Bench:
 
     def composite(self, reach):
         self.gpu.numbers(sun=far.sun_at(10, 'south'), camera=MOUNTAIN, sky=2.0); text = self.gpu.run('composite', 512, 512, reach, 'DYNAMIC_CUBEMAPS,SKYLIGHTING')
+        self.moved = [int(v) for v in re.findall(r'(\d+) dots within 9,000 units change, (\d+) past', text)[0]]
         word = text[text.index('dots that differ'):]; return float(word.split('differ: ')[1].split('%')[0]), int(word.split('nothing: ')[1].split(',')[0]), word.strip()
 
     def near_picture_is_untouched(self):
@@ -94,6 +95,9 @@ class Bench:
 
     def far_picture_is_shaded(self):
         other, wrong, note = self.composite(20000); return other > 50 and wrong == 0, note
+
+    def noon_shade_stays_near(self):           # Skylighting's least light is raised by day for gates and walls near by; a far mountain keeps its picture
+        self.composite(20000); near, away = self.moved; return near > 100 and away == 0, f'{near} dots within 9,000 units change, {away} past 14,000'
 
 
 FAULTS = [('mountain_throws_its_shadow', 'FarShadowCS.hlsl', 'Growth = 1.042', 'Growth = 1.6'),
@@ -104,6 +108,7 @@ FAULTS = [('mountain_throws_its_shadow', 'FarShadowCS.hlsl', 'Growth = 1.042', '
           ('open_ground_keeps_its_sky', 'FarShade.hlsli', 'OpenGround = 0.9;', 'OpenGround = 1.0;'),
           ('wood_is_dark_at_its_foot', 'FarShadowCS.hlsl', 'LeavesInTheWay = 1.7', 'LeavesInTheWay = 0.1'),
           ('near_picture_is_untouched', 'FarCompositeCS.hlsl', 'float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);', 'float farAway = 1.0;'),
+          ('noon_shade_stays_near', 'FarCompositeCS.hlsl', 'smoothstep(9000.0, 14000.0, length(positionWS.xyz))', '0.0'),
           ('far_picture_is_shaded', 'FarCompositeCS.hlsl', 'float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);', 'float farAway = 0.0;')]
 
 # The only lines of the official composite ours does not have as they are. More of them: the official file has changed, carry it over.

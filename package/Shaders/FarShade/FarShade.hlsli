@@ -18,7 +18,7 @@ namespace FarShade
 		float WoodStrength; // [Look] FarWoods
 		float HeightMip;
 		float OpenLift;     // [Look] FarOpen
-		float farShadePad;
+		float Darkest;      // what a place far off keeps that sees no sky: Skylighting's own number as it was set. Near by it is more at noon (Look.h, Shade)
 	};
 
 	Texture2D<unorm float> FarHeight : register(t20);

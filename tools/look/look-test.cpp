@@ -546,7 +546,7 @@ static void Lights(const std::vector<Case>& cases)
 		// The light of a white fog is a rule of its own
 		const float fog = FogLight(m, {});
 		left.sky /= fog;
-		others &= fog >= 1 && fog <= 2 && (m.hour.night < 1 || fog == 1) && (m.fog.Hidden(15000) > 0.5f || fog == 1);
+		others &= fog >= 1 && fog <= 3 && (m.hour.night < 1 || fog == 1) && (m.fog.Hidden(15000) > 0.5f || fog == 1);
 		if (name == "SkyrimFog day" || name == "RiftenOvercastFog day")
 			white = white == 0 ? fog : std::min(white, fog);
 		if (name.starts_with("SkyrimStorm"))
@@ -570,7 +570,7 @@ static void Lights(const std::vector<Case>& cases)
 	const auto indoors = Land(Moment{}, {});
 	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0, Moon=1, FogLight=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
 	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's light is what Moon says");
-	Check(others && (white == 0 || (white > 1.8f && storm < 1.01f)), Text("a white fog lights the land up to %.2f times as strong, a storm %.2f, one sees through and any night none", white, storm));
+	Check(others && (white == 0 || (white > 2.5f && white <= 3 && storm < 1.01f)), Text("a white fog lights the land up to %.2f times as strong, a storm %.2f, one sees through and any night none", white, storm));
 	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
