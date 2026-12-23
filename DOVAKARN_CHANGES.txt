@@ -304,6 +304,13 @@ picture, on purpose, when it is on.
   no feature, so until 2026-12-23 the leaves' depth was drawn without the wind and their colour, drawn only where the depth is equal,
   nowhere: white shapes. tools/wind/depth-match.py takes that function as it is and holds both shaders to the same last bit.
 
+The same gusts in every game (2026-12-23, branch dovakarn/onesky). The pattern of the weather's gusts used to be carried on from each game's start.
+- src/Features/Wind.cpp asks SkyrimPlatformImpl.dll (Dovakarn's own build of SkyMP's SkyrimPlatform, function DovakarnSharedWind) for the
+  weather, the one before it and the server's clock. A game without that DLL or function runs its gusts by itself as before.
+- src/Dovakarn/WindSources.h, Field::SetShared: each weather's pattern has a place of its own at every second of that clock; from one weather to
+  the next it moves over within ten minutes, and a game that is behind makes up for it at 300 units a second, so nothing jumps. The shaders
+  are as they were (no new cache). Cloaks follow, as they take the shader's numbers. tools/wind/wind-test.cpp, SharedTests.
+
 Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Part of the wind above and only there with it.
 - src/Dovakarn/ClothWindFsmp.*: a listener on hdtSMP64 (Faster HDT-SMP, https://github.com/DaymareOn/hdtSMP64, GPL-3.0), taken through
   the plugin interface it offers to other plugins. Just before each step of its cloth every moving bone gets the push of the gusts at its

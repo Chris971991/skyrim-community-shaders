@@ -778,6 +778,107 @@ static void TreeTests()
 
 // ---- Pictures: a field of tufts drawn with the real vertex shader ----
 
+// The weather's gusts on the clock every game has (Field::SetShared): the same place in all of them, however long each has run
+static void SharedTests()
+{
+	constexpr double kStart = 1.7981e9;  // seconds since 1970
+	struct Turn
+	{
+		double at;
+		float speed, angle, lasts;
+	};
+	// A clear day, rain from another side, a storm, clear again: changes of 36 seconds, 5 and 15 minutes
+	const Turn turns[] = { { kStart - 5000, 0.31f, 0.4f, 0 }, { kStart + 300, 0.6f, 2.9f, 36 }, { kStart + 1500, 1, -2.2f, 300 }, { kStart + 2700, 0.31f, 1.2f, 900 } };
+	const auto weather = [&](double t) {
+		std::size_t i = std::size(turns) - 1;
+		while (i > 0 && t < turns[i].at)
+			--i;
+		const auto &now = turns[i], &before = turns[i ? i - 1 : 0];
+		return SharedWeather{ now.speed, now.angle, before.speed, before.angle, now.lasts, now.at, t };
+	};
+	// As the sky hands it to Wind.cpp: the speed goes over with the change, the angle turns as it begins
+	const auto run = [&](Field& field, double t, float seconds) {
+		const auto w = weather(t);
+		const float share = w.lasts > 0 ? std::min(static_cast<float>((t - w.began) / w.lasts), 1.0f) : 1.0f;
+		field.SetWeather(w.speedBefore + (w.speed - w.speedBefore) * share, w.angle);
+		field.SetShared(w);
+		field.Step(seconds);
+	};
+	const auto apart = [](Field& a, Field& b, const Vec3& camera) {
+		GpuWind x, y;
+		a.Fill(x, camera), b.Fill(y, camera);
+		double most = 0;
+		for (int i = 0; i < 4; ++i) {
+			const double d = static_cast<double>(x.gustOffset[i]) - y.gustOffset[i];
+			most = std::max(most, std::fabs(d - std::round(d / 256) * 256) * (i < 2 ? 409 : 155));
+		}
+		return most;
+	};
+	// One since the start at 60 frames a second; one at 37 that joins in the middle of the second change; one that ran half an hour by itself
+	// first, and one whose clock is 80 ms off
+	Field one, joined, alone, late;
+	for (int i = 0; i < 60 * 1800; ++i) {
+		alone.SetWeather(0.7f, 1);
+		alone.Step(1 / 60.0f);
+	}
+	double joinedAt = kStart + 1650, joinedTime = joinedAt, worst = 0, worstLate = 0, worstJoined = 0, fastest = 0, met = 0;
+	const Vec3 camera{ 12000, -34000, 900 };
+	for (int i = 0; i < 60 * 4000; ++i) {
+		const double t = kStart + i / 60.0;
+		GpuWind was, is;
+		one.Fill(was, camera);
+		run(one, t, 1 / 60.0f);
+		one.Fill(is, camera);
+		if (i)
+			fastest = std::max(fastest, std::hypot(is.gustStep[0], is.gustStep[1]) * 409.0 * 60);
+		run(alone, t, 1 / 60.0f);
+		run(late, t + 0.08, 1 / 60.0f);
+		while (joinedTime <= t) {
+			run(joined, joinedTime, 1 / 37.0f);
+			joinedTime += 1 / 37.0;
+		}
+		if (apart(one, alone, camera) > 5 && i > 0)
+			met = i / 60.0;
+		worstLate = std::max(worstLate, apart(one, late, camera));
+		if (t > joinedAt)
+			worstJoined = std::max(worstJoined, apart(one, joined, camera));
+		// The place is the clock's alone, not what this game has added up
+		Field fresh;
+		if (i % 600 == 0) {
+			run(fresh, t, 1 / 60.0f);
+			worst = std::max(worst, apart(one, fresh, camera));
+		}
+	}
+	Check(worst < 1, "a game that has run for an hour and one that just came: the gusts are at the same place (units apart)", worst, 1);
+	Check(worstJoined < 12, "another frame rate, joined in the middle of a change", worstJoined, 12);
+	Check(worstLate < 40, "a clock 80 ms off is a step off, no more", worstLate, 40);
+	Check(met < 300, "one that ran by itself is there after (seconds)", met, 300);
+	Check(fastest < 268 + 300 + 5, "and the pattern never jumps on the way: units a second at the most", fastest, 573);
+
+	Field still;
+	run(still, kStart, 1 / 60.0f);
+	GpuWind before, after;
+	still.Fill(before, camera);
+	run(still, kStart + 30, 0);
+	still.Fill(after, camera);
+	Check(!std::memcmp(before.gustOffset, after.gustOffset, sizeof(before.gustOffset)) && after.gustStep[0] == 0 && after.gustStep[3] == 0,
+		"a game that stands still stands still");
+
+	// Not told, or told nonsense: exactly as without it
+	Field plain, nonsense;
+	auto wrong = weather(kStart);
+	wrong.seconds = std::numeric_limits<double>::quiet_NaN();
+	bool same = true;
+	for (int i = 0; i < 600; ++i) {
+		for (Field* field : { &plain, &nonsense })
+			field->SetWeather(0.5f, 1);
+		nonsense.SetShared(wrong);
+		plain.Step(1 / 60.0f), nonsense.Step(1 / 60.0f);
+		same = same && apart(plain, nonsense, camera) == 0;
+	}
+	Check(same, "a clock that is no number counts as none");
+}
+
 static void Perspective(Scene& scene, float yaw, float pitch, float fov, float aspect)
 {
 	const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
@@ -918,6 +1019,7 @@ int main(int argc, char** argv)
 	cbWind = Constant<GpuWind>();
 	Tests();
 	TreeTests();
+	SharedTests();
 	Pictures(argv[2]);
 	std::printf("%d checks, %d failed\n", checks, failures);
 	return failures ? 1 : 0;
