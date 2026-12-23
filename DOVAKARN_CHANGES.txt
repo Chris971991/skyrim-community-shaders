@@ -544,3 +544,19 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
 - Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 898, the depth pixel none.
 - tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off; rosy, violet and yellow flowers, white
   tufts and green leaves keep their colour in every place; each with planted faults.
+
+Lamps and fires by day (2026-12-23, branch dovakarn/dayfire). Skyrim switched its fires' lights off at dawn; ours burn by day too, with the strength
+the night needs, and Windhelm's forge painted its yard orange at noon. Part of the look: on where the look is on, at night and indoors nothing changes.
+- src/Dovakarn/DayFire.*, LampByDay and Daylight in src/Dovakarn/LookAir.h: each light that Light Limit Fix hands to the card is taken down by how much
+  daylight it stands against: how far the sun is up, clear sky or closed, and how much of the sky is seen from where it burns. A strong light comes
+  down further than a weak one, and both end up as a glow close round the flames. In a dark arch, by night and indoors a lamp keeps all of its light. No
+  light is switched, there is no step, and flames, their glow pictures and their colour stay.
+- How much sky a lamp sees: 16 rays upwards from it through the game's own collision (TES::Pick), at most four a frame for a new lamp and one a frame
+  after that, taken in turn; a torch in a hand is asked again as it moves.
+- Lamps, wall torches, forges, dwemer lamps, magic orbs, torches in hands and the light of a flame's glow (particle lights) all follow the rule. Spells and
+  creatures keep their light. No shader changes and nothing new runs on the graphics card.
+- src/Features/LightLimitFix.*: the two places that hand a light over call it; a particle light says which one it is and whether it is a spell's.
+- INI [Look], the player's own file, else the server's, else the default; read while the game runs: DayFire=1 (0 as before), DayFireGlow=0.35 (how bright
+  the strongest is in the sun), DayFireReach=130 (how far it reaches then, in units), DayFireShade=0.2 (the share of sky up to which a place is dark
+  enough for all of a lamp's light). Log=1 says how many were taken down, the strongest by number, and what it costs.
+- tools/look/look-test.py: the rule over every strength, reach, share of sky, weather and minute of the day, with six planted faults.

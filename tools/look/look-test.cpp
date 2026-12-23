@@ -565,6 +565,88 @@ static void Lights(const std::vector<Case>& cases)
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
 
+using LampRule = std::function<LampLeft(float strength, float reach, float sky, float daylight, const Tuning& t)>;
+using DaylightRule = std::function<float(float sunUp, const Rgb& sunlight)>;
+
+/** Lamps and fires by day (src/Dovakarn/DayFire.cpp hands every light that stands out of doors to these two). */
+static std::string DayFireWrong(const std::vector<Case>& cases, const LampRule& lamp = LampByDay, const DaylightRule& daylight = Daylight, bool talk = false)
+{
+	constexpr float kForge = 4.1f, kForgeReach = 593, kTorch = 1.1f, kTorchReach = 300;  // Windhelm's forge and a torch on a wall, as our plugin has them
+	const Tuning t;
+	Tuning off;
+	off.dayFire = 0;
+	std::vector<Rgb> suns{ { 1, 1, 1 }, { 0.42f, 0.42f, 0.42f }, { 0, 0, 0 } };
+	for (const auto& [name, m] : cases)
+		suns.push_back(m.sunlight);
+	const auto whole = [](const LampLeft& left) { return left.strength == 1 && left.reach == 1; };
+
+	for (float strength = 0.1f; strength < 14; strength *= 1.3f)
+		for (float reach = 60; reach < 2000; reach *= 1.4f) {
+			for (float day : { 0.0f, 0.3f, 0.55f, 1.0f })
+				for (int seen = 0; seen <= 16; ++seen) {
+					const float sky = seen / 16.0f;
+					const auto left = lamp(strength, reach, sky, day, t);
+					if (!whole(lamp(strength, reach, sky, day, off)))
+						return "off is not off";
+					if ((day == 0 || sky <= t.dayFireShade) && !whole(left))
+						return Text("a lamp in the dark loses light: daylight %.2f, %.0f%% of the sky", day, sky * 100);
+					if (!(left.strength > 0 && left.strength <= 1 && left.reach > 0 && left.reach <= 1))
+						return "a light gets stronger, or goes out";
+					const auto more = lamp(strength * 1.3f, reach, sky, day, t), wide = lamp(strength, reach * 1.4f, sky, day, t);
+					if (more.strength * 1.3f < left.strength || wide.reach * 1.4f < left.reach)
+						return "a stronger lamp ends up the weaker one";
+					if (day < 1 && lamp(strength, reach, sky, 1, t).strength > left.strength)
+						return "more light in more sun";
+					if (seen < 16 && lamp(strength, reach, sky + 0.0625f, day, t).strength > left.strength)
+						return "more light under more sky";
+				}
+			const auto open = lamp(strength, reach, 1, 1, t);
+			if (open.strength * strength > t.dayFireGlow || open.reach * reach > t.dayFireReach)
+				return Text("a light of %.1f reaching %.0f is more than a glow in the sun: %.2f, %.0f units", strength, reach, open.strength * strength, open.reach * reach);
+		}
+
+	const auto forge = lamp(kForge, kForgeReach, 1, 1, t), torch = lamp(kTorch, kTorchReach, 1, 1, t), arch = lamp(kTorch, kTorchReach, 0.0625f, 1, t);
+	if (!(forge.strength < 0.5f * torch.strength))
+		return "the forge does not come down much further than a torch";
+	if (!whole(arch))
+		return "a torch in a dark arch loses its light at noon";
+	const float storm = daylight(1, { 0.42f, 0.42f, 0.42f }), clear = daylight(1, { 0.85f, 0.85f, 0.8f });
+	const auto wet = lamp(kForge, kForgeReach, 1, storm, t);
+	if (!(clear > 0.99f && wet.strength > 1.3f * forge.strength && wet.strength < 0.3f))
+		return Text("clouds: the forge keeps %.2f of its light under them and %.2f in the sun", wet.strength, forge.strength);
+	if (daylight(1, { 0, 0, 0 }) != 0 || daylight(0, { 1, 1, 1 }) != 0)
+		return "daylight with no sun";
+
+	// The day from minute to minute, in the open, under every sky
+	float step = 0;
+	for (const auto& sun : suns)
+		for (int minute = 0; minute < 24 * 60; ++minute) {
+			const auto at = [&](int now) { return lamp(kForge, kForgeReach, 1, daylight(HourOf((now % 1440) / 60.0f, 5, 9, 17, 21).day, sun), t); };
+			const auto a = at(minute), b = at(minute + 1);
+			step = std::max({ step, std::abs(a.strength - b.strength), std::abs(a.reach - b.reach) });
+		}
+	if (step > 0.12f)  // (a minute of the game is three seconds)
+		return Text("it jumps: %.0f%% in a minute of the game", step * 100);
+
+	Rgb sky{};
+	for (int i = 0; i < kSkyRays; ++i) {
+		const auto ray = SkyRay(i);
+		if (std::abs(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2] - 1) > 1e-4f || ray[2] <= 0.1f)
+			return "a ray that is no direction upwards";
+		for (int k = 0; k < 3; ++k)
+			sky[k] += ray[k] / kSkyRays;
+	}
+	if (std::abs(sky[0]) > 0.06f || std::abs(sky[1]) > 0.06f || std::abs(sky[2] - 0.667f) > 0.03f)  // (two thirds: what a flat floor weighs the sky by)
+		return "the rays lean to one side";
+	if (talk) {
+		std::printf("     in the sun: the forge %.1f to %.2f and %.0f to %.0f units, a torch %.1f to %.2f and %.0f to %.0f; under clouds the forge %.2f and %.0f; most in a minute of the game %.0f%%\n", kForge, kForge * forge.strength,
+			kForgeReach, kForgeReach * forge.reach, kTorch, kTorch * torch.strength, kTorchReach, kTorchReach * torch.reach, kForge * wet.strength, kForgeReach * wet.reach, step * 100);
+		for (int seen = 0; seen <= 16; seen += 2)
+			std::printf("     a torch that sees %2d of 16 of the sky at noon keeps %.2f and %.0f units\n", seen, kTorch * lamp(kTorch, kTorchReach, seen / 16.0f, 1, t).strength, kTorchReach * lamp(kTorch, kTorchReach, seen / 16.0f, 1, t).reach);
+	}
+	return "";
+}
+
 static std::string NightWrong(const Fault& fault = {})
 {
 	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky, black
@@ -1241,6 +1323,14 @@ int main(int count, char** words)
 	caught("a face as red as a beetroot", FireWrong(few, { "max(light / red, kEmber)", "light / red" }));
 	caught("red cut off at white", FireWrong(few, { "outputColor = Look::FlameTop(outputColor, flame);", "" }));
 	caught("today's pale planks", FireWrong(few, { "lerp(curved, kept, flame)", "curved" }));
+	good("lamps and fires by day: a glow in the sun, all of their light in a dark arch, by night and indoors, no step, the stronger stays the stronger, off is off", DayFireWrong(cases, LampByDay, Daylight, true));
+	const auto day = [&](const LampRule& lamp, const DaylightRule& daylight = Daylight) { return DayFireWrong(few, lamp, daylight); };
+	caught("half of every lamp", day([](float, float, float sky, float daylight, const Tuning& t) { const float left = 1 - 0.5f * t.dayFire * daylight * Smooth(t.dayFireShade, 0.6f, sky); return LampLeft{ left, left }; }));
+	caught("a dark arch by day", day([](float strength, float reach, float, float daylight, const Tuning& t) { return LampByDay(strength, reach, 1, daylight, t); }));
+	caught("lamps switched at sunrise", day(LampByDay, [](float sunUp, const Rgb& sun) { return sunUp > 0.5f ? Daylight(1, sun) : 0.0f; }));
+	caught("a storm as bright as the sun", day(LampByDay, [](float sunUp, const Rgb& sun) { return Light(sun) > 0 ? sunUp : 0.0f; }));
+	caught("all lamps cut off at one strength", day([](float strength, float reach, float sky, float daylight, const Tuning& t) { auto left = LampByDay(strength, reach, sky, daylight, t); left.strength *= strength > 2 ? 0.3f : 1; return left; }));
+	caught("a switch that does nothing", day([](float strength, float reach, float sky, float daylight, Tuning t) { t.dayFire = 1; return LampByDay(strength, reach, sky, daylight, t); }));
 	good("the sky's dither: as bright as before, one step high", SkyWrong());
 	caught("the pattern ten steps high", SkyWrong({}, 0));
 	caught("a darker sky", SkyWrong({ "noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);", "noiseGrad = 0;" }));

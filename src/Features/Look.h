@@ -22,6 +22,8 @@
 //               height, FieldSpare one more number for a trial
 //   Flame       fire and what it lights stay orange when they are bright; the game's curve made cream and white of them. While the sun is down,
 //               and indoors, all that has a flame's colour within 14,000 units; by day only the fires themselves; nothing while a low sun is orange too
+//   DayFire     lamps and fires out of doors give way to daylight: a glow close round the flames in the sun, all of their light in a dark arch, at night
+//               and indoors. Three numbers with it (Dovakarn/DayFire.h): DayFireGlow, DayFireReach and DayFireShade
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
 // It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
@@ -30,7 +32,7 @@
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
 //   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
-//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1
+//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1 DayFire=1 DayFireGlow=0.35 DayFireReach=130 DayFireShade=0.2
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
@@ -71,6 +73,7 @@ struct Look : Feature
 
 	/** @brief The hour, weather, sun and fog as the sky was last worked out, for our other parts. */
 	const DovakarnLook::Moment& Now() const { return moment; }
+	const DovakarnLook::Tuning& Numbers() const { return switches.tuning; }
 
 	/** @brief How much of the sky's light the land gets, for the cube of colours the engine is about to use; 1 for any cube but the sky's own. */
 	float SkyLightLeft(const void* a_cube) const;

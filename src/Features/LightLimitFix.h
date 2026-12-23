@@ -24,6 +24,9 @@ struct LightLimitFix : OverlayFeature
 		RE::NiPoint3 position;
 		RE::NiColorA color;
 		float radius;
+		// Dovakarn (DayFire): which one it is, never looked into (the thing may be gone by then), and that it is a spell's
+		const void* id = nullptr;
+		bool spell = false;
 	};
 
 	struct VertexColorCacheEntry
@@ -32,6 +35,7 @@ struct LightLimitFix : OverlayFeature
 		bool applyEffectMaterialTint = true;
 		ParticleLightConfig config{};
 		RE::NiColorA baseColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+		bool spell = false;  // Dovakarn (DayFire)
 	};
 
 	ParticleLightConfigStore particleLightConfigs;

@@ -7,6 +7,7 @@
 // works the same picture out of the same sky, so two people side by side see the same haze.
 
 #include "Buffer.h"
+#include "Dovakarn/DayFire.h"
 #include "Dovakarn/Sunlight.h"
 #include "DovakarnShadows.h"
 #include "Features/ScreenSpaceGI.h"
@@ -106,6 +107,10 @@ Look::Switches Look::Read()
 	t.fieldTall = number("FieldTall", 1, 0, 3);
 	t.fieldSpare = number("FieldSpare", 0, -1e6f, 1e6f);
 	t.flame = number("Flame", 1, 0, 1);
+	t.dayFire = number("DayFire", 1, 0, 1);
+	t.dayFireGlow = number("DayFireGlow", 0.35f, 0.05f, 4);
+	t.dayFireReach = number("DayFireReach", 130, 20, 2000);
+	t.dayFireShade = number("DayFireShade", 0.2f, 0, 0.9f);
 	return read;
 }
 
@@ -113,9 +118,9 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} Log={}",
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
 		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
-		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame,
+		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade,
 		switches.log);
 }
 
@@ -249,13 +254,16 @@ void Look::SeeFlames(const RE::Sky* a_sky)
 {
 	const auto* state = globals::state;
 	moment.flames = !state->IsMainOrLoadingMenuOpen() && !state->isMapMenuOpen;
-	if (!moment.flames)
-		return;
 	if (a_sky && a_sky->mode == RE::Sky::Mode::kFull && a_sky->currentClimate) {
 		const auto& timing = a_sky->currentClimate->timing;  // tens of minutes
-		moment.sunUp = DovakarnLook::HourOf(a_sky->currentGameHour, timing.sunrise.begin / 6.0f, timing.sunrise.end / 6.0f, timing.sunset.begin / 6.0f, timing.sunset.end / 6.0f).day;
-		moment.sunlight = ToRgb(a_sky->skyColor[Colour::kSunlight]);
+		const float up = DovakarnLook::HourOf(a_sky->currentGameHour, timing.sunrise.begin / 6.0f, timing.sunrise.end / 6.0f, timing.sunset.begin / 6.0f, timing.sunset.end / 6.0f).day;
+		const auto light = ToRgb(a_sky->skyColor[Colour::kSunlight]);
+		moment.daylight = DovakarnLook::Daylight(up, light);  // (behind the map too: a lamp must not flare up in the frame the map closes)
+		if (moment.flames)
+			moment.sunUp = up, moment.sunlight = light;
 	}
+	if (!moment.flames)
+		return;
 	if (globals::game::cameraNear && globals::game::cameraFar) {
 		moment.cameraNear = *globals::game::cameraNear;
 		moment.cameraFar = *globals::game::cameraFar;
@@ -352,6 +360,7 @@ void Look::Reset()
 		land = {};
 	}
 	Bind();
+	DovakarnDayFire::Tick(switches.log);
 
 	if (switches.log && ++cost.frames >= 600) {
 		LARGE_INTEGER frequency;

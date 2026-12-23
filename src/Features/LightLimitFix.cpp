@@ -12,6 +12,7 @@
 #include "DovakarnPerf.h"
 #include "LightLimitFix/LightAttach.h"
 #include "DovakarnShadows.h"
+#include "Dovakarn/DayFire.h"
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Dovakarn/ShadowSchedule.h"
@@ -487,6 +488,7 @@ void LightLimitFix::UpdateLights()
 
 					// Check for inactive shadow light
 					if (light.shadowMaskIndex != 255) {
+						DovakarnDayFire::TurnDown(light, niLight);  // Dovakarn: by day, out of doors. (The strict lights above are those of menus and carried things on show)
 						SetLightPosition(light, niLight->world.translate);
 
 						if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
@@ -790,6 +792,7 @@ LightLimitFix::VertexColorCacheEntry LightLimitFix::GetParticleLightConfig(RE::B
 
 	VertexColorCacheEntry entry{};
 	entry.valid = true;
+	entry.spell = DovakarnDayFire::IsSpell(node, 0);
 	entry.applyEffectMaterialTint = true;
 	entry.config = config;
 	entry.baseColor = { 1, 1, 1, 1 };
@@ -858,6 +861,8 @@ bool LightLimitFix::QueueParticleLight(RE::BSRenderPass* a_pass, VertexColorCach
 	resolved.position = a_pass->geometry->world.translate;
 	resolved.color = color;
 	resolved.radius = a_pass->geometry->worldBound.radius;
+	resolved.id = a_pass->geometry;
+	resolved.spell = a_reference.spell;
 
 	std::unique_lock lock{ particleLightsMutex };
 	queuedParticleLights.push_back(resolved);
@@ -963,6 +968,7 @@ void LightLimitFix::AddParticleLightsToBuffer(eastl::vector<LightData>& a_lights
 			dimmer = 1.0f - ((distance - lightFadeStart) / (lightFadeEnd - lightFadeStart));
 
 		light.fade = dimmer;
+		DovakarnDayFire::TurnDown(light, pl.id, pl.position, pl.spell);
 		if ((light.color.x + light.color.y + light.color.z) * light.fade > 1e-4 && light.radius > 1e-4) {
 			light.invRadius = 1.f / light.radius;
 			a_lightsData.push_back(light);
