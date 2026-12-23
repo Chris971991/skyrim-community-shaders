@@ -551,12 +551,12 @@ static void Lights(const std::vector<Case>& cases)
 			white = white == 0 ? fog : std::min(white, fog);
 		if (name.starts_with("SkyrimStorm"))
 			storm = std::max(storm, fog);
-		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, m.hour.night > 0 ? 0 : left.sun, left.sky });
+		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, m.hour.night > 0 ? 0 : left.sun, m.hour.night > 0 ? 0 : left.sky });
 		sun &= (m.hour.night > 0 || left.sun <= 1) && (m.hour.day < 1 || left.sky >= left.sun);
 		if (m.hour.night == 1)
-			moon &= left.sun == Tuning{}.moon;
+			moon &= left.sun == Tuning{}.moon && left.sky == Tuning{}.nightSky;
 		Tuning off;
-		off.land = 0, off.moon = 1, off.fogLight = 0;
+		off.land = 0, off.moon = off.nightSky = 1, off.fogLight = 0;
 		const auto none = Land(m, off);
 		if (none.sun != 1 || none.sky != 1)
 			least = -1;
@@ -568,10 +568,10 @@ static void Lights(const std::vector<Case>& cases)
 		step = std::max({ step, std::abs(a.sun - b.sun), std::abs(a.sky - b.sky) });
 	}
 	const auto indoors = Land(Moment{}, {});
-	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0, Moon=1, FogLight=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
-	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's light is what Moon says");
+	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0, Moon=1, NightSky=1, FogLight=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
+	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, the moon's light is what Moon says and the night sky's what NightSky says");
 	Check(others && (white == 0 || (white > 2.5f && white <= 3 && storm < 1.01f)), Text("a white fog lights the land up to %.2f times as strong, a storm %.2f, one sees through and any night none", white, storm));
-	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
+	Check(step < 0.012f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
 

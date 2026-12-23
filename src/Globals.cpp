@@ -261,6 +261,9 @@ namespace globals
 		using namespace game;
 		auto frameBuffer = (FrameBuffer*)mappedFrameBuffer->pData;
 		frameBufferCached.data = *frameBuffer;
+		// Dovakarn: how water past 8,192 units is drawn (Features/Look.h, FarWater). Water.hlsl alone reads this number
+		if (const float farWater = globals::features::look.FarWater(); farWater > frameBufferCached.data.FrameParams.w)
+			frameBuffer->FrameParams.w = frameBufferCached.data.FrameParams.w = farWater;
 		mappedFrameBuffer = nullptr;
 	}
 

@@ -35,7 +35,8 @@ namespace DovakarnLook
 	{
 		float curve = 1;       // the day grade: a soft top, fuller colours
 		float night = 1;       // moonlit things blue
-		float moon = 1.5f;     // how strong the moon's light is on everything, 1 as the game has it; what lies in its shadow stays as dark
+		float moon = 1.5f;     // how strong the moon's light is on everything, 1 as the game has it; what lies in its shadow has nightSky
+		float nightSky = 1.7f; // how strong the night sky's own light is, 1 as the game has it: what the moon does not reach is dim, not black
 		float land = 1;        // less sun on everything under a sky that stays as bright
 		float shade = 1;       // shade at noon is dim, not black
 		float deepShade = 1;   // and how much of the sky's light finds its way in where none of it is seen
@@ -52,6 +53,7 @@ namespace DovakarnLook
 		float sky = 1;         // the sky's own dither back to one step of the picture
 		float clouds = 1;      // our own clouds lit from where the sun is; 0: grey
 		float mist = 1;        // the mist round far mountains keeps its own light
+		float farWater = 1;    // far water seen from above is dark, as near water is; 0: a mirror of the sky from every side
 		float grade = 0;       // contrast and colour taken out of what is far; not needed on top of the air
 		float field = 1;       // how far one stretch of grass differs from the next (Shaders/GrassField); the kind of it, its height, one to spare
 		float fieldKind = 1, fieldTall = 1, fieldSpare = 0;
@@ -346,7 +348,8 @@ namespace DovakarnLook
 	 * The game lights both so that a meadow is as bright as the clouds over it. This is a share of the game's own two lights (the shaders know
 	 * nothing of it), so water, smoke, people and shadows follow by themselves. By day only the sun is taken down: what stands against the
 	 * light keeps all of the sky's and a wall beside a torch all of the torch's. Under rain clouds there is little to do. The moon's light goes the
-	 * other way: what it falls on stands out from the dark round it, and the dark stays dark.
+	 * other way: what it falls on stands out from the dark round it. In that dark the night sky's own light is stronger than the game's, so that
+	 * one sees the ground one walks on: a mountain's moon shadow covers a whole valley for hours, and it was as good as black there.
 	 */
 	inline LandLight Land(const Moment& m, const Tuning& t)
 	{
@@ -354,7 +357,7 @@ namespace DovakarnLook
 			return {};
 		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
 		LandLight left{ (1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low)) * Mix(1, std::clamp(t.moon, 0.0f, 3.0f), m.hour.night),
-			(1 - much * (0.10f * low + 0.15f * m.hour.night)) * FogLight(m, t), std::clamp(t.fogLight, 0.0f, 1.0f) * WhiteFog(m) };
+			(1 - much * 0.10f * low) * Mix(1, std::clamp(t.nightSky, 0.5f, 4.0f), m.hour.night) * FogLight(m, t), std::clamp(t.fogLight, 0.0f, 1.0f) * WhiteFog(m) };
 		if (left.inFog > 0)
 			for (int i = 0; i < 3; ++i)
 				left.fogTint[i] = m.fog.farColour[i] / Light(m.fog.farColour);
@@ -480,7 +483,7 @@ namespace DovakarnLook
 		if (m.grade) {
 			g.parts[0] = std::clamp(t.farLeaves, 0.0f, 2.0f);
 			g.parts[1] = std::clamp(t.farSnow, 0.0f, 1.0f);
-			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.8f * m.hour.night + 0.5f * (m.hour.dawn + m.hour.dusk));
+			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.5f * (m.hour.night + m.hour.dawn + m.hour.dusk));
 			g.airColour[3] = std::clamp(t.night, 0.0f, 1.0f) * m.hour.night;
 			g.mist[3] = NoonShade(m, t);
 		}

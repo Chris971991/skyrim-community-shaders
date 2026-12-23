@@ -91,6 +91,7 @@ Look::Switches Look::Read()
 	t.curve = number("Curve", 1, 0, 1.5f);
 	t.night = number("Night", 1, 0, 1);
 	t.moon = number("Moon", 1.5f, 0, 3);
+	t.nightSky = number("NightSky", 1.7f, 0.5f, 4);
 	t.shade = number("Shade", 1, 0, 2);
 	t.deepShade = number("DeepShade", 1, 0, 2);
 	t.fogLight = number("FogLight", 1, 0, 1.5f);
@@ -107,6 +108,7 @@ Look::Switches Look::Read()
 	t.sky = number("Sky", 1, 0, 1);
 	t.clouds = number("Clouds", 1, 0, 1);
 	t.mist = number("Mist", 1, 0, 1);
+	t.farWater = number("FarWater", 1, 0, 1);
 	t.grade = number("Grade", 0, 0, 1);
 	t.field = number("Field", 1, 0, 1);
 	t.fieldKind = number("FieldKind", 1, 0, 4);
@@ -124,8 +126,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} Shade={} DeepShade={} FogLight={} Land={} Air={} AirThick={} AirHeight={} AirReach={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.shade, t.deepShade, t.fogLight, t.land, t.air, t.airThick, t.airHeight, t.airReach, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} NightSky={} Shade={} DeepShade={} FogLight={} Land={} Air={} AirThick={} AirHeight={} AirReach={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} FarWater={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.nightSky, t.shade, t.deepShade, t.fogLight, t.land, t.air, t.airThick, t.airHeight, t.airReach, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.farWater, t.grade,
 		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade,
 		switches.log);
 }
