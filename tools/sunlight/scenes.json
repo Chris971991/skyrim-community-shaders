@@ -1,0 +1,15 @@
+{
+ "morning": {"what": "8:00, clear, over the plains", "eye": [17000, 24500], "heading": 104, "pitch": 6, "hour": 8, "weather": "SkyrimClear"},
+ "morning-tree": {"what": "8:00, the sun behind a near pine", "eye": [17000, 24500], "heading": 88, "pitch": 6, "hour": 8, "weather": "SkyrimClear", "tree": [0.29, 0.50, 1.55]},
+ "wood": {"what": "8:20, in a wood, the sun through the pines", "eye": [-20500, -61500], "heading": 112, "pitch": 8, "hour": 8.35, "weather": "SkyrimClear"},
+ "mountain": {"what": "8:40, the sun behind the mountain", "eye": [21000, -19000], "heading": 112, "pitch": 12, "hour": 8.0, "weather": "SkyrimClear"},
+ "noon": {"what": "12:00, looking up", "eye": [17000, 24500], "heading": 158, "pitch": 28, "hour": 12, "weather": "SkyrimClear"},
+ "noon-broken": {"what": "11:00, broken clouds", "eye": [17000, 24500], "heading": 150, "pitch": 26, "hour": 11, "weather": "SkyrimCloudy_A"},
+ "evening": {"what": "18:30, torn clouds", "eye": [17000, 24500], "heading": 262, "pitch": 5, "hour": 18.5, "weather": "SkyrimCloudy"},
+ "evening-clear": {"what": "18:00, clear, as picture 016", "eye": [17000, 24500], "heading": 265, "pitch": 5, "hour": 18, "weather": "SkyrimClear"},
+ "sundown": {"what": "19:00, the sun on the edge of the world", "eye": [17000, 24500], "heading": 268, "pitch": 3, "hour": 19, "weather": "SkyrimClear"},
+ "off-right": {"what": "18:00, the sun just off the picture, right", "eye": [17000, 24500], "heading": 195, "pitch": 5, "hour": 18, "weather": "SkyrimClear"},
+ "off-top": {"what": "15:00, the sun just off the picture, above", "eye": [17000, 24500], "heading": 222, "pitch": 1, "hour": 15.2, "weather": "SkyrimClear"},
+ "night": {"what": "23:00, a full moon", "eye": [17000, 24500], "heading": 172, "pitch": 12, "hour": 23, "weather": "SkyrimClear", "moon": [150, 24]},
+ "overcast": {"what": "12:00, closed sky, snow", "eye": [17000, 24500], "heading": 158, "pitch": 20, "hour": 12, "weather": "SkyrimOvercastSnow"}
+}

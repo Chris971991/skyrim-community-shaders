@@ -5,6 +5,7 @@
 
 #include "Feature.h"
 #include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/Sunlight.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "ShaderCache.h"
@@ -268,6 +269,7 @@ namespace WeatherExtensions
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
 			globals::features::look.OnSkyUpdateColors(sky);  // Dovakarn: last, it reads what the others made of the sky
+			DovakarnSunlight::OnSkyUpdateColors(sky);        // Dovakarn: after it, it goes by what the look read
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -314,7 +316,9 @@ namespace PostProcessingExtensions
 					static_cast<RE::RENDER_TARGET>(a4)))
 				return;
 			globals::features::look.Bind();  // Dovakarn
+			DovakarnSunlight::Draw();        // Dovakarn: beams and glare of the sun, put on the picture by this very pass
 			func(a1, a2, a3, a4, a5);
+			DovakarnSunlight::Done();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
