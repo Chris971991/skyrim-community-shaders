@@ -4,9 +4,10 @@
 // look. Written by the Dovakarn team, 2026-12-23; the maths is our own (src/Dovakarn/LookAir.h), from textbook formulas.
 //
 // What it does, each with a number of its own (0: as it was, 1: as built):
-//   Curve       by day a little darker, real darks and a soft top instead of a wall of white; nights, indoors, menus: untouched
+//   Curve       by day a soft top instead of a wall of white, and fuller colours; what is dark, nights, indoors, menus: untouched
 //   Night       by moonlight what is dim turns from grey and straw to blue, as bright as it was; lamps, fires and stars keep theirs
-//   Land        less of the sun's light and still less of the sky's on everything under it, so that the sky is the brightest thing by day
+//   Land        a third less of a bright day's sun on everything under the sky, so that the sky is the brightest thing. Shade keeps the sky's
+//               light and lamps, torches and fires keep all of theirs
 //   Air         past 12,000 units (where the server stops showing players to each other) our own haze: real distance, blue first,
 //               thick in the valleys and thin round the peaks, ending in the colour of the sky's own horizon. Nearer it is the
 //               game's own fog, to the bit. Never thinner than the weather's own
@@ -16,14 +17,15 @@
 //   FarSnow     a softer edge of the snow on far rock
 //   Grass       shade at the foot of the grass, no paper-white tips
 //   Sky         the sky's own dither one step high again, not ten: that was a checkerboard on a still picture
+//   Mist        the mist round far mountains keeps its own light: it had the haze of a level look and went blue
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
 // It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
-// SkyLook, LightingLook and RunGrassLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
+// SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
 // player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
-//   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Grade=0
+//   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
@@ -62,7 +64,7 @@ struct Look : Feature
 	/** @brief After the sky worked out its colours and fog: reads them, and leaves fog there that follows our air (for water and effects). */
 	void OnSkyUpdateColors(RE::Sky* a_sky);
 
-	/** @brief What is left of the sky's light on the land, for the cube of colours the engine is about to use; 1 for any cube but the sky's own. */
+	/** @brief How much of the sky's light the land gets, for the cube of colours the engine is about to use; 1 for any cube but the sky's own. */
 	float SkyLightLeft(const void* a_cube) const;
 
 	/** @brief True for the pixel shaders that hold code of the look, which get cache files of their own. */

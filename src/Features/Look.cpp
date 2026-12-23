@@ -19,10 +19,12 @@ namespace
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
-		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl" };
+		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl",
+		L"Data/Shaders/EffectLook.hlsl" };
 
 	// The types with a shader in ChangesShader
-	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass };
+	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
+		RE::BSShader::Type::Effect };
 
 	using Colour = RE::TESWeather::ColorTypes;
 
@@ -93,6 +95,7 @@ Look::Switches Look::Read()
 	t.grass = number("Grass", 1, 0, 1.5f);
 	t.sky = number("Sky", 1, 0, 1);
 	t.clouds = number("Clouds", 1, 0, 1);
+	t.mist = number("Mist", 1, 0, 1);
 	t.grade = number("Grade", 0, 0, 1);
 	return read;
 }
@@ -101,8 +104,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Grade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
 		switches.log);
 }
 
@@ -175,6 +178,16 @@ bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) co
 			if (technique == bit(Techniques::LODObjects) || technique == bit(Techniques::LODObjectHD))
 				return (a_descriptor & bit(Flags::ProjectedUV)) && !(a_descriptor & (bit(Flags::WorldMap) | bit(Flags::TruePbr)));
 			return false;
+		}
+	case RE::BSShader::Type::Effect:
+		{
+			// The mist round mountains: Effect.hlsl's own IS_VOLUMETRIC_FOG, seen (not its motion)
+			using Effect = SIE::ShaderCache::EffectShaderFlags;
+			constexpr uint32_t kHas = bit(Effect::Soft) | bit(Effect::Normals) | bit(Effect::Texture) | bit(Effect::Falloff) | bit(Effect::Vc);
+			constexpr uint32_t kHasNot = bit(Effect::Lighting) | bit(Effect::Particles) | bit(Effect::StripParticles) | bit(Effect::Blood) | bit(Effect::Membrane) |
+			                             bit(Effect::AddBlend) | bit(Effect::MultBlend) | bit(Effect::MultBlendDecal) | bit(Effect::AlphaTest) | bit(Effect::Deferred) |
+			                             bit(Effect::Skinned) | bit(Effect::MotionVectorsNormals);
+			return (a_descriptor & (kHas | kHasNot)) == kHas;
 		}
 	case RE::BSShader::Type::ImageSpace:
 		{
@@ -304,7 +317,7 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; left of the sun {:.2f} and of the sky's light {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
 			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,

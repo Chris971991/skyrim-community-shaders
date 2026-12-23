@@ -361,6 +361,10 @@ static std::string ToneWrong(const Fault& fault = {})
 				if (x && p[i] < p[i - 4] - 0.0005f)
 					return Text("brighter light comes out darker in row %u at %.2f", y, 3.0f * x / (w - 1));
 			}
+			// What is not bright keeps its brightness: a wall by a torch, a face in shade
+			const auto bright = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+			if (std::max({ was[0], was[1], was[2] }) < 0.6f && std::min({ was[0], was[1], was[2] }) > 0.01f && std::abs(bright(p) - bright(was)) * 255 > 0.6f)
+				return Text("what is not bright is %.1f steps darker or lighter", (bright(p) - bright(was)) * 255);
 			// Up to a little past white the colour keeps its hue: which channel leads, and by about how much
 			if (x > 20 && scene[(y * w + x) * 4] < 0.9f && was[0] > was[2] + 0.05f && was[0] < 0.95f && p[0] <= p[2])
 				return "a warm colour lost its warmth";
@@ -371,9 +375,7 @@ static std::string ToneWrong(const Fault& fault = {})
 	std::printf("     what is 26, 128, 255 and 370 of 255 today comes out as %.0f %.0f %.0f %.0f\n", at[0] * 255, at[1] * 255, at[2] * 255, at[3] * 255);
 	if (b[0] != a[0])
 		return "black is not black";
-	if (!(at[0] < 0.08f && at[0] > 0.03f))
-		return "the darks are not darker, or gone";
-	if (!(at[2] < 0.93f && at[3] > at[2] + 0.02f))
+	if (!(at[2] < 0.93f && at[2] > 0.8f && at[3] > at[2] + 0.02f))
 		return "no soft top";
 	const Tone fadeToday(false, true), fadeOurs(true, true, fault);
 	const auto fa = fadeToday.Draw(texture, off, half), fb = fadeOurs.Draw(texture, off, half);
@@ -386,11 +388,11 @@ static std::string ToneWrong(const Fault& fault = {})
 static void Lights(const std::vector<Case>& cases)
 {
 	float least = 1, most = 0, step = 0;
-	bool shade = true, moon = true;
+	bool sun = true, moon = true;
 	for (const auto& [name, m] : cases) {
 		const auto left = Land(m, {});
 		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, left.sun, left.sky });
-		shade &= left.sky <= left.sun;
+		sun &= left.sun <= 1 && (m.hour.day < 1 || left.sky >= left.sun);
 		if (m.hour.night == 1)
 			moon &= left.sun == 1;
 		Tuning off;
@@ -406,8 +408,8 @@ static void Lights(const std::vector<Case>& cases)
 		step = std::max({ step, std::abs(a.sun - b.sun), std::abs(a.sky - b.sky) });
 	}
 	const auto indoors = Land(Moment{}, {});
-	Check(least >= 0.5f && most <= 1, "the land keeps at least half of each light, never gets more, and Land=0 takes nothing" + Text(" (least %.2f)", least));
-	Check(shade && moon, "the sky's light goes down more than the sun's, the moon's not at all");
+	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
+	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's stays");
 	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
@@ -577,6 +579,72 @@ static std::string CloudsWrong(const Fault& fault = {})
 	return wrong;
 }
 
+static std::string MistWrong(const Fault& fault = {})
+{
+	// A grey sheet of the kind that hangs round mountains, from 2,000 units away at the left to 130,000 at the right, a tenth of that up, on a clear noon
+	std::vector<D3D_SHADER_MACRO> defines{ { "VC", nullptr }, { "TEXCOORD", nullptr }, { "NORMALS", nullptr }, { "TEXTURE", nullptr }, { "FALLOFF", nullptr }, { "SOFT", nullptr } };
+	Moment m;
+	m.grade = m.air = true;
+	m.fog = { 15000, 300000, 0.65f, 1, { 0.545f, 0.769f, 1 }, { 0.624f, 0.702f, 0.863f } };
+	m.horizon = { 0.725f, 0.788f, 0.902f }, m.skyLower = { 0.373f, 0.49f, 0.706f }, m.sunlight = { 1, 0.85f, 0.72f };
+	const GpuLook look = Fill(m, {});
+	Tuning without;
+	without.mist = 0;
+	const GpuLook off = Fill(m, without);
+	const Fog fog = Follow(look, m.fog);
+	constexpr UINT w = 256;
+	const auto away = [](UINT x) { return 2000 + 128000 * (x + 0.5f) / w; };
+	const auto plain = defines;
+	const auto today = Pixel("Effect.hlsl", defines);
+	defines.push_back({ "LOOK", nullptr });
+	const auto ours = Pixel("Effect.hlsl", defines, fault);
+	std::string wrong;
+	// (the fog comes out of the vertex shader; here the same for the whole sheet, once with what it is near by and once with what it is far away)
+	const float zeros[256][4]{};
+	const auto run = [&](ID3D11PixelShader* pixel, const GpuLook& now, float distance) {
+		float frame[45][4]{}, technique[2][4]{}, material[3][4]{}, geometry[12][4]{};
+		for (int i = 0; i < 4; ++i)
+			frame[43][i] = frame[44][i] = 1;
+		frame[42][0] = 1;
+		technique[0][1] = 1, technique[0][2] = 1;
+		material[0][0] = material[0][1] = material[0][2] = material[0][3] = 1, material[1][0] = 1, material[2][1] = 1e6f;
+		geometry[8][0] = geometry[8][1] = geometry[8][2] = geometry[8][3] = 1;
+		const float hidden = fog.Hidden(distance);
+		const Rgb veil = fog.Colour(hidden);
+		const auto fogged = Before("Effect.hlsl", plain, "o.Position = clip; o.TexCoord0 = float4(0.5, 0.5, 1, 0); o.Color = 1; o.FogAlpha = 1; "
+			"o.WorldPosition = float4(normalize(float3(0, 1, 0.1)) * (2000 + 128000 * at.x), 1); o.FogParam = float4(" + std::to_string(veil[0]) + ", " + std::to_string(veil[1]) + ", " + std::to_string(veil[2]) + ", " + std::to_string(hidden) + ");");
+		const Texture sheet = Flat(0.75f, 0.77f, 0.8f, 0.6f), depth = MakeTexture(w, 4, DXGI_FORMAT_R32G32B32A32_FLOAT, std::vector<float>(w * 4 * 4, 1.0f).data(), 16), white = Flat(1, 1, 1, 1);
+		const auto none = Constants(zeros, sizeof(zeros)), b0 = Constants(technique, sizeof(technique)), b1 = Constants(material, sizeof(material)), b2 = Constants(geometry, sizeof(geometry)),
+				   b12 = Constants(frame, sizeof(frame)), b13 = Constants(&now, sizeof(now));
+		return ReadBack(Draw(pixel, w, 4, { { 0, &sheet }, { 1, &white }, { 2, &white }, { 3, &depth }, { 4, &white } },
+			{ { 0, b0.Get() }, { 1, b1.Get() }, { 2, b2.Get() }, { 5, none.Get() }, { 6, none.Get() }, { 11, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } }, fogged.Get()));
+	};
+	for (const float at : { 8000.0f, 62000.0f }) {
+		const auto was = run(today.Get(), look, at), is = run(ours.Get(), look, at), none = run(ours.Get(), off, at);
+		if (!(was[3] > 0.05f))
+			return "the test draws no mist";
+		for (UINT x = 0; x < w; ++x)
+			for (int i = 0; i < 4; ++i) {
+				const std::size_t n = x * 4 + i;
+				if (none[n] != was[n])
+					wrong = "off is not off";
+				if (i == 3 && is[n] != was[n])
+					wrong = "it hides more or less than before";
+				if (away(x) < kStart - 300 && is[n] != was[n])
+					wrong = Text("something new at %.0f units", away(x));
+				if (!std::isfinite(is[n]))
+					wrong = "no number";
+			}
+		if (at > kStart) {
+			const std::size_t n = static_cast<std::size_t>((at - 2000) / 128000 * w) * 4;
+			std::printf("     a sheet of mist 62,000 units away: %.0f %.0f %.0f with the fog of a level look, ours %.0f %.0f %.0f\n", was[n] * 255, was[n + 1] * 255, was[n + 2] * 255, is[n] * 255, is[n + 1] * 255, is[n + 2] * 255);
+			if (!(is[n] > 1.25f * was[n] && is[n] / is[n + 2] > 1.1f * was[n] / was[n + 2]))
+				wrong = "it is as blue as before";
+		}
+	}
+	return wrong;
+}
+
 static std::string GrassWrong(const Fault& fault = {})
 {
 	// Two pictures of blades: down the picture from the tip (gives most in the wind) to the ground; left straw, right a white plume
@@ -734,8 +802,9 @@ int main(int count, char** words)
 	caught("the fitted fog on what is near", HazeWrong(picture, few, { "float4 fogParam = Look::AirIsOn() ? LookFog : FogParam;", "float4 fogParam = FogParam;" }));
 	caught("shapes in a storm that hides everything", HazeWrong(picture, few, { "smoothstep(0, 0.4, game)", "1" }));
 	caught("depth in place of distance", HazeWrong(picture, few, { "lookRange = length(lookRay.xyz)", "lookRange = fogDistanceFactor" }));
-	good("the day grade of the real shader: off is today's, black stays, darks deeper, a soft top, never backwards, fades as they were", ToneWrong());
+	good("the day grade of the real shader: off is today's, what is not bright is as bright as it was, a soft top, never backwards, fades as they were", ToneWrong());
 	caught("a grade without its switch", ToneWrong({ "if (LookGrade.x > 0 && !isHDR)", "if (!isHDR)" }));
+	caught("a torch's light taken down", ToneWrong({ "return min(light, LookGrade.z) + width", "return light * 0.9 * min(1, LookGrade.z / light) + width" }));
 	caught("a hard top", ToneWrong({ "outputColor = Look::Grade(outputColor);", "outputColor = 1.4 * Look::Grade(outputColor);" }));
 	good("night: grass, rock and snow blue and as bright as before; windows, fires, stars and the blue sky as they were", NightWrong());
 	caught("a wall by a fire gone blue", NightWrong({ "dim * (1 - flame) * (1 - blue)", "dim * (1 - blue)" }));
@@ -745,6 +814,9 @@ int main(int count, char** words)
 	good("our own clouds are lit from the sun's side; anybody else's to the bit as before, and ours too with Clouds=0", CloudsWrong());
 	caught("every cloud taken for ours", CloudsWrong({ "return size.x == size.y * 2 && size.y >= 512;", "return true;" }));
 	caught("the sun taken from the wrong side", CloudsWrong({ "float3(ray.y, -ray.x, 0)", "float3(-ray.y, ray.x, 0)" }));
+	good("the mist round far mountains: nothing new inside 12,000 units, lighter and less blue beyond, hides as much as before, off is off", MistWrong());
+	caught("mist changed up close", MistWrong({ "if (!AirIsOn() || beyond <= 0)", "if (!AirIsOn())" }));
+	caught("mist with all of the haze", MistWrong({ "GameFog(range), LookMist.y)", "GameFog(range), 3)" }));
 	good("grass: shade at its foot, plumes straw and not paper, off is today's", GrassWrong());
 	caught("shade that is not there", GrassWrong({ "diffuseColor = Look::Grass(diffuseColor * shade, albedo);", "diffuseColor = Look::Grass(diffuseColor, albedo);" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());

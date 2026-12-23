@@ -33,9 +33,9 @@ namespace DovakarnLook
 	/** @brief The numbers of [Look], one for each part; 1 is as built, 0 is that part as it was. */
 	struct Tuning
 	{
-		float curve = 1;       // the day grade
+		float curve = 1;       // the day grade: a soft top, fuller colours
 		float night = 1;       // moonlit things blue
-		float land = 1;        // less light on everything under a sky that stays as bright
+		float land = 1;        // less sun on everything under a sky that stays as bright
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
 		float airHeight = 1;   // how far up it reaches
@@ -46,6 +46,7 @@ namespace DovakarnLook
 		float grass = 1;       // grass by day: shade at its foot, no white tips
 		float sky = 1;         // the sky's own dither back to one step of the picture
 		float clouds = 1;      // our own clouds lit from where the sun is; 0: grey
+		float mist = 1;        // the mist round far mountains keeps its own light
 		float grade = 0;       // contrast and colour taken out of what is far; not needed on top of the air
 	};
 
@@ -115,8 +116,8 @@ namespace DovakarnLook
 	// The shader's buffer, register b13
 	struct GpuLook
 	{
-		float grade[4]{ 0, 1, 1, 1 };       // how much (0: today's picture), exposure, contrast, colour
-		float shoulder[4]{ 1, 1, 1, 0 };    // where the soft top starts, the light that comes out white, 1 / its square, toe
+		float grade[4]{ 0, 1, 1, 1 };       // how much (0: today's picture), colour, where the soft top starts, 1 / the square of the light that comes out white
+		float mist[4]{ 0, 1, 0, 0 };        // how much of ours the mist round far mountains has, its share of the haze, its light on top
 		float airRate[4]{ 0, 0, 0, kStart };  // thickness a unit for red, green, blue at the camera's height; where it starts
 		float airShape[4]{};                // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the sun's glow
 		float airDeep[4]{ 0, 0, 0, 1 };     // the air's colour while there is little of it; the units over which it gathers
@@ -135,11 +136,11 @@ namespace DovakarnLook
 	inline Rgb Rate(const Moment& m, const Tuning& t)
 	{
 		// A clear noon. Blue goes first, red last: that is what makes each range of hills bluer than the one before it
-		constexpr float kClear = 3.4e-5f;
-		constexpr Rgb kColours{ 0.78f, 1.0f, 1.28f };
+		constexpr float kClear = 4.0e-5f;
+		constexpr Rgb kColours{ 0.84f, 1.0f, 1.12f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
 		const float hour = 1.15f * m.hour.dawn + 1.0f * m.hour.day + 1.1f * m.hour.dusk + 1.0f * m.hour.night;
-		const float weather = (1 + 0.15f * m.kind.cloudy + 0.7f * m.kind.rain + 1.1f * m.kind.snow);
+		const float weather = (1 + 0.15f * m.kind.cloudy + 0.4f * m.kind.rain + 0.7f * m.kind.snow);
 		// Rain and snow are drops and flakes, far bigger than light's waves: they hide every colour alike
 		Rgb rate{};
 		for (int i = 0; i < 3; ++i)
@@ -151,7 +152,7 @@ namespace DovakarnLook
 	inline float HeightScale(const Moment& m, const Tuning& t)
 	{
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
-		const float clear = 7500 * m.hour.dawn + 9000 * m.hour.day + 8500 * m.hour.dusk + 8000 * m.hour.night;
+		const float clear = 6500 * m.hour.dawn + 7000 * m.hour.day + 7000 * m.hour.dusk + 7000 * m.hour.night;
 		return std::max(500.0f, Mix(clear, 14000, wet) * std::max(t.airHeight, 0.05f));
 	}
 
@@ -222,7 +223,7 @@ namespace DovakarnLook
 		// A thin veil of air is lit from all round and is deeper than the horizon, which is air without end: a far slope goes dark and blue
 		// before it goes pale. With the sun low the air close by lies in shadow and has the blue of the sky above, which the weather's own near
 		// fog colour says best; only behind it all comes the glow of the horizon. Rain and snow have less of either
-		constexpr Rgb kDeep{ 0.60f, 0.80f, 0.92f };
+		constexpr Rgb kDeep{ 0.56f, 0.74f, 0.83f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
 		const float deep = (m.hour.day + 0.5f * m.hour.night) * Mix(1, 0.35f, wet), shadowed = (m.hour.dawn + m.hour.dusk) * Mix(1, 0.35f, wet);
 		const float asBright = std::clamp(0.6f * Light(colour) / std::max(Light(m.fog.nearColour), 1e-3f), 0.2f, 3.0f);
@@ -231,7 +232,7 @@ namespace DovakarnLook
 			g.airColour[i] = colour[i];
 			g.airDeep[i] = Mix(colour[i] * Mix(1, kDeep[i], deep) * (1 - 0.25f * shadowed), std::min(asBright * m.fog.nearColour[i], 1.0f), 0.45f * shadowed);
 		}
-		g.airDeep[3] = Mix(20000, 8000, wet);
+		g.airDeep[3] = Mix(13000, 8000, wet);
 		g.airShape[0] = 1 / scale;
 		g.airShape[1] = 1.2f + thinner;  // from a peak the valleys lie in all of the air there is
 		g.airShape[2] = 1;
@@ -247,6 +248,12 @@ namespace DovakarnLook
 		}
 		g.sun[3] = std::clamp(t.grade, 0.0f, 1.0f);
 
+		// The mist round the mountains hangs high, where our air is thin, and is a cloud itself: with the haze of a level look it drowns in blue while
+		// the rock behind it stands clear. It is given the air it really hangs in, half of it, and by day light enough to stay a cloud
+		g.mist[0] = std::clamp(t.mist, 0.0f, 1.0f);
+		g.mist[1] = 0.5f;
+		g.mist[2] = 0.25f * (1 - m.hour.night);
+
 		// The same sums as the game's own code, in the same order, for the same bits
 		const float over = 1.0f / (m.fog.to - m.fog.from);
 		g.fog[0] = over * m.fog.from;
@@ -258,24 +265,25 @@ namespace DovakarnLook
 		g.fogNear[3] = m.fog.Hidden(kStart);
 	}
 
-	/** @brief What is left of the sun's light on the land and of the sky's. */
+	/** @brief How much of the sun's light the land gets and how much of the sky's, 1 as the game has it. */
 	struct LandLight
 	{
 		float sun = 1, sky = 1;
 	};
 
 	/**
-	 * @brief The land stands darker under its sky, and its shade darker still, as an eye or a camera sees it that takes the sky in too.
+	 * @brief The land stands darker under its sky where the sun is on it, and what stands against the light keeps its drawing.
 	 *
 	 * The game lights both so that a meadow is as bright as the clouds over it. This is a share of the game's own two lights (the shaders know
-	 * nothing of it), so water, smoke, people and shadows follow by themselves. The moon's light stays; under rain clouds there is little to take.
+	 * nothing of it), so water, smoke, people and shadows follow by themselves. By day only the sun is taken down: what stands against the
+	 * light keeps all of the sky's and a wall beside a torch all of the torch's. The moon's light stays; under rain clouds there is little to do.
 	 */
 	inline LandLight Land(const Moment& m, const Tuning& t)
 	{
 		if (!m.grade)
 			return {};
 		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
-		return { 1 - much * (0.17f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low), 1 - much * (0.38f * m.hour.day * Mix(0.4f, 1, bright) + 0.35f * low + 0.15f * m.hour.night) };
+		return { 1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low), 1 - much * (0.10f * low + 0.15f * m.hour.night) };
 	}
 
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */
@@ -293,16 +301,12 @@ namespace DovakarnLook
 		if (day <= 0)
 			return;
 		g.grade[0] = day;
-		g.grade[1] = Mix(1, 0.96f, day);
-		g.grade[2] = Mix(1, 1.42f, day);
-		g.grade[3] = Mix(1, 1.20f, day);
-		const float knee = Mix(1, 0.80f, std::min(day, 1.0f)), white = Mix(1, 1.9f, std::min(day, 1.0f));
+		g.grade[1] = Mix(1, 1.20f, day);
+		const float knee = Mix(1, 0.75f, std::min(day, 1.0f)), white = Mix(1, 1.9f, std::min(day, 1.0f));
 		// The light that comes out white, counted in widths of the soft part above the knee
 		const float over = (white - knee) / std::max(1 - knee, 1e-3f);
-		g.shoulder[0] = knee;
-		g.shoulder[1] = white;
-		g.shoulder[2] = 1 / (over * over);
-		g.shoulder[3] = 0.18f;  // darker than this it is dimmed no further: black stays where it is, shade keeps its shape
+		g.grade[2] = knee;
+		g.grade[3] = 1 / (over * over);
 	}
 
 	inline void FillSharpen(GpuLook& g, const Moment& m, const Tuning& t)

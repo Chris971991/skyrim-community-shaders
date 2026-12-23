@@ -46,10 +46,10 @@ int main(int argc, char** argv)
 	m.cameraHeight = one("cameraHeight");
 	Tuning t;
 	t.curve = one("Curve", 1), t.night = one("Night", 1), t.land = one("Land", 1), t.air = one("Air", 1), t.airThick = one("AirThick", 1), t.airHeight = one("AirHeight", 1);
-	t.sunGlow = one("SunGlow", 1), t.grade = one("Grade", 0);
+	t.sunGlow = one("SunGlow", 1), t.mist = one("Mist", 1), t.grade = one("Grade", 0);
 	const GpuLook look = Fill(m, t), none;
 	const auto left = Land(m, t);
-	std::printf("left of the light on the land: the sun's %.3f, the sky's %.3f\n", left.sun, left.sky);
+	std::printf("the light on the land: %.3f of the sun's, %.3f of the sky's\n", left.sun, left.sky);
 	for (const float d : { 12000.0f, 25000.0f, 46000.0f, 64000.0f, 100000.0f, 200000.0f }) {
 		const float start = m.fog.Hidden(kStart);
 		const Rgb through = Through(look, d);

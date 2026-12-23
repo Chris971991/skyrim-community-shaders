@@ -9,8 +9,8 @@
 
 cbuffer LookPerFrame : register(b13)
 {
-	float4 LookGrade : packoffset(c0);      // how much of the day grade (0: today's picture), exposure, contrast, colour
-	float4 LookShoulder : packoffset(c1);   // where the soft top starts, the light that comes out white, 1 / its square, toe
+	float4 LookGrade : packoffset(c0);      // how much of the day grade (0: today's picture), colour, where the soft top starts, 1 / the square of the light that comes out white
+	float4 LookMist : packoffset(c1);       // how much of ours the mist round far mountains has, its share of the haze, its light on top
 	float4 LookAirRate : packoffset(c2);    // thickness a unit for red, green, blue; the distance where our air starts
 	float4 LookAirShape : packoffset(c3);   // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the glow
 	float4 LookAirDeep : packoffset(c4);    // its colour while there is little of it; the units over which it gathers
@@ -26,20 +26,19 @@ cbuffer LookPerFrame : register(b13)
 
 namespace Look
 {
-	// How strong a light comes out by day: a little darker, dark things darker still, and a soft top in place of a wall at white
+	// How strong a light comes out by day: a soft top in place of a wall at white. What is darker stays: shade, and the light of a torch in it
 	float3 Bend(float3 light)
 	{
-		float3 bent = light * LookGrade.y * pow(max(light, LookShoulder.w), LookGrade.z - 1);
-		float width = 1 - LookShoulder.x;
-		float3 over = max(0, bent - LookShoulder.x) / width;
-		return min(bent, LookShoulder.x) + width * min(1, over * (1 + over * LookShoulder.z) / (1 + over));
+		float width = 1 - LookGrade.z;
+		float3 over = max(0, light - LookGrade.z) / width;
+		return min(light, LookGrade.z) + width * min(1, over * (1 + over * LookGrade.w) / (1 + over));
 	}
 
 	// Today's picture in, ours out. Bent by its strongest colour, the other two with it, so that grass stays gold and snow blue;
 	// what is far hotter than white (fire, the sun on water) burns out to white as it does today
 	float3 Grade(float3 colour)
 	{
-		colour = max(0, lerp(Color::RGBToLuminance(colour), colour, LookGrade.w));
+		colour = max(0, lerp(Color::RGBToLuminance(colour), colour, LookGrade.y));
 		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
 		return lerp(colour * (Bend(strongest).x / strongest), Bend(colour), smoothstep(1.6, 4, strongest));
 	}
@@ -67,7 +66,7 @@ namespace Look
 	// `seen` is the thing with the game's own fog of the first LookAirRate.w units over it, `atStart` how much that fog hides there and `here` how
 	// much it would at the thing itself; `ray` goes from the camera to it, `beyond` is how far it is past those units. Real distance, not depth:
 	// nothing swims as the camera turns, and a wide screen's sides are as hazy as its middle
-	float3 Air(float3 seen, float3 ray, float range, float beyond, float atStart, float here)
+	float3 Air(float3 seen, float3 ray, float range, float beyond, float atStart, float here, float share = 1)
 	{
 		float3 look = ray / range;
 		float climb = max(look.z * LookAirShape.x, -LookAirShape.y / range);
@@ -75,7 +74,7 @@ namespace Look
 		float shape = abs(x) < 1e-3 ? 1 - 0.5 * x : (1 - exp(-x)) / x;
 		// It gathers: little on the slopes that follow, more and more on each one behind them
 		float way = beyond * beyond / (beyond + LookAirDeep.w) * exp(-climb * LookAirRate.w) * shape;
-		float3 ours = exp(-LookAirRate.xyz * way);
+		float3 ours = exp(-LookAirRate.xyz * (way * share));
 
 		// Never clearer than the game's own weather out there: a storm stays a storm. For each part its fog takes in between, the game adds exactly
 		// near + (far - near) * (here + atStart - here * atStart), so without any air of ours this is today's picture
@@ -90,6 +89,19 @@ namespace Look
 		// Where the game's fog lets nothing through nothing shows, neither a mountain's shape in the colour of the air before it
 		float3 air = lerp(theirs, lerp(LookAirDeep.xyz, LookAirColour.xyz, full) + LookGlow.xyz * glow * through, smoothstep(0, 0.4, game));
 		return seen * through + air * (1 - ours) + theirs * (ours - through);
+	}
+
+	// The mist round far mountains, a see-through thing: `own` is its own light, `fogged` that with the fog of a level look, which is all it has
+	float3 Mist(float3 own, float3 fogged, float3 ray)
+	{
+		float range = length(ray), beyond = range - LookAirRate.w;
+		[branch] if (!AirIsOn() || beyond <= 0)
+		{
+			return fogged;
+		}
+		float atStart = GameFog(LookAirRate.w);
+		float3 seen = lerp(own * (1 + LookMist.z * smoothstep(0, 12000, beyond)), lerp(LookFogNear.xyz, LookFogFar.xyz, atStart), atStart);
+		return lerp(fogged, Air(seen, ray, range, beyond, atStart, GameFog(range), LookMist.y), LookMist.x);
 	}
 
 	// The game's tile holds 0 to 63 of 255 in an order that spreads evenly; half a step up and half a step down of a picture of 8 bits, as
@@ -115,7 +127,7 @@ namespace Look
 		float warm = smoothstep(1.03, 1.2, blade.x / max(blade.z, 1e-4)) * smoothstep(0.9, 1.0, blade.x / max(blade.y, 1e-4));
 		float pale = smoothstep(0.45, 0.75, most) * smoothstep(0.5, 0.75, least / most);
 		// (by night it swallows the moonlight that rock and snow throw back)
-		return lerp(1, lerp(lerp(float3(1.0, 0.75, 0.51), float3(0.76, 0.62, 0.43), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
+		return lerp(1, lerp(lerp(float3(0.88, 0.66, 0.45), float3(0.70, 0.57, 0.40), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
 	}
 
 	// ... and blades in the sun stay under white

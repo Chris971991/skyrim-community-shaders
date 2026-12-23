@@ -314,3 +314,30 @@ Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Pa
 - extern/bullet3-headers: 14 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body. Nothing of
   Bullet's is compiled or linked beside what is inline in them.
 - [Wind] Cloth in CommunityShaders_DovakarnServer.ini: how hard gusts push cloth, 0 to 3, 1 when not named, 0 is not at all.
+
+The look (2026-12-23, branch dovakarn/wind). Served; one switch for everyone in the server's file. It changes the picture, on purpose,
+when it is on. Off, every picture is the one of before, to the bit: also when it was on a moment ago.
+- src/Dovakarn/LookAir.h: every number of it, worked out once a frame from the weather, the hour and the sun. No game code in it, so
+  tools/look runs the same file. features/Look/Shaders/Look/Look.hlsli is the shaders' half: one constant buffer, pixel shader register b13.
+- The day (ISHDR.hlsl): a soft top instead of a wall at white and fuller colours, bent by the strongest of the three so that none of them
+  turns; what is darker than three quarters of white stays as bright as it was. None of it at night, indoors, on the map or behind a
+  loading screen. At night what is dim turns blue instead.
+- The light on the land (src/Features/Look.cpp, src/Hooks.cpp): a bright day's sun is a third weaker, in the engine's own light, so everything
+  follows; shade keeps the sky's light and lamps keep theirs. It costs nothing.
+- The air (ISSAOComposite.hlsl): past 12,000 units our haze in place of the game's fog: by real distance, blue first, thick low down, ending
+  in the horizon's own colour, never thinner than the weather's fog. Nearer than that the fog is the game's, to the bit: the server shows
+  players to each other up to there, and nobody may see more or less than before. Water, effects and see-through things keep their shaders;
+  Look.cpp hands them fog numbers fitted to ours (DovakarnLook::Follow).
+- The sky (Sky.hlsl): its dither is one step of 255 high again. Community Shaders 1.8.0 (ee5037eaf) made it ten, a checkerboard on the
+  screen. Our own cloud pictures are lit from where the sun is (features/Look/Shaders/Look/Clouds.hlsli); other clouds are left alone.
+- Far trees, far snow and grass (Lighting.hlsl, RunGrass.hlsl): the sun through far leaves, a softer edge of the snow on far rock, shade at
+  the foot of the grass and no white tips.
+- The mist round far mountains (Effect.hlsl, only the kind the file itself calls IS_VOLUMETRIC_FOG) is given our air where it really hangs, half
+  of it, in place of the fog of a level look, which made it bluer than the rock behind it.
+- Native anti-aliasing (ISTemporalAA.hlsl) sharpens what is far a third as much as what is near.
+- Without the LOOK define all seven files compile to the same code as before. In a game's folder they are ISHDRLook, ISSAOCompositeLook,
+  ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 32 of a player's 3,435 compiled
+  shaders are made anew, in cache files of their own ("-look2", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+- [Look] in CommunityShaders_DovakarnServer.ini: Enabled=0 (default) or 1, and one number for each part, all listed in src/Features/Look.h and
+  read again when the file changes. The same keys in the player's own CommunityShaders_Dovakarn.ini win, for a trial.
+- tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check.

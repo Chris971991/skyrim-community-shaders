@@ -52,7 +52,7 @@ namespace LookClouds
 		// (and a weather that wants dark clouds has them dark on that side too)
 		float open = lerp(0.42, 1.0, smoothstep(0.0, 0.5, sun.z)) * saturate(1.25 / kEngine * max(colour.x, max(colour.y, colour.z)));
 		// Clouds light one another: what reaches one from all round is whiter than the bare sky
-		skyLight += (dot(skyLight, float3(0.2126, 0.7152, 0.0722)) - skyLight) * 0.45;
+		skyLight += (dot(skyLight, float3(0.2126, 0.7152, 0.0722)) - skyLight) * 0.25;
 		float3 lit = pow(abs(colour), 2.2) * (1.05 * straight + 1.1 * glow) + pow(abs(skyLight * kEngine * open), 2.2) * rest.z;
 		return pow(abs(lit), 1.0 / 2.2);
 	}

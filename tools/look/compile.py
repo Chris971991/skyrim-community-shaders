@@ -22,13 +22,17 @@ gather, compile_, body = scope["gather"], scope["compile"], scope["body"]
 every = ["DYNAMIC_CUBEMAPS", "CLOUD_SHADOWS", "LIGHT_LIMIT_FIX", "ISL", "LOD_BLENDING", "WETNESS_EFFECTS", "TERRAIN_BLENDING", "TERRAIN_SHADOWS",
          "UNIFIED_WATER", "SKYLIGHTING", "IBL", "SSS"]
 served = {"Lighting": every + ["EXTENDED_MATERIALS", "EXTENDED_TRANSLUCENCY", "SCREEN_SPACE_SHADOWS", "CS_HAIR", "TERRAIN_VARIATION", "WATER_EFFECTS"],
-          "Sky": every, "RunGrass": every + ["GRASS_LIGHTING", "GRASS_COLLISION", "SCREEN_SPACE_SHADOWS"], "ImageSpace": every}
+          "Sky": every, "Effect": every, "RunGrass": every + ["GRASS_LIGHTING", "GRASS_COLLISION", "SCREEN_SPACE_SHADOWS"], "ImageSpace": every}
 image = {"ISHDRTonemapBlendCinematic": ("ISHDR", ["BLEND", "CINEMATIC"]), "ISHDRTonemapBlendCinematicFade": ("ISHDR", ["BLEND", "CINEMATIC", "FADE"]),
          "ISSAOCompositeFog": ("ISSAOComposite", ["APPLY_FOG"]), "ISSAOCompositeSAOFog": ("ISSAOComposite", ["APPLY_SAO", "APPLY_FOG"]), "ISTemporalAA": ("ISTemporalAA", [])}
 bits = {0: "VC", 1: "SKINNED", 2: "MODELSPACENORMALS", 4: "DEFERRED", 9: "SPECULAR", 10: "SOFT_LIGHTING", 11: "RIM_LIGHTING", 12: "BACK_LIGHTING", 15: "PROJECTED_UV", 18: "WORLD_MAP",
         20: "DO_ALPHA_TEST"}
 
+flags = {0: "VC", 1: "TEXCOORD", 2: "TEXCOORD_INDEX", 3: "SKINNED", 4: "NORMALS", 5: "BINORMAL_TANGENT", 6: "TEXTURE", 7: "INDEXED_TEXTURE", 8: "FALLOFF", 18: "SOFT"}
+
 def changes(kind, d):  # Look::ChangesShader
+    if kind == "Effect":
+        return d & 0x40151 == 0x40151 and not d & 0xCC1FC08
     if kind == "Sky":
         return d & 255 in (1, 4, 5, 6, 8)
     if kind == "RunGrass":
@@ -39,6 +43,8 @@ def changes(kind, d):  # Look::ChangesShader
     return technique in (13, 15) and d & 0x8000 and not d & 0x40008
 
 def defines(kind, d):
+    if kind == "Effect":
+        return [n for b, n in flags.items() if d >> b & 1]
     if kind == "Sky":
         return {1: ["TEX", "DITHER"], 4: ["TEX", "CLOUDS"], 5: ["TEX", "CLOUDS", "TEXLERP"], 6: ["TEX", "CLOUDS", "TEXFADE"], 8: ["DITHER"]}[d & 255] + (["DEFERRED"] if d >> 8 else [])
     if kind == "RunGrass":
@@ -52,7 +58,7 @@ for folder in sorted(p for p in cache.iterdir() if p.is_dir()):
     if folder.name in image:
         file, own = image[folder.name]
         todo += [(folder.name, file, d, own + served["ImageSpace"]) for d in found]
-    elif folder.name in ("Sky", "RunGrass", "Lighting"):
+    elif folder.name in ("Sky", "RunGrass", "Lighting", "Effect"):
         todo += [(folder.name, folder.name, d, defines(folder.name, d) + served[folder.name]) for d in found if changes(folder.name, d)]
 todo = [t for t in todo if args.only in t[0]]
 
@@ -85,6 +91,6 @@ with tempfile.TemporaryDirectory() as tmp:
             print(f"{'FAIL' if problems else 'ok  '} {name} {d:X}: {was[0]} -> {on[0]} instructions" + "".join("\n     " + p for p in problems), flush=True)
 kinds = {}
 for name, *_ in todo:
-    kinds[name if name in ("Sky", "RunGrass", "Lighting") else "image"] = kinds.get(name if name in ("Sky", "RunGrass", "Lighting") else "image", 0) + 1
+    kinds[name if name in ("Sky", "RunGrass", "Lighting", "Effect") else "image"] = kinds.get(name if name in ("Sky", "RunGrass", "Lighting", "Effect") else "image", 0) + 1
 print(f"{len(todo)} of that game's {here} shaders are compiled anew for the look ({', '.join(f'{k} {v}' for k, v in kinds.items())}), {failed} failed")
 sys.exit(1 if failed or not todo else 0)
