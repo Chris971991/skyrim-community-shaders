@@ -7,7 +7,13 @@
 
 #include "Common/Color.hlsli"
 
-cbuffer LookPerFrame : register(b13)
+#if defined(VSHADER)  // (the grass's; b13 is the wind's there)
+#	define LOOK_SLOT b3
+#else
+#	define LOOK_SLOT b13
+#endif
+
+cbuffer LookPerFrame : register(LOOK_SLOT)
 {
 	float4 LookGrade : packoffset(c0);      // how much of the day grade (0: today's picture), colour, where the soft top starts, 1 / the square of the light that comes out white
 	float4 LookMist : packoffset(c1);       // how much of ours the mist round far mountains has, its share of the haze, its light on top
@@ -22,6 +28,7 @@ cbuffer LookPerFrame : register(b13)
 	float4 LookFogFar : packoffset(c10);    // w: how much brighter the open sky is than the light it gives the land
 	float4 LookSharpen : packoffset(c11);   // device depth where it starts to ease off, 1 / the way to where it is done, share left, 1: on
 	float4 LookParts : packoffset(c12);     // light through far leaves, the edge of far snow, the sky's dither, grass
+	float4 LookField : packoffset(c13);     // how far one stretch of grass differs from the next, the kind of it, its height, one to spare
 };
 
 namespace Look
@@ -84,7 +91,7 @@ namespace Look
 		// The sun lights the air in front of a thing, most where there is some air and still something to see: full air is the sky's colour
 		float g = LookAirShape.w;
 		float glow = pow((1 - g) * (1 - g) / (1 + g * g - 2 * g * dot(look, LookSun.xyz)), 1.5);
-		float full = (1 - ours.y) * (1 - ours.y) * (1 - ours.y);
+		float full = (1 - ours.y) * (1 - ours.y);
 		float3 theirs = lerp(LookFogNear.xyz, LookFogFar.xyz, here + atStart - here * atStart);
 		// Where the game's fog lets nothing through nothing shows, neither a mountain's shape in the colour of the air before it
 		float3 air = lerp(theirs, lerp(LookAirDeep.xyz, LookAirColour.xyz, full) + LookGlow.xyz * glow * through, smoothstep(0, 0.4, game));
@@ -104,6 +111,19 @@ namespace Look
 		return lerp(fogged, Air(seen, ray, range, beyond, atStart, GameFog(range), LookMist.y), LookMist.x);
 	}
 
+#if defined(PSHADER)
+	// A fog that hides every mountain hides the foot of the sky as well, or they stand as pale cut-outs before dark storm clouds. It lies low: the
+	// higher one looks, the less of it is in the way. In any weather that hides 8 tenths or less of what is 60,000 units away the sky stays to the
+	// bit. For the dome and each layer of clouds alike, so that together they are the sky behind that much fog
+	float3 Closed(float3 sky, float3 ray)
+	{
+		static const float kEngine = 1.0 / 1.2;  // what the game multiplies the weather's colours with, in the sky and over the land
+		float closed = AirIsOn() ? smoothstep(0.8, 1, GameFog(60000)) : 0;
+		float hidden = GameFog(3000 / pow(max(normalize(ray).z, 0.02), 1.5));  // straight above 3,000 units of it, at a high peak's top 15,000
+		return closed > 0 ? lerp(sky, kEngine * Color::Fog(lerp(LookFogNear.xyz, LookFogFar.xyz, hidden)), closed * hidden) : sky;
+	}
+#endif
+
 	// The game's tile holds 0 to 63 of 255 in an order that spreads evenly; half a step up and half a step down of a picture of 8 bits, as
 	// bright as the day makes it (1.5 times and a little less)
 	static const float kTileMean = 31.5 / 255;
@@ -116,18 +136,18 @@ namespace Look
 	// Shade at the foot of the grass, where the blades beside it stand in the light and in the sky's
 	float GrassFoot(float give, float down)
 	{
-		return 1 - 0.55 * LookParts.w * (1 - smoothstep(0, 0.22, give)) * saturate(down * 2 - 0.2);
+		return 1 - 0.45 * LookParts.w * (1 - smoothstep(0, 0.22, give)) * saturate(down * 2 - 0.2);
 	}
 
-	// Dry grass a tone deeper and redder, as in autumn, and pale plumes straw rather than paper: what a picture's colour is multiplied by. Snow on
-	// grass and green blades (neither warm) keep their colour
-	float3 Straw(float3 blade)
+	// Dry grass a little deeper and pale plumes calm, not paper: how much of their light they keep. Never another hue, the colour of the grass is
+	// its picture's own. Snow on grass and green blades (neither warm) keep all of it
+	float Straw(float3 blade)
 	{
 		float most = max(max(blade.x, blade.y), max(blade.z, 1e-4)), least = min(min(blade.x, blade.y), blade.z);
 		float warm = smoothstep(1.03, 1.2, blade.x / max(blade.z, 1e-4)) * smoothstep(0.9, 1.0, blade.x / max(blade.y, 1e-4));
 		float pale = smoothstep(0.45, 0.75, most) * smoothstep(0.5, 0.75, least / most);
 		// (by night it swallows the moonlight that rock and snow throw back)
-		return lerp(1, lerp(lerp(float3(0.88, 0.66, 0.45), float3(0.70, 0.57, 0.40), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
+		return lerp(1, lerp(lerp(0.95, 0.72, pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
 	}
 
 	// ... and blades in the sun stay under white

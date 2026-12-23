@@ -1329,7 +1329,7 @@ namespace SIE
 			// compiles those few once and never touches the rest of the cache
 			if (a_wind)
 				suffix += std::format(L"-wind{}", Wind::kShaderRevision);
-			if (a_look)  // the pixel shaders of the look, likewise
+			if (a_look)  // the shaders of the look, likewise
 				suffix += std::format(L"-look{}", Look::kShaderRevision);
 			if (a_join)  // the vertex shaders of joined grass
 				suffix += std::format(L"-join{}", DovakarnGrassJoin::kShaderRevision);
@@ -1407,9 +1407,10 @@ namespace SIE
 
 			// check diskcache
 			const bool withWind = globals::features::wind.ChangesShader(type, shaderClass == ShaderClass::Vertex, descriptor);
-			const bool withLook = shaderClass == ShaderClass::Pixel && globals::features::look.ChangesShader(shader, descriptor);
+			const bool withLook = (shaderClass == ShaderClass::Pixel || type == RE::BSShader::Type::Grass) && globals::features::look.ChangesShader(shader, descriptor);
 			const bool joined = type == RE::BSShader::Type::Grass && shaderClass == ShaderClass::Vertex && (descriptor & DovakarnGrassJoin::kJoined);
-			const wchar_t* ours = joined ? L"Join" : withWind ? L"Wind" : withLook ? L"Look" : L"";
+			// (the look's grass file holds the wind as well, and both halves of the grass have to come from one file; joined grass is that same file)
+			const wchar_t* ours = joined ? L"Join" : withLook ? L"Look" : withWind ? L"Wind" : L"";
 			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook, joined);
 			ID3DBlob* shaderBlob = nullptr;
 

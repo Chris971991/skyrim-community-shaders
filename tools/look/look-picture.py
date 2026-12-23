@@ -78,7 +78,7 @@ if args.grass:  # near by, what RunGrass.hlsl does to the colour of dry grass, o
     paper = (picture.min(2) > 0.9) & (not plan.get("snowNear"))  # burnt: a plume
     warm, colour = np.where(paper, 1, warm), np.where(paper, 1, colour)
     pale = step(0.45, 0.75, most) * step(0.5, 0.75, least / most)
-    blade = (np.array([0.88, 0.66, 0.45]) * (1 - pale[..., None]) + np.array([0.70, 0.57, 0.40]) * pale[..., None]) / np.array(plan.get("grassHas", [1, 1, 1]))
+    blade = (0.95 * (1 - pale[..., None]) + 0.72 * pale[..., None]) / np.array(plan.get("grassHas", [1, 1, 1]))
     where = (warm * np.maximum(colour, pale) * (distance < 14000) * ~sky)[..., None]
     lit = mine * (1 + (blade - 1) * where)
     over = np.maximum(0, lit.max(2, keepdims=True) - 0.7) * where
