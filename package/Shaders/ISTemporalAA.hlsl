@@ -37,6 +37,10 @@ cbuffer PerGeometry : register(b2)
 	float4 ThresholdParams : packoffset(c5);
 };
 
+#if defined(LOOK)
+#	include "Look/Look.hlsli"
+#endif
+
 // Decompiler comparison idiom: cmp(expr) => -(expr), used as a truthy mask in ?: selects.
 #define cmp -
 
@@ -470,11 +474,17 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	sampleUV.xyw = saturate(motionReject.xxx * sampleUV.xyw + tapMin.yzw);
 
+#		if defined(LOOK)
+	// Far things stay as soft as the air makes them: sharpened, they are as busy as what stands in front of us
+	float2 sharpening = BlendParams.zw * Look::Sharpness(depthTex.Sample(depthSampler, drCenter).x);
+#		else
+	float2 sharpening = BlendParams.zw;
+#		endif
 	tapA0.xyz = sampleUV.xyw + -corner.xyz;
-	sampleUV.xyw = saturate(tapA0.xyz * BlendParams.zzz + sampleUV.xyw);
+	sampleUV.xyw = saturate(tapA0.xyz * sharpening.xxx + sampleUV.xyw);
 
 	corner.xyz = corner.xyz + -sampleUV.xyw;
-	corner.yzw = saturate(BlendParams.www * corner.xyz + sampleUV.xyw);
+	corner.yzw = saturate(sharpening.yyy * corner.xyz + sampleUV.xyw);
 #	endif
 
 	motionReject.y = motionReject.x * motionReject.z + centerMeta.x;

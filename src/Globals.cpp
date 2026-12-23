@@ -39,6 +39,7 @@
 #include "Features/WaterEffects.h"
 #include "Features/CSEditor.h"
 #include "Features/WetnessEffects.h"
+#include "Features/Look.h"
 #include "Features/Wind.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
@@ -99,6 +100,7 @@ namespace globals
 		TruePBR truePBR{};
 		Skin skin{};
 		Wind wind{};  // Dovakarn
+		Look look{};  // Dovakarn
 
 		namespace llf
 		{

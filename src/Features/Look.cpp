@@ -1,0 +1,312 @@
+#include "Features/Look.h"
+
+// Dovakarn fork of Community Shaders (GPL-3.0 with the Modding and Linking exceptions): see Features/Look.h for what this is
+// and its switches.
+//
+// Everything it needs is in the game's sky already: the hour, the weather, the horizon's colour, the sun. Every player's game
+// works the same picture out of the same sky, so two people side by side see the same haze.
+
+#include "Buffer.h"
+#include "DovakarnShadows.h"
+#include "Globals.h"
+#include "ShaderCache.h"
+#include "State.h"
+#include "Utils/Game.h"
+
+namespace
+{
+	constexpr UINT kSlot = 13;  // of the pixel shaders; the wind's is the vertex shaders'
+
+	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
+	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
+		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl" };
+
+	// The types with a shader in ChangesShader
+	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass };
+
+	using Colour = RE::TESWeather::ColorTypes;
+
+	DovakarnLook::Rgb ToRgb(const RE::NiColor& a) { return { a.red, a.green, a.blue }; }
+
+	DovakarnLook::Fog FogOf(const RE::Sky& a_sky)
+	{
+		return { a_sky.fogNear, a_sky.fogFar, a_sky.fogPower, a_sky.fogClamp, ToRgb(a_sky.skyColor[Colour::kFogNear]), ToRgb(a_sky.skyColor[Colour::kFogFar]) };
+	}
+
+	void Leave(RE::Sky& a_sky, const DovakarnLook::Fog& a_fog)
+	{
+		a_sky.fogNear = a_fog.from;
+		a_sky.fogFar = a_fog.to;
+		a_sky.fogPower = a_fog.power;
+		a_sky.fogClamp = a_fog.most;
+		a_sky.skyColor[Colour::kFogNear] = { a_fog.nearColour[0], a_fog.nearColour[1], a_fog.nearColour[2] };
+		a_sky.skyColor[Colour::kFogFar] = { a_fog.farColour[0], a_fog.farColour[1], a_fog.farColour[2] };
+	}
+
+	bool Same(const DovakarnLook::Fog& a, const DovakarnLook::Fog& b)
+	{
+		return a.from == b.from && a.to == b.to && a.power == b.power && a.most == b.most && a.nearColour == b.nearColour && a.farColour == b.farColour;
+	}
+
+	DovakarnLook::Kind KindOf(const RE::TESWeather* a_weather)
+	{
+		using Flag = RE::TESWeather::WeatherDataFlag;
+		DovakarnLook::Kind kind;
+		if (a_weather) {
+			const auto& flags = a_weather->data.flags;
+			kind.cloudy = flags.any(Flag::kCloudy) ? 1.0f : 0.0f;
+			kind.rain = flags.any(Flag::kRainy) ? 1.0f : 0.0f;
+			kind.snow = flags.any(Flag::kSnow) ? 1.0f : 0.0f;
+		}
+		return kind;
+	}
+}
+
+Look::Switches Look::Read()
+{
+	// The player's own file (a trial), else the server's, else the default; nonsense is the default too
+	const auto number = [](const char* a_key, float a_default, float a_min, float a_max) {
+		for (const char* path : { DovakarnShadows::kIniPath, DovakarnShadows::kServerIniPath }) {
+			char text[32]{};
+			GetPrivateProfileStringA("Look", a_key, "", text, sizeof(text), path);
+			char* end = text;
+			const float value = std::strtof(text, &end);
+			if (end != text)
+				return value >= a_min && value <= a_max ? value : a_default;
+		}
+		return a_default;
+	};
+	Switches read;
+	read.enabled = number("Enabled", 0, -1e6f, 1e6f) != 0;
+	read.log = GetPrivateProfileIntA("Look", "Log", 0, DovakarnShadows::kIniPath) != 0;
+	auto& t = read.tuning;
+	t.curve = number("Curve", 1, 0, 1.5f);
+	t.air = number("Air", 1, 0, 1);
+	t.airThick = number("AirThick", 1, 0, 4);
+	t.airHeight = number("AirHeight", 1, 0.1f, 10);
+	t.sunGlow = number("SunGlow", 1, 0, 4);
+	t.farLeaves = number("FarLeaves", 1, 0, 2);
+	t.farSharpen = number("FarSharpen", 1, 0, 1);
+	t.farSnow = number("FarSnow", 1, 0, 1);
+	t.grass = number("Grass", 1, 0, 1.5f);
+	t.sky = number("Sky", 1, 0, 1);
+	t.grade = number("Grade", 0, 0, 1);
+	return read;
+}
+
+void Look::Take(const Switches& a_switches)
+{
+	switches = a_switches;
+	const auto& t = switches.tuning;
+	logger::info("[Dovakarn look] {}: Curve={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Grade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.grade,
+		switches.log);
+}
+
+void Look::PostPostLoad()
+{
+	// Only called when Look.ini is there and fits
+	available = true;
+	for (const auto* file : kFiles) {
+		std::error_code ec;
+		if (!std::filesystem::exists(file, ec)) {
+			logger::warn("[Dovakarn look] off: {} is not there", std::filesystem::path(file).string());
+			available = false;
+		}
+	}
+	Take(Read());
+	loaded = available && switches.enabled;
+}
+
+void Look::PollSwitches()
+{
+	if (seenRereads == DovakarnShadows::rereads)
+		return;
+	seenRereads = DovakarnShadows::rereads;
+	if (!available)
+		return;
+	Take(Read());
+	cost = {};
+	if (switches.enabled == loaded)
+		return;
+
+	loaded = switches.enabled;
+	if (!loaded) {
+		PutBack(globals::game::sky);
+		ID3D11Buffer* none = nullptr;
+		globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &none);
+		buffer.reset();
+		now = shown = {};
+	}
+	// The compiled shaders of these types were built the other way: they come back from the other way's cache files
+	for (const auto type : kTypes)
+		globals::shaderCache->Clear(type);
+}
+
+// Must cover every permutation whose code changes with LOOK
+bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const
+{
+	if (!loaded)
+		return false;
+	using Flags = SIE::ShaderCache::LightingShaderFlags;
+	using Techniques = SIE::ShaderCache::LightingShaderTechniques;
+	const auto bit = [](auto a_flag) { return static_cast<uint32_t>(a_flag); };
+	switch (a_shader.shaderType.get()) {
+	case RE::BSShader::Type::Sky:
+		{
+			const uint32_t technique = a_descriptor & 255;
+			return technique == bit(SIE::ShaderCache::SkyShaderTechniques::SunGlare) || technique == bit(SIE::ShaderCache::SkyShaderTechniques::Sky);
+		}
+	case RE::BSShader::Type::Grass:
+		return (a_descriptor & 0b1111) != bit(SIE::ShaderCache::GrassShaderTechniques::RenderDepth);
+	case RE::BSShader::Type::Lighting:
+		{
+			const uint32_t technique = (a_descriptor >> 24) & 0x3F;
+			// Far trees (the distant views' own): plain, with holes, nothing else
+			if (technique == bit(Techniques::None))
+				return (a_descriptor & ~bit(Flags::Deferred)) == (bit(Flags::VC) | bit(Flags::DoAlphaTest));
+			// Far rock and mountains with snow on them, not those of the world map
+			if (technique == bit(Techniques::LODObjects) || technique == bit(Techniques::LODObjectHD))
+				return (a_descriptor & bit(Flags::ProjectedUV)) && !(a_descriptor & (bit(Flags::WorldMap) | bit(Flags::TruePbr)));
+			return false;
+		}
+	case RE::BSShader::Type::ImageSpace:
+		{
+			const std::string_view name = a_shader.fxpFilename ? a_shader.fxpFilename : "";
+			return name == "ISHDRTonemapBlendCinematic" || name == "ISHDRTonemapBlendCinematicFade" || name == "ISSAOCompositeFog" ||
+			       name == "ISSAOCompositeSAOFog" || name == "ISTemporalAA";
+		}
+	default:
+		return false;
+	}
+}
+
+bool Look::Outside(const RE::Sky* a_sky)
+{
+	const auto* player = globals::game::player;
+	if (!a_sky || !player || a_sky->mode != RE::Sky::Mode::kFull)
+		return outside = false;
+	const auto* cell = player->GetParentCell();
+	const auto* world = player->GetWorldspace();
+	if (cell && cell->IsInteriorCell())
+		return outside = false;
+	if (!world)  // between two cells: where it was a frame ago
+		return outside;
+	while (world->parentWorld && world->parentUseFlags.any(RE::TESWorldSpace::ParentUseFlag::kUseLODData))
+		world = world->parentWorld;
+	const std::string_view name = world->editorID.c_str() ? world->editorID.c_str() : "";
+	return outside = name == "Tamriel" || name == "DLC2SolstheimWorld" || name == "DLC01FalmerValley";
+}
+
+void Look::PutBack(RE::Sky* a_sky)
+{
+	if (written && a_sky && Same(FogOf(*a_sky), ours))
+		Leave(*a_sky, game);
+	written = false;
+}
+
+void Look::OnSkyUpdateColors(RE::Sky* a_sky)
+{
+	if (!loaded || !a_sky)
+		return;
+	LARGE_INTEGER start{};
+	if (switches.log)
+		QueryPerformanceCounter(&start);
+
+	// The game works its fog out anew each time; should it ever leave ours standing, ours is not taken for its own
+	PutBack(a_sky);
+
+	const auto* state = globals::state;
+	const bool here = Outside(a_sky) && !state->IsMainOrLoadingMenuOpen() && !state->isMapMenuOpen;
+	moment = {};
+	moment.grade = here;
+	moment.air = here && !a_sky->flags.any(RE::Sky::Flags::kHideSky);
+	if (here) {
+		game = FogOf(*a_sky);
+		moment.fog = game;
+		moment.horizon = ToRgb(a_sky->skyColor[Colour::kHorizon]);
+		moment.skyLower = ToRgb(a_sky->skyColor[Colour::kSkyLower]);
+		moment.sunlight = ToRgb(a_sky->skyColor[Colour::kSunlight]);
+		if (a_sky->sun && a_sky->sun->root) {
+			RE::NiPoint3 sun = a_sky->sun->root->local.translate;
+			if (sun.Unitize() > 1e-3f)
+				moment.sun = { sun.x, sun.y, sun.z };
+		}
+
+		const auto coming = KindOf(a_sky->currentWeather);
+		const auto leaving = a_sky->lastWeather ? KindOf(a_sky->lastWeather) : coming;
+		const float changed = a_sky->lastWeather ? std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f) : 1.0f;
+		moment.kind = { DovakarnLook::Mix(leaving.cloudy, coming.cloudy, changed), DovakarnLook::Mix(leaving.rain, coming.rain, changed),
+			DovakarnLook::Mix(leaving.snow, coming.snow, changed) };
+
+		if (const auto* climate = a_sky->currentClimate) {
+			const auto& timing = climate->timing;  // tens of minutes
+			moment.hour = DovakarnLook::HourOf(a_sky->currentGameHour, timing.sunrise.begin / 6.0f, timing.sunrise.end / 6.0f, timing.sunset.begin / 6.0f, timing.sunset.end / 6.0f);
+		}
+
+		const auto* camera = RE::PlayerCamera::GetSingleton();
+		moment.cameraHeight = camera && camera->cameraRoot ? camera->cameraRoot->world.translate.z : Util::GetEyePosition().z;
+		if (globals::game::cameraNear && globals::game::cameraFar) {
+			moment.cameraNear = *globals::game::cameraNear;
+			moment.cameraFar = *globals::game::cameraFar;
+		}
+	}
+
+	now = DovakarnLook::Fill(moment, switches.tuning);
+	if (now.airShape[2] > 0) {
+		Leave(*a_sky, DovakarnLook::Follow(now, game));
+		ours = FogOf(*a_sky);
+		written = true;
+	}
+
+	if (switches.log) {
+		LARGE_INTEGER end;
+		QueryPerformanceCounter(&end);
+		cost.ticks += end.QuadPart - start.QuadPart;
+		++cost.updates;
+	}
+}
+
+void Look::Reset()
+{
+	// (State::Reset reads the open menus once a frame, after this; one frame old is soon enough)
+	auto* sky = globals::game::sky;
+	const auto* state = globals::state;
+	if (!Outside(sky) || state->IsMainOrLoadingMenuOpen() || state->isMapMenuOpen) {
+		PutBack(sky);
+		moment = {};
+		now = DovakarnLook::Fill(moment, switches.tuning);
+	}
+	Bind();
+
+	if (switches.log && ++cost.frames >= 600) {
+		LARGE_INTEGER frequency;
+		QueryPerformanceFrequency(&frequency);
+		const auto& m = moment;
+		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
+		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
+			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], game.from, game.to, game.power, game.most, ours.from,
+			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
+			m.horizon[1], m.horizon[2], m.cameraHeight);
+		cost = {};
+	}
+}
+
+void Look::Bind()
+{
+	if (!loaded)
+		return;
+	if (!buffer) {
+		buffer = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnLook::GpuLook>(), "Look::Buffer");
+		buffer->Update(now);
+		shown = now;
+	} else if (std::memcmp(&now, &shown, sizeof(now)) != 0) {
+		buffer->Update(now);
+		shown = now;
+	}
+	ID3D11Buffer* bound = buffer->CB();
+	globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &bound);
+}

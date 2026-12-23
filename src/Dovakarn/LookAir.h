@@ -1,0 +1,379 @@
+#pragma once
+
+// Dovakarn fork of Community Shaders (GPL-3.0 with the Modding and Linking exceptions): what the shaders of the look
+// (Features/Look.h) are told, worked out from the game's own weather. Our own maths from textbook formulas: light through
+// air thins out by a fixed share a unit (Beer-Lambert), air thins out upwards by a fixed share a unit, and a low sun lights
+// the air in front of it (Henyey-Greenstein).
+//
+// Nothing of the game or of Direct3D in here, so tools/look/look-test.cpp and look-picture.cpp run exactly this code. The
+// shader half is features/Look/Shaders/Look/Look.hlsli; the two layouts must match.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+namespace DovakarnLook
+{
+	// The server shows a player others up to about here (170 m). Nearer than this the haze is the game's own, to the bit:
+	// nobody sees anybody better or worse than before
+	inline constexpr float kStart = 12000;
+
+	using Rgb = std::array<float, 3>;
+
+	inline float Mix(float a, float b, float t) { return a + (b - a) * t; }
+	inline Rgb Mix(const Rgb& a, const Rgb& b, float t) { return { Mix(a[0], b[0], t), Mix(a[1], b[1], t), Mix(a[2], b[2], t) }; }
+	inline float Smooth(float from, float to, float x)
+	{
+		const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
+		return t * t * (3 - 2 * t);
+	}
+	inline float Light(const Rgb& c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+
+	/** @brief The numbers of [Look], one for each part; 1 is as built, 0 is that part as it was. */
+	struct Tuning
+	{
+		float curve = 1;       // the day grade
+		float air = 1;         // 0: the game's own fog everywhere
+		float airThick = 1;    // how thick against ours
+		float airHeight = 1;   // how far up it reaches
+		float sunGlow = 1;     // the light of a low sun in it
+		float farLeaves = 1;   // light through far leaves
+		float farSharpen = 1;  // 0: far things sharpened as near ones
+		float farSnow = 1;     // a softer edge of the snow on far rock
+		float grass = 1;       // grass by day: shade at its foot, no white tips
+		float sky = 1;         // the sky's own dither back to one step of the picture
+		float grade = 0;       // contrast and colour taken out of what is far; not needed on top of the air
+	};
+
+	/** @brief The game's fog: nothing up to `from`, then a power curve to `to`, never more than `most`. */
+	struct Fog
+	{
+		float from = 0, to = 0, power = 1, most = 1;  // (near and far are words Windows took for itself)
+		Rgb nearColour{}, farColour{};
+
+		/** @brief How much of a thing is hidden at a distance, as the game's shaders work it out. */
+		float Hidden(float distance) const
+		{
+			if (to == from)
+				return 0;
+			const float scale = 1 / (to - from);
+			return std::min(most, std::pow(std::clamp(distance * scale - from * scale, 0.0f, 1.0f), power));
+		}
+		Rgb Colour(float hidden) const { return Mix(nearColour, farColour, hidden); }
+	};
+
+	/** @brief How much of a weather is what, from its own flags; the last weather and the coming one mixed by how far the change is. */
+	struct Kind
+	{
+		float cloudy = 0, rain = 0, snow = 0;
+	};
+
+	/** @brief What the time of day is, each 0 to 1 and all four together 1. */
+	struct Hour
+	{
+		float dawn = 0, day = 1, dusk = 0, night = 0;
+	};
+
+	/** @brief Skyrim's own four times: night, then dawn's colours half way through the sunrise, day after it, and the same at dusk. */
+	inline Hour HourOf(float hour, float riseFrom, float riseTo, float setFrom, float setTo)
+	{
+		Hour h{ 0, 0, 0, 0 };
+		const float rise = (riseFrom + riseTo) / 2, set = (setFrom + setTo) / 2;
+		if (hour >= riseFrom && hour < rise)
+			h.dawn = Smooth(riseFrom, rise, hour), h.night = 1 - h.dawn;
+		else if (hour >= rise && hour < riseTo)
+			h.day = Smooth(rise, riseTo, hour), h.dawn = 1 - h.day;
+		else if (hour >= riseTo && hour < setFrom)
+			h.day = 1;
+		else if (hour >= setFrom && hour < set)
+			h.dusk = Smooth(setFrom, set, hour), h.day = 1 - h.dusk;
+		else if (hour >= set && hour < setTo)
+			h.night = Smooth(set, setTo, hour), h.dusk = 1 - h.night;
+		else
+			h.night = 1;
+		return h;
+	}
+
+	/** @brief Everything about this moment the look needs. Colours as the weather gives them, 0 to 1. */
+	struct Moment
+	{
+		bool grade = false;  // outdoors in Skyrim, on Solstheim or in the Forgotten Vale, with no map, load screen or main menu open
+		bool air = false;    // the same, and the sky is drawn
+		Fog fog;             // the game's own, before we change it
+		Rgb horizon{}, skyLower{}, sunlight{};
+		Rgb sun{ 0, 0, 1 };  // where it is, a unit long
+		Kind kind;
+		Hour hour;
+		float cameraHeight = 0;               // the world's z of the camera
+		float cameraNear = 15, cameraFar = 353840;
+	};
+
+	// The shader's buffer, register b13
+	struct alignas(16) GpuLook
+	{
+		float grade[4]{ 0, 1, 1, 1 };       // how much (0: today's picture), exposure, contrast, colour
+		float shoulder[4]{ 1, 1, 1, 0 };    // where the soft top starts, the light that comes out white, 1 / its square, toe
+		float airRate[4]{ 0, 0, 0, kStart };  // thickness a unit for red, green, blue at the camera's height; where it starts
+		float airShape[4]{};                // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the sun's glow
+		float airDeep[4]{ 0, 0, 0, 1 };     // the air's colour while there is little of it; the units over which it gathers
+		float airColour[4]{};               // what the air ends in
+		float glow[4]{};                    // the sun's light in it
+		float sun[4]{ 0, 0, 1, 0 };         // where the sun is; w: how much of far contrast and colour is taken out
+		float fog[4]{};                     // the game's own fog numbers and colours (what the shaders get as theirs is ours)
+		float fogNear[4]{};                 // w: what it hides at the start
+		float fogFar[4]{};
+		float sharpen[4]{};                 // device depth where it starts to ease off, 1 / the depth from there to where it is done, share left, 1: on
+		float parts[4]{};                   // light through far leaves, the edge of far snow, the sky's dither, grass
+	};
+	static_assert(sizeof(GpuLook) == 13 * 16);
+
+	/** @brief Our air at the camera's height, per unit, for red, green and blue. */
+	inline Rgb Rate(const Moment& m, const Tuning& t)
+	{
+		// A clear noon. Blue goes first, red last: that is what makes each range of hills bluer than the one before it
+		constexpr float kClear = 2.7e-5f;
+		constexpr Rgb kColours{ 0.72f, 1.0f, 1.36f };
+		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
+		const float hour = 1.35f * m.hour.dawn + 1.0f * m.hour.day + 1.65f * m.hour.dusk + 0.7f * m.hour.night;
+		const float weather = (1 + 0.15f * m.kind.cloudy + 0.7f * m.kind.rain + 1.1f * m.kind.snow);
+		// Rain and snow are drops and flakes, far bigger than light's waves: they hide every colour alike
+		Rgb rate{};
+		for (int i = 0; i < 3; ++i)
+			rate[i] = kClear * hour * weather * t.airThick * Mix(kColours[i], 1, wet);
+		return rate;
+	}
+
+	/** @brief Over how many units upwards the air gets e times thinner. */
+	inline float HeightScale(const Moment& m, const Tuning& t)
+	{
+		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
+		const float clear = 5000 * m.hour.dawn + 6500 * m.hour.day + 7000 * m.hour.dusk + 6000 * m.hour.night;
+		return std::max(500.0f, Mix(clear, 14000, wet) * std::max(t.airHeight, 0.05f));
+	}
+
+	/** @brief How many times e the air is thinner round the camera than on the plains: 0 in the valleys and on the plains, more on the high peaks. */
+	inline float Thinner(float cameraHeight, float scale)
+	{
+		constexpr float kPlains = 10000;  // up to here it is the same for everyone, whatever hill they stand on
+		return std::max(cameraHeight - kPlains, 0.0f) / scale;
+	}
+
+	/** @brief What the air ends in: the sky just above the horizon, which is mostly the horizon's own colour. */
+	inline Rgb AirColour(const Moment& m) { return Mix(m.horizon, m.skyLower, 0.12f); }
+
+	/** @brief The share of light that comes through our air alone for each colour, along a ray from the camera. The shader's own sum (Look.hlsli). */
+	inline Rgb Clear(const GpuLook& g, float distance, float up = 0)
+	{
+		const float beyond = distance - g.airRate[3];
+		if (g.airShape[2] <= 0 || beyond <= 0)
+			return { 1, 1, 1 };
+		const float climb = std::max(up * g.airShape[0], -g.airShape[1] / distance);
+		const float x = climb * beyond;
+		const float shape = std::abs(x) < 1e-3f ? 1 - 0.5f * x : (1 - std::exp(-x)) / x;
+		const float way = beyond * beyond / (beyond + g.airDeep[3]) * std::exp(-climb * g.airRate[3]) * shape;
+		return { std::exp(-g.airRate[0] * way), std::exp(-g.airRate[1] * way), std::exp(-g.airRate[2] * way) };
+	}
+
+	/** @brief How much the game's own fog hides at a distance, from the numbers the shader has. */
+	inline float GameHidden(const GpuLook& g, float distance)
+	{
+		return std::min(g.fog[3], std::pow(std::clamp(distance * g.fog[1] - g.fog[0], 0.0f, 1.0f), g.fog[2]));
+	}
+
+	/** @brief The share of light the game's own fog leaves between our air's start and a distance. */
+	inline float GameLeaves(const GpuLook& g, float distance)
+	{
+		return g.airShape[2] <= 0 || distance <= g.airRate[3] ? 1.0f : std::clamp((1 - GameHidden(g, distance)) / std::max(1 - g.fogNear[3], 1e-3f), 0.0f, 1.0f);
+	}
+
+	/** @brief What is left of a thing's light at a distance: ours, and never clearer than the game's own weather. */
+	inline Rgb Through(const GpuLook& g, float distance, float up = 0)
+	{
+		const Rgb ours = Clear(g, distance, up);
+		const float game = GameLeaves(g, distance);
+		return { std::min(ours[0], game), std::min(ours[1], game), std::min(ours[2], game) };
+	}
+
+	/** @brief The light that comes instead, without the sun's glow: our air's colour, deep while there is little of it and the horizon's where
+	 * it hides everything; and where the game's own fog is the thicker one, that fog's colour for what it takes more. */
+	inline Rgb Added(const GpuLook& g, float distance, float up = 0)
+	{
+		const Rgb ours = Clear(g, distance, up);
+		const float game = GameLeaves(g, distance), hidden = GameHidden(g, distance);
+		const float full = (1 - ours[1]) * (1 - ours[1]);
+		Rgb out{};
+		for (int i = 0; i < 3; ++i)
+			out[i] = (1 - ours[i]) * Mix(g.airDeep[i], g.airColour[i], full) + std::max(ours[i] - game, 0.0f) * Mix(g.fogNear[i], g.fogFar[i], hidden + g.fogNear[3] - hidden * g.fogNear[3]);
+		return out;
+	}
+
+	inline void FillAir(GpuLook& g, const Moment& m, const Tuning& t)
+	{
+		if (!m.air || t.air <= 0 || m.fog.to == m.fog.from)
+			return;
+		const float scale = HeightScale(m, t), thinner = Thinner(m.cameraHeight, scale);
+		const Rgb rate = Rate(m, t), colour = AirColour(m);
+		// A thin veil of air is lit from all round and is deeper than the horizon, which is air without end: a far slope goes dark and blue
+		// before it goes pale. Warm light (dawn and dusk) and rain and snow have less of that
+		constexpr Rgb kDeep{ 0.45f, 0.72f, 0.92f };
+		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
+		const float deep = (0.25f * m.hour.dawn + m.hour.day + 0.5f * m.hour.night) * Mix(1, 0.35f, wet);
+		for (int i = 0; i < 3; ++i) {
+			g.airRate[i] = rate[i] * std::exp(-thinner) * std::min(t.air, 1.0f);
+			g.airColour[i] = colour[i];
+			g.airDeep[i] = colour[i] * Mix(1, kDeep[i], deep);
+		}
+		g.airDeep[3] = Mix(25000, 8000, wet);
+		g.airShape[0] = 1 / scale;
+		g.airShape[1] = 1.2f + thinner;  // from a peak the valleys lie in all of the air there is
+		g.airShape[2] = 1;
+		g.airShape[3] = 0.72f;
+
+		// The glow: strongest with the sun low, none with it down or behind rain and snow
+		const float low = m.hour.dawn * 0.8f + m.hour.dusk + m.hour.day * Mix(0.35f, 0.10f, Smooth(0.15f, 0.6f, m.sun[2]));
+		const float up = Smooth(-0.12f, 0.02f, m.sun[2]);
+		const float open = std::clamp(1 - 0.4f * m.kind.cloudy - m.kind.rain - m.kind.snow, 0.0f, 1.0f);
+		for (int i = 0; i < 3; ++i) {
+			g.glow[i] = m.sunlight[i] * 1.6f * low * up * open * t.sunGlow;
+			g.sun[i] = m.sun[i];
+		}
+		g.sun[3] = std::clamp(t.grade, 0.0f, 1.0f);
+
+		// The same sums as the game's own code, in the same order, for the same bits
+		const float over = 1.0f / (m.fog.to - m.fog.from);
+		g.fog[0] = over * m.fog.from;
+		g.fog[1] = over;
+		g.fog[2] = m.fog.power;
+		g.fog[3] = m.fog.most;
+		std::copy(m.fog.nearColour.begin(), m.fog.nearColour.end(), g.fogNear);
+		std::copy(m.fog.farColour.begin(), m.fog.farColour.end(), g.fogFar);
+		g.fogNear[3] = m.fog.Hidden(kStart);
+	}
+
+	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */
+	inline float DayGrade(const Moment& m, const Tuning& t)
+	{
+		if (!m.grade)
+			return 0;
+		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight));
+		return std::clamp(t.curve, 0.0f, 1.5f) * m.hour.day * Mix(0.15f, 1, bright);
+	}
+
+	inline void FillGrade(GpuLook& g, const Moment& m, const Tuning& t)
+	{
+		const float day = DayGrade(m, t);
+		if (day <= 0)
+			return;
+		g.grade[0] = day;
+		g.grade[1] = Mix(1, 0.96f, day);
+		g.grade[2] = Mix(1, 1.42f, day);
+		g.grade[3] = Mix(1, 1.20f, day);
+		const float knee = Mix(1, 0.80f, std::min(day, 1.0f)), white = Mix(1, 1.9f, std::min(day, 1.0f));
+		// The light that comes out white, counted in widths of the soft part above the knee
+		const float over = (white - knee) / std::max(1 - knee, 1e-3f);
+		g.shoulder[0] = knee;
+		g.shoulder[1] = white;
+		g.shoulder[2] = 1 / (over * over);
+		g.shoulder[3] = 0.18f;  // darker than this it is dimmed no further: black stays where it is, shade keeps its shape
+	}
+
+	inline void FillSharpen(GpuLook& g, const Moment& m, const Tuning& t)
+	{
+		if (!m.grade || t.farSharpen <= 0 || m.cameraFar <= m.cameraNear)
+			return;
+		const auto depth = [&](float units) { return m.cameraFar / (m.cameraFar - m.cameraNear) * (1 - m.cameraNear / units); };
+		const float from = depth(3000), to = depth(kStart);
+		g.sharpen[0] = from;
+		g.sharpen[1] = 1 / (to - from);
+		g.sharpen[2] = Mix(1, 1.0f / 3, std::min(t.farSharpen, 1.0f));
+		g.sharpen[3] = 1;
+	}
+
+	inline GpuLook Fill(const Moment& m, const Tuning& t)
+	{
+		GpuLook g;
+		FillGrade(g, m, t);
+		FillAir(g, m, t);
+		FillSharpen(g, m, t);
+		if (m.grade) {
+			g.parts[0] = std::clamp(t.farLeaves, 0.0f, 2.0f);
+			g.parts[1] = std::clamp(t.farSnow, 0.0f, 1.0f);
+			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.5f * (m.hour.dawn + m.hour.dusk));
+		}
+		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
+		return g;
+	}
+
+	/**
+	 * @brief The game's own fog formula made to follow our air, for water, effects and see-through things.
+	 *
+	 * They have the formula built in, in shaders by the hundred; what can be handed to them is its numbers and two colours. The curve and the
+	 * colours nearest to today's fog up to the start and to ours beyond it, by least squares over a few distances of a level look: both are
+	 * straight lines in the right measure (the logarithm of what is hidden over the logarithm of the distance; the light added over what is
+	 * hidden), so there is nothing to search for, and they move as smoothly as the weather does.
+	 */
+	inline Fog Follow(const GpuLook& g, const Fog& today)
+	{
+		if (g.airShape[2] <= 0)
+			return today;
+		// Up to the start it counts for most: that is where the others are
+		constexpr float kAt[]{ 1500, 3000, 6000, 9000, 12000, 18000, 26000, 40000, 64000, 100000 };
+		constexpr float kWeight[]{ 60, 60, 60, 60, 200, 0.5f, 1, 1, 0.5f, 0 };
+		constexpr float kLight[]{ 4, 4, 4, 4, 4, 1, 1, 1, 1, 1 };
+		constexpr int kCount = 10;
+		const float atStart = today.Hidden(kStart);
+		const Rgb startColour = today.Colour(atStart);
+		float hidden[kCount];
+		Rgb added[kCount];
+		for (int n = 0; n < kCount; ++n) {
+			const float d = kAt[n];
+			if (d <= kStart) {
+				hidden[n] = today.Hidden(d);
+				for (int i = 0; i < 3; ++i)
+					added[n][i] = hidden[n] * today.Colour(hidden[n])[i];
+				continue;
+			}
+			const Rgb through = Through(g, d), more = Added(g, d);
+			hidden[n] = 1 - (1 - atStart) * Light(through);
+			for (int i = 0; i < 3; ++i)
+				added[n][i] = through[i] * atStart * startColour[i] + more[i];
+		}
+
+		// ln(hidden) = power * ln(distance - from) - power * ln(to - from); a miss counts by what is hidden, not by its logarithm
+		Fog fog;
+		fog.from = std::min(today.from, kStart);
+		double w = 0, x = 0, y = 0, xx = 0, xy = 0;
+		for (int n = 0; n < kCount; ++n) {
+			const double h = std::min(hidden[n], 0.995f), way = kAt[n] - fog.from;
+			if (h < 1e-4 || way < 1)
+				continue;
+			const double weight = kWeight[n] * h * h, a = std::log(way), b = std::log(h);
+			w += weight, x += weight * a, y += weight * b, xx += weight * a * a, xy += weight * a * b;
+		}
+		if (w <= 0)
+			return today;
+		const double spread = w * xx - x * x;
+		fog.power = std::clamp(spread > 1e-12 ? static_cast<float>((w * xy - x * y) / spread) : 1.0f, 0.1f, 4.0f);
+		const double level = (y - fog.power * x) / w;
+		fog.to = fog.from + static_cast<float>(std::exp(std::clamp(-level / fog.power, 1.0, 16.0)));
+		fog.most = 1;
+
+		// light = near * h + (far - near) * h * h
+		double aa = 1e-6, ab = 0, bb = 1e-6;
+		double ay[3]{}, by[3]{};
+		for (int n = 0; n < kCount; ++n) {
+			const double h = fog.Hidden(kAt[n]), hh = h * h, weight = kLight[n];
+			aa += weight * h * h, ab += weight * h * hh, bb += weight * hh * hh;
+			for (int i = 0; i < 3; ++i)
+				ay[i] += weight * h * added[n][i], by[i] += weight * hh * added[n][i];
+		}
+		const double whole = aa * bb - ab * ab;
+		for (int i = 0; i < 3; ++i) {
+			const double from = (ay[i] * bb - by[i] * ab) / whole, more = (aa * by[i] - ab * ay[i]) / whole;
+			fog.nearColour[i] = std::clamp(static_cast<float>(from), 0.0f, 1.5f);
+			fog.farColour[i] = std::clamp(static_cast<float>(from + more), 0.0f, 1.5f);
+		}
+		return fog;
+	}
+}

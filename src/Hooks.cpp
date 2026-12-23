@@ -16,6 +16,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/LightLimitFix.h"
+#include "Features/Look.h"
 #include "Features/Skin.h"
 #include "Features/SkySync.h"
 #include "Features/Upscaling.h"
@@ -266,6 +267,7 @@ namespace WeatherExtensions
 			if (globals::features::effects11.loaded)
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
+			globals::features::look.OnSkyUpdateColors(sky);  // Dovakarn: last, it reads what the others made of the sky
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -302,6 +304,7 @@ namespace PostProcessingExtensions
 					static_cast<RE::RENDER_TARGET>(a3),
 					static_cast<RE::RENDER_TARGET>(a4)))
 				return;
+			globals::features::look.Bind();  // Dovakarn
 			func(a1, a2, a3, a4, a5);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

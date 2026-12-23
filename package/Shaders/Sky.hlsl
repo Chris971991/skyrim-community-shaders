@@ -173,6 +173,10 @@ cbuffer AlphaTestRefCB : register(b11)
 
 Texture2D<float> TexDepthSampler : register(t17);
 
+#	if defined(LOOK)
+#		include "Look/Look.hlsli"
+#	endif
+
 #	if defined(EFFECTS11)
 float ComputeProceduralSun(float2 uv)
 {
@@ -227,6 +231,16 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 noiseGradUv = float2(0.125, 0.125) * input.Position.xy;
 	float noiseGrad = TexNoiseGradSampler.Sample(SampNoiseGradSampler, noiseGradUv).x * 0.03125 - 0.0078125;
 	noiseGrad *= 10.0;
+#			if defined(LOOK)
+	// The game's 8x8 pattern hides the steps of a smooth sky: it is meant to be one step high. Ten times that is a checkerboard that native
+	// anti-aliasing keeps for as long as the camera stands still. As bright as before on average
+	float lookTile = TexNoiseGradSampler.Sample(SampNoiseGradSampler, noiseGradUv).x;
+#				ifdef TEX
+	noiseGrad = lerp(noiseGrad, Look::kDitherMean + (lookTile - Look::kTileMean) * 0.03125, LookParts.z);
+#				else
+	noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);
+#				endif
+#			endif
 
 #			ifdef TEX
 	psout.Color.xyz = Color::Sky(input.Color.xyz) * baseColor.xyz + skyScale;
@@ -245,6 +259,9 @@ PS_OUTPUT main(PS_INPUT input)
 	psout.Color.xyz = Color::Sky(skyGradientColor) + skyScale;
 
 	psout.Color.xyz *= 1.0 + noiseGrad;
+#				if defined(LOOK)
+	psout.Color.xyz += Look::Dither(lookTile) * LookParts.z;
+#				endif
 	psout.Color.w = input.Color.w;
 #			endif  // TEX
 

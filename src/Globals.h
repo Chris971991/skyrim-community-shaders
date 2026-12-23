@@ -40,6 +40,7 @@ struct HDRDisplay;
 struct ScreenshotFeature;
 struct Skin;
 struct Wind;
+struct Look;
 
 class State;
 class Deferred;
@@ -132,6 +133,7 @@ namespace globals
 		extern TruePBR truePBR;
 		extern Skin skin;
 		extern Wind wind;  // Dovakarn
+		extern Look look;  // Dovakarn
 
 	}
 

@@ -434,6 +434,10 @@ cbuffer AlphaTestRefCB : register(b11)
 #	ifdef GRASS_LIGHTING
 #		include "GrassLighting/GrassLighting.hlsli"
 
+#		if defined(LOOK)
+#			include "Look/Look.hlsli"
+#		endif
+
 float GetSoftLightMultiplier(float angle, float rolloff)
 {
 	float softLight = saturate((rolloff + angle) / (1 + rolloff));
@@ -659,6 +663,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	specularColor += lightsSpecularColor;
 	specularColor *= specColor.w * SharedData::grassLightingSettings.SpecularStrength;
+
+#			if defined(LOOK)
+	[branch] if (LookParts.w > 0)
+	{
+		// The vertex colour's w is how far a blade gives in the wind: nothing at the ground, more towards the tip
+		float shade = Look::GrassFoot(input.VertexNormal.w, input.TexCoord.y);
+		diffuseColor = Look::Grass(diffuseColor * shade, albedo);
+		directionalAmbientColor *= shade;
+		specularColor *= shade;
+	}
+#			endif
 
 #			if defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG)
 	if (SharedData::lightLimitFixSettings.EnableLightsVisualisation) {

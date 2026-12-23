@@ -14,6 +14,7 @@
 #include "State.h"
 
 #include "Features/DynamicCubemaps.h"
+#include "Features/Look.h"
 #include "Features/Wind.h"
 
 #include "Plugin.h"
@@ -112,12 +113,13 @@ namespace SIE
 		constexpr const char* PixelShaderProfile = "ps_5_0";
 		constexpr const char* ComputeShaderProfile = "cs_5_0";
 
-		// a_wind: Dovakarn, the same shader with the wind in it (LightingWind.hlsl beside Lighting.hlsl). Under a name of its own
+		// a_ours, Wind: Dovakarn, the same shader with the wind in it (LightingWind.hlsl beside Lighting.hlsl). Under a name of its own
 		// the official file keeps its age, by which a player's compiled shaders are judged: a newer Lighting.hlsl would have
 		// every one of its shaders compiled again, several hundred pixel shaders without a line of wind among them
-		static std::wstring GetShaderPath(const std::string_view& name, bool a_wind = false)
+		// a_ours: Look (ISHDRLook.hlsl beside ISHDR.hlsl) is the same for the look of the picture
+		static std::wstring GetShaderPath(const std::string_view& name, const wchar_t* a_ours = L"")
 		{
-			return std::format(L"Data/Shaders/{}{}.hlsl", std::wstring(name.begin(), name.end()), a_wind ? L"Wind" : L"");
+			return std::format(L"Data/Shaders/{}{}.hlsl", std::wstring(name.begin(), name.end()), a_ours);
 		}
 
 		static const char* GetShaderProfile(ShaderClass shaderClass)
@@ -715,6 +717,15 @@ namespace SIE
 				GetUtilityShaderDefines(descriptor, defines);
 				break;
 			}
+
+			// Dovakarn: the look, only for the shaders whose files say so
+			if (globals::features::look.ChangesShader(shader, descriptor)) {
+				const auto end = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; });
+				if (end != defines.end() && end + 1 != defines.end()) {
+					*end = { "LOOK", nullptr };
+					*(end + 1) = { nullptr, nullptr };
+				}
+			}
 		}
 
 		static std::array<std::array<std::unordered_map<std::string, int32_t>,
@@ -1304,7 +1315,7 @@ namespace SIE
 			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false)
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false, bool a_look = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
 			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
@@ -1314,6 +1325,8 @@ namespace SIE
 			// compiles those few once and never touches the rest of the cache
 			if (a_wind)
 				suffix += std::format(L"-wind{}", Wind::kShaderRevision);
+			if (a_look)  // the pixel shaders of the look, likewise
+				suffix += std::format(L"-look{}", Look::kShaderRevision);
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -1388,7 +1401,9 @@ namespace SIE
 
 			// check diskcache
 			const bool withWind = globals::features::wind.ChangesShader(type, shaderClass == ShaderClass::Vertex, descriptor);
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind);
+			const bool withLook = shaderClass == ShaderClass::Pixel && globals::features::look.ChangesShader(shader, descriptor);
+			const wchar_t* ours = withWind ? L"Wind" : withLook ? L"Look" : L"";
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook);
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {
@@ -1411,7 +1426,7 @@ namespace SIE
 							shader.shaderType == RE::BSShader::Type::ImageSpace ?
 								static_cast<const RE::BSImagespaceShader&>(shader).originalShaderName :
 								shader.fxpFilename,
-							withWind);
+							ours);
 						if (std::filesystem::exists(shaderSourcePath)) {
 							const auto sourceTime = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(shaderSourcePath, ec));
 							if (ec) {
@@ -1465,7 +1480,7 @@ namespace SIE
 				shader.shaderType == RE::BSShader::Type::ImageSpace ?
 					static_cast<const RE::BSImagespaceShader&>(shader).originalShaderName :
 					shader.fxpFilename,
-				withWind);
+				ours);
 			auto pathString = Util::WStringToString(path);
 			if (!std::filesystem::exists(path)) {
 				logger::error("Failed to compile {} shader {}::{:X}: {} does not exist", magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor, pathString);

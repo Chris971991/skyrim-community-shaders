@@ -27,6 +27,7 @@
 #include "Features/TerrainHelper.h"
 #include "Features/Upscaling.h"
 #include "Features/VolumetricShadows.h"
+#include "Features/Look.h"
 #include "Features/Wind.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
@@ -250,6 +251,7 @@ void State::Reset()
 	}
 
 	globals::features::wind.PollSwitches();
+	globals::features::look.PollSwitches();
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while

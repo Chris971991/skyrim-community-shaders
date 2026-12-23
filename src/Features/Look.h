@@ -1,0 +1,101 @@
+#pragma once
+
+// Dovakarn fork of Community Shaders (GPL-3.0 with the Modding and Linking exceptions): how the whole picture and the distance
+// look. Written by the Dovakarn team, 2026-12-23; the maths is our own (src/Dovakarn/LookAir.h), from textbook formulas.
+//
+// What it does, each with a number of its own (0: as it was, 1: as built):
+//   Curve       by day a little darker, real darks and a soft top instead of a wall of white; nights, indoors, menus: untouched
+//   Air         past 12,000 units (where the server stops showing players to each other) our own haze: real distance, blue first,
+//               thick in the valleys and thin round the peaks, ending in the colour of the sky's own horizon. Nearer it is the
+//               game's own fog, to the bit. Never thinner than the weather's own
+//   SunGlow     the light of a low sun in that haze
+//   FarLeaves   the sun's light that comes through a leaf, for trees too far away to have it from the game
+//   FarSharpen  native anti-aliasing sharpens what is far less than what is near
+//   FarSnow     a softer edge of the snow on far rock
+//   Grass       shade at the foot of the grass, no paper-white tips
+//   Sky         the sky's own dither one step high again, not ten: that was a checkerboard on a still picture
+//
+// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
+// SkyLook, LightingLook and RunGrassLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
+// player's compiled shaders stay valid but for the two dozen that change) and, section [Look]:
+//   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
+//   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
+//   Curve=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Grade=0
+// The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
+//   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
+// Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
+
+#include "Dovakarn/LookAir.h"
+#include "Feature.h"
+
+class ConstantBuffer;
+
+struct Look : Feature
+{
+	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
+	static constexpr int kShaderRevision = 1;
+
+	virtual inline std::string GetName() override { return "Look"; }
+	virtual inline std::string GetShortName() override { return "Look"; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kSky; }
+	virtual bool IsInMenu() const override { return false; }
+	virtual bool DrawFailLoadMessage() const override { return false; }
+
+	/** @brief Reads the switch; without it the feature takes itself out before the first shader is compiled. */
+	virtual void PostPostLoad() override;
+
+	/** @brief Between two frames: hands the shaders their numbers. */
+	virtual void Reset() override;
+	virtual void EarlyPrepass() override { Bind(); }
+	virtual void Prepass() override { Bind(); }
+
+	// Turning this on or off never throws a player's whole shader cache away: its shaders have files of their own
+	virtual bool ValidateCache(CSimpleIniA&) override { return true; }
+	virtual void WriteDiskCacheInfo(CSimpleIniA&) override {}
+
+	/** @brief Once a frame, on or off: takes up a switches file that changed while the game runs. */
+	void PollSwitches();
+
+	/** @brief After the sky worked out its colours and fog: reads them, and leaves fog there that follows our air (for water and effects). */
+	void OnSkyUpdateColors(RE::Sky* a_sky);
+
+	/** @brief True for the pixel shaders that hold code of the look, which get cache files of their own. */
+	bool ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const;
+
+	/** @brief The numbers to the shaders; again before the picture is finished, as others use the slots too. */
+	void Bind();
+
+private:
+	struct Switches
+	{
+		bool enabled = false;
+		bool log = false;
+		DovakarnLook::Tuning tuning;
+	};
+
+	static Switches Read();
+	void Take(const Switches& a_switches);
+	/** @brief Out of doors where this is meant to be seen: Skyrim, Solstheim and the Forgotten Vale under their own sky. */
+	bool Outside(const RE::Sky* a_sky);
+	void PutBack(RE::Sky* a_sky);
+
+	bool available = false;  // its files are installed
+	uint32_t seenRereads = 0;
+	Switches switches;
+
+	bool outside = false;
+	DovakarnLook::Moment moment;
+	DovakarnLook::GpuLook now;    // as the sky was last worked out
+	DovakarnLook::GpuLook shown;  // in the buffer
+	std::unique_ptr<ConstantBuffer> buffer;
+
+	// The fog we left in the sky, and the game's own that stood there
+	bool written = false;
+	DovakarnLook::Fog ours, game;
+
+	struct Cost
+	{
+		uint32_t frames = 0, updates = 0;
+		int64_t ticks = 0;
+	} cost;
+};

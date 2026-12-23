@@ -911,6 +911,10 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	include "Common/LightingEval.hlsli"
 
+#	if defined(LOOK)
+#		include "Look/Look.hlsli"
+#	endif
+
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout;
@@ -1623,6 +1627,18 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		shadowColor = TexShadowMaskSampler.Sample(SampShadowMaskSampler, shadowUV);
 	}
 
+#	if defined(LOOK) && !defined(LOD)
+	// Far trees stand in this shader, without the light that comes through their leaves: near ones have it from their own (TREE_ANIM)
+	float lookLeaf = 0;
+	[branch] if (LookParts.x > 0 && inWorld)
+	{
+		lookLeaf = Look::FarLeaf(rawBaseColor.xyz, input.WorldPosition.xyz);
+		float3 lookNormal = FrameBuffer::WorldToView(worldNormal, false);
+		lookNormal.z = -abs(lookNormal.z);
+		worldNormal = normalize(lerp(worldNormal, FrameBuffer::ViewToWorld(lookNormal, false), saturate(lookLeaf)));
+	}
+#	endif
+
 	float projectedMaterialWeight = 0;
 
 	float projWeight = 0;
@@ -1638,10 +1654,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		else
 	float vertexAlpha = input.Color.w;
 #		endif  // defined (TREE_ANIM) || defined (LODOBJECTSHD)
+#		if defined(LOOK) && defined(LOD)
+	// Snow lies where the rock itself faces up, not on every bump of it: far off those bumps are smaller than a pixel
+	float3 lookFacing = LookParts.y > 0 ? normalize(lerp(worldNormal.xyz, tbnTr[2], 0.67 * LookParts.y)) : worldNormal.xyz;
+	projWeight = -ProjectedUVParams.x * projNoise + (dot(lookFacing, texProj) * vertexAlpha - ProjectedUVParams.w);
+#		else
 	projWeight = -ProjectedUVParams.x * projNoise + (dot(worldNormal.xyz, texProj) * vertexAlpha - ProjectedUVParams.w);
+#		endif
 #		if defined(LODOBJECTSHD)
 	projWeight += (-0.5 + input.Color.w) * 2.5;
 #		endif  // LODOBJECTSHD
+#		if defined(LOOK) && defined(LOD)
+	float lookEdge = LookParts.y * fwidth(projWeight);
+#		endif
 #		if defined(SPARKLE)
 	if (projWeight < 0)
 		discard;
@@ -1658,6 +1683,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 finalProjNormal = normalize(TransformNormal(projDetailNormal) * float3(1, 1, projNormal.z) + float3(projNormal.xy, 0));
 		float3 projBaseColor = Color::ColorToLinear(Triplanar::SampleStochastic(TexProjDiffuseSampler, SampProjDiffuseSampler, projWorldPos, triWeights, diffuseNormalScale, screenNoise).xyz) * Color::ColorToLinear(ProjectedUVParams2.xyz);
 		projectedMaterialWeight = smoothstep(0, 1, 5 * (0.1 + projWeight));
+#			if defined(LOOK) && defined(LOD)
+		// Never harder than a pixel is wide
+		[flatten] if (lookEdge > 0.1)
+			projectedMaterialWeight = smoothstep(-lookEdge, lookEdge, projWeight);
+#			endif
 #			if defined(TRUE_PBR)
 		projBaseColor = max(0, projBaseColor.xyz * MaterialObjectRGBScale);
 		rawRMAOS.xyw = lerp(rawRMAOS.xyw, float3(ParallaxOccData.x, 0, ParallaxOccData.y), projectedMaterialWeight);
@@ -1679,6 +1709,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		useSnowDecalSpecular = true;
 #			endif  // SNOW
 	} else {
+#			if defined(LOOK) && defined(LOD)
+		[flatten] if (lookEdge > 0)
+			baseColor.xyz = lerp(baseColor.xyz, Color::Diffuse(ProjectedUVParams2.xyz), smoothstep(-lookEdge, lookEdge, projWeight));
+		else
+#			endif
 		if (projWeight > 0) {
 			baseColor.xyz = Color::Diffuse(ProjectedUVParams2.xyz);
 #			if defined(SNOW)
@@ -2245,6 +2280,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	lightsDiffuseColor += dirLightOutput.diffuse;
 	lightsSpecularColor += dirLightOutput.specular;
+#	if defined(LOOK) && !defined(LOD)
+	lightsDiffuseColor += lookLeaf * Look::ThroughLeaf(rawBaseColor.xyz, dirLightAngle) * dirLightColor * dirDetailedShadow;
+#	endif
 #	if defined(TRUE_PBR)
 	coatLightsDiffuseColor += dirLightOutput.coatDiffuse;
 #		if defined(LOD_LAND_BLEND)

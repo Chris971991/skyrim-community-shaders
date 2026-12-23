@@ -96,6 +96,10 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 luminance, bool isHDR = false)
 
 #	include "Common/DisplayMapping.hlsli"
 
+#	if defined(LOOK) && defined(BLEND)
+#		include "Look/Look.hlsli"
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -185,6 +189,14 @@ PS_OUTPUT main(PS_INPUT input)
 	contrastedColor = lerp(contrastedColorModified, contrastedColor, saturate(contrastedColorModified / 0.1f));  // blend in modified contrast for shadows
 
 	outputColor = contrastedColor;
+
+#		if defined(LOOK)
+	// Before the game's own fades, so a fade to black or white is what it was
+	[branch] if (LookGrade.x > 0 && !isHDR)
+	{
+		outputColor = Look::Grade(outputColor);
+	}
+#		endif
 
 #		if defined(FADE)
 	outputColor = lerp(outputColor, Fade.xyz, Fade.w);

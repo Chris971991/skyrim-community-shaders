@@ -135,6 +135,10 @@ SamplerState SampColorSampler : register(s9);
 #		include "ExponentialHeightFog/ExponentialHeightFog.hlsli"
 #	endif
 
+#	if defined(LOOK) && defined(APPLY_FOG)
+#		include "Look/Look.hlsli"
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -178,8 +182,24 @@ PS_OUTPUT main(PS_INPUT input)
 
 #	if defined(APPLY_FOG)
 	float fogDistanceFactor = (2 * CameraNearFar.x * CameraNearFar.y) / ((CameraNearFar.y + CameraNearFar.x) - (2 * (1.01 * depth - 0.01) - 1) * (CameraNearFar.y - CameraNearFar.x));
+#		if defined(LOOK)
+	// The game's own fog up to where our air starts, as it always was; the shader's own numbers follow our air by now (LookAir.h, Follow)
+	float4 lookRay = mul(FrameBuffer::CameraViewProjInverse, float4(2 * float2(input.TexCoord.x, 1 - input.TexCoord.y) - 1, depth, 1));
+	lookRay.xyz /= lookRay.w;
+	float lookRange = length(lookRay.xyz);
+	bool lookBeyond = Look::AirIsOn() && lookRange > LookAirRate.w;
+	float lookHere = Look::GameFog(fogDistanceFactor);
+	if (lookBeyond)
+		fogDistanceFactor *= LookAirRate.w / lookRange;
+	float4 fogParam = Look::AirIsOn() ? LookFog : FogParam;
+	float3 fogNearColor = Look::AirIsOn() ? LookFogNear.xyz : FogNearColor.xyz;
+	float3 fogFarColor = Look::AirIsOn() ? LookFogFar.xyz : FogFarColor.xyz;
+	float fogFactor = min(fogParam.w, pow(saturate(fogDistanceFactor * fogParam.y - fogParam.x), fogParam.z));
+	float3 fogColor = Color::Fog(lerp(fogNearColor, fogFarColor, fogFactor));
+#		else
 	float fogFactor = min(FogParam.w, pow(saturate(fogDistanceFactor * FogParam.y - FogParam.x), FogParam.z));
 	float3 fogColor = Color::Fog(lerp(FogNearColor.xyz, FogFarColor.xyz, fogFactor));
+#		endif
 #		if defined(IBL)
 	if (SharedData::iblSettings.EnableIBL) {
 		fogColor = ImageBasedLighting::GetFogIBLColor(fogColor);
@@ -212,7 +232,16 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #		else
 	if (isGeometryDepth) {
+#			if defined(LOOK)
+		float3 lookSeen = lerp(composedColor.xyz, fogColor, Color::FogAlpha(fogFactor));
+		[branch] if (lookBeyond)
+		{
+			lookSeen = Look::Air(lookSeen, lookRay.xyz, lookRange, lookRange - LookAirRate.w, fogFactor, lookHere);
+		}
+		composedColor.xyz = FogNearColor.w * lookSeen;
+#			else
 		composedColor.xyz = FogNearColor.w * lerp(composedColor.xyz, fogColor, Color::FogAlpha(fogFactor));
+#			endif
 	}
 #		endif
 #	endif
