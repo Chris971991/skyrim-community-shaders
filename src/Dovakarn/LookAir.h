@@ -35,6 +35,7 @@ namespace DovakarnLook
 	{
 		float curve = 1;       // the day grade
 		float night = 1;       // moonlit things blue
+		float land = 1;        // less light on everything under a sky that stays as bright
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
 		float airHeight = 1;   // how far up it reaches
@@ -124,7 +125,7 @@ namespace DovakarnLook
 		float sun[4]{ 0, 0, 1, 0 };         // where the sun is; w: how much of far contrast and colour is taken out
 		float fog[4]{};                     // the game's own fog numbers and colours (what the shaders get as theirs is ours)
 		float fogNear[4]{};                 // w: what it hides at the start
-		float fogFar[4]{};
+		float fogFar[4]{ 0, 0, 0, 1 };      // w: how much brighter the open sky is than the light it gives the land
 		float sharpen[4]{};                 // device depth where it starts to ease off, 1 / the depth from there to where it is done, share left, 1: on
 		float parts[4]{};                   // light through far leaves, the edge of far snow, the sky's dither, grass
 	};
@@ -257,6 +258,26 @@ namespace DovakarnLook
 		g.fogNear[3] = m.fog.Hidden(kStart);
 	}
 
+	/** @brief What is left of the sun's light on the land and of the sky's. */
+	struct LandLight
+	{
+		float sun = 1, sky = 1;
+	};
+
+	/**
+	 * @brief The land stands darker under its sky, and its shade darker still, as an eye or a camera sees it that takes the sky in too.
+	 *
+	 * The game lights both so that a meadow is as bright as the clouds over it. This is a share of the game's own two lights (the shaders know
+	 * nothing of it), so water, smoke, people and shadows follow by themselves. The moon's light stays; under rain clouds there is little to take.
+	 */
+	inline LandLight Land(const Moment& m, const Tuning& t)
+	{
+		if (!m.grade)
+			return {};
+		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
+		return { 1 - much * (0.17f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low), 1 - much * (0.38f * m.hour.day * Mix(0.4f, 1, bright) + 0.35f * low + 0.15f * m.hour.night) };
+	}
+
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */
 	inline float DayGrade(const Moment& m, const Tuning& t)
 	{
@@ -310,6 +331,7 @@ namespace DovakarnLook
 		}
 		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
 		g.glow[3] = std::clamp(t.clouds, 0.0f, 1.0f);
+		g.fogFar[3] = 1 / Land(m, t).sky;
 		return g;
 	}
 

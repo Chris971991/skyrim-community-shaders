@@ -34,7 +34,7 @@ int main(int argc, char** argv)
 	const std::string scene = ReadText(argv[2]), depthText = ReadText(argv[3]);
 	if (scene.size() != std::size_t(width) * height * 16 || depthText.size() != std::size_t(width) * height * 4)
 		return std::printf("FAIL the pictures are not %u x %u\n", width, height), 2;
-	if (!StartGpu(false) && !StartGpu(true))
+	if (one("Software") > 0 ? !StartGpu(true) : !StartGpu(false) && !StartGpu(true))  // Software: not on the graphics card, a game is running
 		return std::printf("FAIL no renderer\n"), 2;
 
 	Moment m;
@@ -45,9 +45,11 @@ int main(int argc, char** argv)
 	m.hour = HourOf(one("hour", 12), 5, 9, 17, 21);
 	m.cameraHeight = one("cameraHeight");
 	Tuning t;
-	t.curve = one("Curve", 1), t.air = one("Air", 1), t.airThick = one("AirThick", 1), t.airHeight = one("AirHeight", 1);
+	t.curve = one("Curve", 1), t.night = one("Night", 1), t.land = one("Land", 1), t.air = one("Air", 1), t.airThick = one("AirThick", 1), t.airHeight = one("AirHeight", 1);
 	t.sunGlow = one("SunGlow", 1), t.grade = one("Grade", 0);
 	const GpuLook look = Fill(m, t), none;
+	const auto left = Land(m, t);
+	std::printf("left of the light on the land: the sun's %.3f, the sky's %.3f\n", left.sun, left.sky);
 	for (const float d : { 12000.0f, 25000.0f, 46000.0f, 64000.0f, 100000.0f, 200000.0f }) {
 		const float start = m.fog.Hidden(kStart);
 		const Rgb through = Through(look, d);

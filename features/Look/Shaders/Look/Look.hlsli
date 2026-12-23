@@ -19,7 +19,7 @@ cbuffer LookPerFrame : register(b13)
 	float4 LookSun : packoffset(c7);        // where the sun is; w: how much far contrast is taken out
 	float4 LookFog : packoffset(c8);        // the game's own fog (the shader's own numbers are ours by now)
 	float4 LookFogNear : packoffset(c9);    // w: what it hides at the start of our air (only the DLL needs it)
-	float4 LookFogFar : packoffset(c10);
+	float4 LookFogFar : packoffset(c10);    // w: how much brighter the open sky is than the light it gives the land
 	float4 LookSharpen : packoffset(c11);   // device depth where it starts to ease off, 1 / the way to where it is done, share left, 1: on
 	float4 LookParts : packoffset(c12);     // light through far leaves, the edge of far snow, the sky's dither, grass
 };
@@ -115,7 +115,7 @@ namespace Look
 		float warm = smoothstep(1.03, 1.2, blade.x / max(blade.z, 1e-4)) * smoothstep(0.9, 1.0, blade.x / max(blade.y, 1e-4));
 		float pale = smoothstep(0.45, 0.75, most) * smoothstep(0.5, 0.75, least / most);
 		// (by night it swallows the moonlight that rock and snow throw back)
-		return lerp(1, lerp(lerp(float3(0.95, 0.71, 0.49), float3(0.76, 0.62, 0.43), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
+		return lerp(1, lerp(lerp(float3(1.0, 0.75, 0.51), float3(0.76, 0.62, 0.43), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
 	}
 
 	// ... and blades in the sun stay under white

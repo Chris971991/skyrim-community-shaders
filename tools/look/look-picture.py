@@ -16,6 +16,7 @@ ap.add_argument("--set", action="append", default=[])
 ap.add_argument("--name", default="ours")
 ap.add_argument("--snow", type=int, default=1)
 ap.add_argument("--grass", type=int, default=0)
+ap.add_argument("--land", type=float, default=0)
 args = ap.parse_args()
 plan = json.loads(pathlib.Path(args.plan).read_text())
 out = pathlib.Path(args.out)
@@ -64,6 +65,8 @@ if burnt.any():  # how bright it was nobody can read any more: what the neighbou
 today = np.where(sky[..., None], c, land)
 
 mine = today.copy()
+if args.land:  # what is left of the light on the land, sun and sky's light taken together: a preview, a screenshot does not say which is which
+    mine[~sky] *= args.land
 if args.grass:  # near by, what RunGrass.hlsl does to the colour of dry grass, on the screenshot's own colours: a preview, no shader has run
     most, least = np.maximum(picture.max(2), 1e-4), picture.min(2)
     step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
@@ -72,7 +75,7 @@ if args.grass:  # near by, what RunGrass.hlsl does to the colour of dry grass, o
     paper = picture.min(2) > 0.9  # burnt: a plume
     warm, colour = np.where(paper, 1, warm), np.where(paper, 1, colour)
     pale = step(0.45, 0.75, most) * step(0.5, 0.75, least / most)
-    blade = (np.array([0.95, 0.71, 0.49]) * (1 - pale[..., None]) + np.array([0.76, 0.62, 0.43]) * pale[..., None])
+    blade = (np.array([1.0, 0.75, 0.51]) * (1 - pale[..., None]) + np.array([0.76, 0.62, 0.43]) * pale[..., None])
     where = (warm * np.maximum(colour, pale) * (distance < 14000) * ~sky)[..., None]
     lit = mine * (1 + (blade - 1) * where)
     over = np.maximum(0, lit.max(2, keepdims=True) - 0.7) * where

@@ -66,8 +66,8 @@ namespace LookClouds
 		return size.x == size.y * 2 && size.y >= 512;
 	}
 
-	// The light of the open sky: Skyrim keeps it by direction, and the brighter of up and down is the sky's
-	float3 OpenSky() { return max(SharedData::GetAmbient(float3(0, 0, 1)), SharedData::GetAmbient(float3(0, 0, -1))); }
+	// The light of the open sky: Skyrim keeps it by direction, and the brighter of up and down is the sky's. (The land has less of it: LookAir.h, Land)
+	float3 OpenSky() { return LookFogFar.w * max(SharedData::GetAmbient(float3(0, 0, 1)), SharedData::GetAmbient(float3(0, 0, -1))); }
 
 	// Bands 1 and 2 of one picture. Only read when it is ours, so the reads come with their own gradients
 	void Read(Texture2D<float4> picture, SamplerState with, float2 uv, float4 step, out float4 sides, out float4 rest)

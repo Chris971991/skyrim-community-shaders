@@ -383,6 +383,35 @@ static std::string ToneWrong(const Fault& fault = {})
 	return "";
 }
 
+static void Lights(const std::vector<Case>& cases)
+{
+	float least = 1, most = 0, step = 0;
+	bool shade = true, moon = true;
+	for (const auto& [name, m] : cases) {
+		const auto left = Land(m, {});
+		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, left.sun, left.sky });
+		shade &= left.sky <= left.sun;
+		if (m.hour.night == 1)
+			moon &= left.sun == 1;
+		Tuning off;
+		off.land = 0;
+		const auto none = Land(m, off);
+		if (none.sun != 1 || none.sky != 1)
+			least = -1;
+	}
+	Moment turn = cases[0].m;
+	for (int minute = 0; minute < 24 * 60; ++minute) {
+		const auto at = [&](int now) { turn.hour = HourOf((now % 1440) / 60.0f, 5, 9, 17, 21); return Land(turn, {}); };
+		const auto a = at(minute), b = at(minute + 1);
+		step = std::max({ step, std::abs(a.sun - b.sun), std::abs(a.sky - b.sky) });
+	}
+	const auto indoors = Land(Moment{}, {});
+	Check(least >= 0.5f && most <= 1, "the land keeps at least half of each light, never gets more, and Land=0 takes nothing" + Text(" (least %.2f)", least));
+	Check(shade && moon, "the sky's light goes down more than the sun's, the moon's not at all");
+	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
+	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
+}
+
 static std::string NightWrong(const Fault& fault = {})
 {
 	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky, black
@@ -694,6 +723,7 @@ int main(int count, char** words)
 		Gaps(real);
 	cases.insert(cases.begin(), real.begin(), real.end());
 	Numbers(cases);
+	Lights(cases);
 
 	const Picture picture;
 	const auto good = [](const char* what, const std::string& wrong) { Check(wrong.empty(), std::string(what) + (wrong.empty() ? "" : ": " + wrong)); };
