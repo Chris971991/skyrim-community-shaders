@@ -999,6 +999,44 @@ static std::string FlatGrassWrong(const Fault& fault = {})
 	return most - least > 0.15f ? "" : "every place has the same colour";
 }
 
+static std::string FlowerWrong(const Fault& fault = {})
+{
+	// What makes a field lively keeps its own colour wherever it stands: rosy seed heads, violet and yellow flowers, white tufts, green leaves; straw does not
+	std::string file = ReadText(shaders / "Look/GrassField.hlsli");
+	if (!fault.first.empty()) {
+		const auto at = file.find(fault.first);
+		if (at == std::string::npos)
+			return "the planted fault finds nothing";
+		file.replace(at, fault.first.size(), fault.second);
+	}
+	std::filesystem::create_directories(shaders / "LookTest");
+	std::ofstream(shaders / "LookTest/GrassField.hlsli", std::ios::binary) << file;
+	const float own[7][3]{ { 0.48f, 0.33f, 0.35f }, { 0.38f, 0.28f, 0.44f }, { 0.90f, 0.80f, 0.12f }, { 0.72f, 0.72f, 0.74f }, { 0.18f, 0.27f, 0.08f }, { 0.40f, 0.33f, 0.14f }, { 0.70f, 0.58f, 0.40f } };
+	std::string list;
+	for (const auto& c : own)
+		list += std::format("{}float3({}, {}, {})", list.empty() ? "" : ", ", c[0], c[1], c[2]);
+	std::ofstream(shaders / "FlowerTest.hlsl", std::ios::binary) << "#include \"LookTest/GrassField.hlsli\"\nstatic const float3 own[7] = { " + list + " };\n"
+		"float4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { return float4(FieldColour(own[(int)p.x], p.y < 1 ? float3(0, 0, 1) : p.y < 2 ? float3(1, 0, 1) : float3(0, 1, 1), 0.5, 0.6), 1); }";
+	const auto pixel = Pixel("FlowerTest.hlsl", {});
+	GpuLook look;
+	look.field[0] = look.field[1] = look.field[2] = 1;
+	const float zeros[64][4]{};
+	const auto b13 = Constants(&look, sizeof(look)), none = Constants(zeros, sizeof(zeros));
+	const auto p = ReadBack(Draw(pixel.Get(), 7, 3, {}, { { 5, none.Get() }, { 6, none.Get() }, { 12, none.Get() }, { 13, b13.Get() } }));
+	const char* names[]{ "a rosy seed head", "a violet flower", "a yellow flower", "a white tuft", "a green leaf" };
+	for (int y = 0; y < 3; ++y)
+		for (int x = 0; x < 7; ++x) {
+			float moved = 0;
+			for (int c = 0; c < 3; ++c)
+				moved = std::max(moved, std::abs(p[(y * 7 + x) * 4 + c] - own[x][c]));
+			if (x < 5 && moved > 0.01f)
+				return std::string(names[x]) + " is painted";
+			if (x >= 5 && moved < 0.03f)
+				return "straw is not painted";
+		}
+	return "";
+}
+
 static std::string FlatThroughWrong(const Fault& fault = {})
 {
 	// The sun's light through flat grass is what RunGrass.hlsl gives a real blade: its own function beside ours for every angle; a green blade's keeps its colour
@@ -1222,6 +1260,9 @@ int main(int count, char** words)
 	caught("light coloured twice", FieldWrong({ "through = lerp(albedo, FieldLight(albedo), FIELD_THROUGH * dry);", "through = albedo;" }));
 	caught("one colour everywhere", FieldWrong({ "float3(input.Field.xy, 1)", "float3(0, 0, 1)" }));
 	caught("green grass painted", FieldWrong({ "albedo = FieldColour(", "albedo = 1.1 * FieldColour(" }));
+	good("rosy seed heads, flowers, white tufts and green leaves keep their colour in every place, straw does not", FlowerWrong());
+	caught("rosy seed heads painted as straw", FlowerWrong({ "return dry * smoothstep(1.0, 1.15, blade.y / max(blade.z, 1e-4))", "return dry" }));
+	caught("yellow flowers painted as straw", FlowerWrong({ "* (1 - petal);", ";" }));
 	good("flat far grass: known by its vertex colour alone, the colour of the real grass of the same place, green untouched", FlatGrassWrong());
 	caught("flat grass as blue as its vertex colour", FlatGrassWrong({ "* kRealGrass / kFlatGrass", "* kRealGrass / FieldLight(kFlatGrass)" }));
 	caught("flat grass in one colour", FlatGrassWrong({ "FieldColour(blade, FieldAt(place.xy)", "FieldColour(blade, FieldAt(0)" }));

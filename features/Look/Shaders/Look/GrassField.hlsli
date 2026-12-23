@@ -66,11 +66,14 @@ float3 FieldAt(float2 at)
 	return float3(damp, smoothstep(FIELD_RUST - 0.08, FIELD_RUST + 0.08, second) * (1 - 0.75 * damp), lerp(FIELD_LOW, FIELD_TALL, saturate(middle + close - 0.5)));
 }
 
-// How far a texel is dry grass (1), and not a flower, a leaf or snow (0)
+// How far a texel is dry grass (1), and not a flower, a green leaf or snow (0). Rosy seed heads have more blue than green in them,
+// yellow petals are bright and have hardly any blue: both keep their colour, they are what makes a field lively
 float FieldDry(float3 blade)
 {
-	float most = max(max(blade.x, blade.y), max(blade.z, 1e-4));
-	return smoothstep(1.02, 1.15, blade.x / max(blade.z, 1e-4)) * smoothstep(0.92, 1.02, blade.x / max(blade.y, 1e-4)) * (1 - smoothstep(1.55, 1.9, blade.x / max(blade.y, 1e-4)));
+	float most = max(max(blade.x, blade.y), max(blade.z, 1e-4)), red = max(blade.x, 1e-4);
+	float dry = smoothstep(1.02, 1.15, blade.x / max(blade.z, 1e-4)) * smoothstep(0.92, 1.02, blade.x / max(blade.y, 1e-4)) * (1 - smoothstep(1.55, 1.9, blade.x / max(blade.y, 1e-4)));
+	float petal = smoothstep(0.35, 0.5, most) * smoothstep(0.74, 0.84, blade.y / red) * (1 - smoothstep(0.2, 0.34, blade.z / red));
+	return dry * smoothstep(1.0, 1.15, blade.y / max(blade.z, 1e-4)) * (1 - petal);
 }
 
 float FieldLight(float3 colour)

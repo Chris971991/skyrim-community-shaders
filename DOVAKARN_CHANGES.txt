@@ -527,7 +527,8 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
   blade's colour twice, which turned straw into orange. Now the place a tuft stands on decides: wheat on most of the ground, olive where it is
   damp, rust brown in patches, taller and shorter grass, pale heads, a darker and greener foot, and no two tufts beside each other quite alike.
 - Only the place counts (four cheap noises, 430 to 6,100 units wide): every player sees the same field, and nothing in the grass cache, the
-  records or the pictures of grass changes. Only dry grass is touched: green blades, flowers, leaves, moss and stones keep their colour.
+  records or the pictures of grass changes. Only dry grass is touched: green blades, rosy seed heads (more blue than green in them), yellow
+  flowers (hardly any blue), white tufts, leaves, moss and stones keep their colour.
 - The tuft's height is one number for both passes and both frames, taken before the wind, so grass moves as it did. Grass is about a tenth
   shorter on average, so less of it is drawn over each other.
 - The flat grass of the far blocks gets the same field from the same file in package/Shaders/Lighting.hlsl, so no edge shows where real grass ends.
@@ -540,5 +541,6 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
 - [Look] in CommunityShaders_DovakarnServer.ini, read while the game runs: Field=1 (0: today's grass), FieldKind=1 (1 autumn steppe, what players
   get; 2 more rust; 3 more green; 4 pale and short), FieldTall=1 (all heights times this),
   FieldSpare=0 (flat far grass brighter by this share, -0.2 is a fifth darker).
-- Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 875, the depth pixel none.
-- tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off, with three planted faults.
+- Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 898, the depth pixel none.
+- tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off; rosy, violet and yellow flowers, white
+  tufts and green leaves keep their colour in every place; each with planted faults.
