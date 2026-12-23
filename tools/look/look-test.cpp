@@ -638,7 +638,7 @@ static std::string MistWrong(const Fault& fault = {})
 		if (at > kStart) {
 			const std::size_t n = static_cast<std::size_t>((at - 2000) / 128000 * w) * 4;
 			std::printf("     a sheet of mist 62,000 units away: %.0f %.0f %.0f with the fog of a level look, ours %.0f %.0f %.0f\n", was[n] * 255, was[n + 1] * 255, was[n + 2] * 255, is[n] * 255, is[n + 1] * 255, is[n + 2] * 255);
-			if (!(is[n] > 1.25f * was[n] && is[n] / is[n + 2] > 1.1f * was[n] / was[n + 2]))
+			if (!(is[n] > 1.35f * was[n] && is[n] / is[n + 2] > 1.1f * was[n] / was[n + 2]))
 				wrong = "it is as blue as before";
 		}
 	}
@@ -699,7 +699,7 @@ static std::string LeafWrong(const Fault& fault = {})
 {
 	// A leaf, dry grass, bark and rock at every distance, the sun behind and in front: the functions themselves
 	std::string source = "#include \"Look/Look.hlsli\"\nfloat4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { float3 texel = p.y < 1 ? float3(0.30, 0.36, 0.20) : p.y < 2 ? float3(0.60, 0.48, 0.25) : "
-	                     "p.y < 3 ? float3(0.40, 0.34, 0.30) : float3(0.5, 0.5, 0.5); float d = 1000 * p.x; return float4(Look::FarLeaf(texel, float3(d, 0, 0)), Look::ThroughLeaf(texel, -1).y, Look::ThroughLeaf(texel, 1).y, 1); }";
+	                     "p.y < 3 ? float3(0.40, 0.34, 0.30) : float3(0.5, 0.5, 0.5); float d = 1000 * p.x; return float4(Look::FarLeaf(texel, float3(d, 0, 0)), Look::ThroughLeaf(texel, -1).y, Look::ThroughLeaf(texel, 1).y, Look::FlatGrass(float3(d, 0, 0))); }";
 	std::string file = ReadText(shaders / "Look/Look.hlsli");
 	if (!fault.first.empty()) {
 		const auto at = file.find(fault.first);
@@ -722,6 +722,8 @@ static std::string LeafWrong(const Fault& fault = {})
 		return "near trees are touched: they have this light from the game";
 	if (at(20, 0, 0) < 0.9f)
 		return "far leaves get nothing";
+	if (at(5, 1, 3) != 0 || at(8, 1, 3) != 1)
+		return "flat grass has not the colour of the real one beside it where that ends";
 	if (at(20, 2, 0) > 0.05f || at(20, 3, 0) > 0.05f)
 		return "bark or rock shines through";
 	std::printf("     through a leaf with the sun behind it %.2f of its light, in front of it %.2f\n", at(20, 0, 1), at(20, 0, 2));
@@ -779,6 +781,51 @@ static std::string SharpenWrong(const Fault& fault = {})
 	return "";
 }
 
+static std::string LastStepWrong(const Fault& fault = {})
+{
+	// Our pass in the place of the upscaler's own sharpening: beside the file it takes the place of, on noise, flat patches and lights over white
+	constexpr UINT w = 96;
+	std::mt19937 dice(23);
+	std::uniform_real_distribution<float> one(0, 1);
+	std::vector<float> light, nearDepth, farDepth;
+	const Camera camera({ 0, 0, 0 }, 0, 0, 1, 1, 15, 353840, 1);
+	for (UINT y = 0; y < w; ++y)
+		for (UINT x = 0; x < w; ++x) {
+			const float base = x < 32 ? 0.05f : x < 64 ? 0.4f : 0.9f, noise = y < 64 ? 0.4f : 0.0f;
+			for (int i = 0; i < 3; ++i)
+				light.push_back(base * (1 + noise * (one(dice) * 2 - 1)));
+			light.push_back(1);
+			nearDepth.push_back(camera.Depth(1500)), farDepth.push_back(camera.Depth(40000));
+		}
+	const Texture scene = MakeTexture(w, w, DXGI_FORMAT_R32G32B32A32_FLOAT, light.data(), 16), depthNear = MakeTexture(w, w, DXGI_FORMAT_R32_FLOAT, nearDepth.data(), 4),
+				  depthFar = MakeTexture(w, w, DXGI_FORMAT_R32_FLOAT, farDepth.data(), 4);
+	Moment m;
+	m.grade = true;
+	const GpuLook built = Fill(m, {});
+	const auto run = [&](ID3D11ComputeShader* shader, const Texture& depth) {
+		const float strength[4]{ 0.435f, 1, 0, 0 };
+		const auto b0 = Constants(strength, sizeof(strength)), b13 = Constants(&built, sizeof(built));
+		const Texture out = MakeTexture(w, w, DXGI_FORMAT_R32G32B32A32_FLOAT, nullptr, 16);
+		Dispatch(shader, out, { { 0, &scene }, { 1, &depth } }, { { 0, b0.Get() }, { 13, b13.Get() } });
+		return ReadBack(out);
+	};
+	const auto theirs = Compute("Upscaling/RCAS/RCAS.hlsl"), ours = Compute("Look/SharpenCS.hlsl", fault);
+	const auto before = run(theirs.Get(), depthNear), near_ = run(ours.Get(), depthNear), far_ = run(ours.Get(), depthFar);
+	double apart = 0, full = 0, left = 0;
+	for (std::size_t i = 0; i < light.size(); ++i) {
+		if (i % 4 == 3)
+			continue;
+		apart = std::max(apart, double(std::abs(before[i] - near_[i])) * 255);
+		full += std::abs(before[i] - light[i]), left += std::abs(far_[i] - light[i]);
+	}
+	std::printf("     the upscaler's last step: near %.4f of a step from its own, far %.0f%% of its sharpening left\n", apart, 100 * left / full);
+	if (!(apart < 0.02))
+		return "what is near is not sharpened as before";
+	if (!(left / full > 0.25 && left / full < 0.4))
+		return "what is far does not get a third";
+	return "";
+}
+
 int main(int count, char** words)
 {
 	shaders = words[1];
@@ -821,8 +868,12 @@ int main(int count, char** words)
 	caught("shade that is not there", GrassWrong({ "diffuseColor = Look::Grass(diffuseColor * shade, albedo);", "diffuseColor = Look::Grass(diffuseColor, albedo);" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());
 	caught("near leaves lit twice", LeafWrong({ "smoothstep(7000, 12000, length(fromCamera))", "1" }));
+	caught("flat grass pale at the edge of the real one", LeafWrong({ "smoothstep(6000, 8192, length(fromCamera))", "FarAway(fromCamera)" }));
 	good("the sharpening: near as it was, far eased off", SharpenWrong());
 	caught("eased off everywhere", SharpenWrong({ "Look::Sharpness(depthTex.Sample(depthSampler, drCenter).x)", "LookSharpen.z" }));
+	good("the last step after FSR and DLSS: near by the same as theirs, far a third of it", LastStepWrong());
+	caught("the last step as strong on what is far", LastStepWrong({ "lobe *= Look::Sharpness(Depth.Load(at));", "" }));
+	caught("a speck sharpened in full", LastStepWrong({ "(1 - 0.5 * speck)", "1" }));
 	std::printf("%d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

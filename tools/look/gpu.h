@@ -88,9 +88,9 @@ inline ComPtr<ID3D11VertexShader> Before(const char* file, const std::vector<D3D
 	return shader;
 }
 
-inline ComPtr<ID3D11PixelShader> Pixel(const char* file, std::vector<D3D_SHADER_MACRO> defines, const std::pair<std::string, std::string>& fault = {})
+/** @brief One of the game's shader files, with a planted fault in it or in what it includes. */
+inline ComPtr<ID3DBlob> CompileFile(const char* file, const std::vector<D3D_SHADER_MACRO>& defines, const char* profile, const std::pair<std::string, std::string>& fault = {})
 {
-	defines.insert(defines.begin(), { "PSHADER", nullptr });
 	std::string source = ReadText(shaders / file);
 	if (!fault.first.empty()) {
 		if (const auto at = source.find(fault.first); at != std::string::npos)
@@ -98,12 +98,27 @@ inline ComPtr<ID3D11PixelShader> Pixel(const char* file, std::vector<D3D_SHADER_
 		else
 			Include::fault = fault;
 	}
-	const auto code = CompileBlob(source, file, defines, "ps_5_0");
+	const auto code = CompileBlob(source, file, defines, profile);
 	Include::fault = {};
 	if (!fault.first.empty() && !std::exchange(Include::spoilt, false)) {
 		std::printf("FAIL the planted fault finds nothing to spoil in %s\n", file);
 		std::exit(2);
 	}
+	return code;
+}
+
+inline ComPtr<ID3D11ComputeShader> Compute(const char* file, const std::pair<std::string, std::string>& fault = {})
+{
+	const auto code = CompileFile(file, {}, "cs_5_0", fault);
+	ComPtr<ID3D11ComputeShader> shader;
+	Must(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), file);
+	return shader;
+}
+
+inline ComPtr<ID3D11PixelShader> Pixel(const char* file, std::vector<D3D_SHADER_MACRO> defines, const std::pair<std::string, std::string>& fault = {})
+{
+	defines.insert(defines.begin(), { "PSHADER", nullptr });
+	const auto code = CompileFile(file, defines, "ps_5_0", fault);
 	ComPtr<ID3D11PixelShader> shader;
 	Must(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), file);
 	return shader;
@@ -125,6 +140,7 @@ struct Texture
 	ComPtr<ID3D11Texture2D> texture;
 	ComPtr<ID3D11ShaderResourceView> view;
 	ComPtr<ID3D11RenderTargetView> target;
+	ComPtr<ID3D11UnorderedAccessView> written;
 	UINT width = 0, height = 0;
 };
 
@@ -132,12 +148,14 @@ inline Texture MakeTexture(UINT width, UINT height, DXGI_FORMAT format, const vo
 {
 	Texture t;
 	t.width = width, t.height = height;
-	const D3D11_TEXTURE2D_DESC desc{ width, height, 1, 1, format, { 1, 0 }, D3D11_USAGE_DEFAULT, UINT(D3D11_BIND_SHADER_RESOURCE | (data ? 0 : D3D11_BIND_RENDER_TARGET)), 0, 0 };
+	const D3D11_TEXTURE2D_DESC desc{ width, height, 1, 1, format, { 1, 0 }, D3D11_USAGE_DEFAULT, UINT(D3D11_BIND_SHADER_RESOURCE | (data ? 0 : D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS)), 0, 0 };
 	const D3D11_SUBRESOURCE_DATA from{ data, width * pixelBytes, 0 };
 	Must(device->CreateTexture2D(&desc, data ? &from : nullptr, &t.texture), "texture");
 	Must(device->CreateShaderResourceView(t.texture.Get(), nullptr, &t.view), "texture view");
-	if (!data)
+	if (!data) {
 		Must(device->CreateRenderTargetView(t.texture.Get(), nullptr, &t.target), "target");
+		Must(device->CreateUnorderedAccessView(t.texture.Get(), nullptr, &t.written), "written");
+	}
 	return t;
 }
 
@@ -204,9 +222,24 @@ inline Texture Draw(ID3D11PixelShader* pixel, UINT width, UINT height, const std
 	return out;
 }
 
+/** @brief One pass of a compute shader of 8 by 8 dots over a picture. */
+inline void Dispatch(ID3D11ComputeShader* shader, const Texture& out, const std::map<UINT, const Texture*>& textures, const std::map<UINT, ID3D11Buffer*>& buffers)
+{
+	context->ClearState();
+	context->CSSetShader(shader, nullptr, 0);
+	for (const auto& [slot, texture] : textures)
+		context->CSSetShaderResources(slot, 1, texture->view.GetAddressOf());
+	for (const auto& [slot, buffer] : buffers)
+		context->CSSetConstantBuffers(slot, 1, &buffer);
+	context->CSSetUnorderedAccessViews(0, 1, out.written.GetAddressOf(), nullptr);
+	context->Dispatch((out.width + 7) / 8, (out.height + 7) / 8, 1);
+	context->ClearState();
+}
+
 inline bool StartGpu(bool warp)
 {
-	return SUCCEEDED(D3D11CreateDevice(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
+	const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_1;  // as the game's under Community Shaders
+	return SUCCEEDED(D3D11CreateDevice(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context));
 }
 
 /** @brief The game's per-frame buffer (b12) for a camera at `position` looking along `yaw` (radians from north, clockwise) and `pitch` (up), as Common/FrameBuffer.hlsli reads it. */

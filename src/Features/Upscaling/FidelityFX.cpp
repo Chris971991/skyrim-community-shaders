@@ -341,7 +341,7 @@ FfxResource ffxGetResource(ID3D11Resource* dx11Resource,
 	return resource;
 }
 
-void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors, float a_sharpness)
+bool FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors, float a_sharpness, ID3D11Resource* a_unsharpened)
 {
 	auto renderer = globals::game::renderer;
 	auto context = globals::d3d::context;
@@ -363,7 +363,8 @@ void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	dispatchParameters.depth = ffxGetResource(depthTexture.texture, L"FSR3_InputDepth");
 	dispatchParameters.motionVectors = ffxGetResource(a_motionVectors, L"FSR3_InputMotionVectors");
 	dispatchParameters.exposure = ffxGetResource(nullptr, L"FSR3_InputExposure");
-	dispatchParameters.upscaleOutput = ffxGetResource(a_upscalingTexture, L"FSR3_OutputColor");
+	// Without its sharpening FSR writes while it still reads the picture: that needs a texture of its own
+	dispatchParameters.upscaleOutput = ffxGetResource(a_unsharpened ? a_unsharpened : a_upscalingTexture, L"FSR3_OutputColor");
 	dispatchParameters.reactive = ffxGetResource(a_reactiveMask, L"FSR3_InputReactiveMap");
 	dispatchParameters.transparencyAndComposition = ffxGetResource(a_transparencyCompositionMask, L"FSR3_TransparencyAndCompositionMap");
 
@@ -378,7 +379,7 @@ void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	dispatchParameters.frameTimeDelta = *globals::game::deltaTime * 1000.f;
 	dispatchParameters.cameraFar = *globals::game::cameraFar;
 	dispatchParameters.cameraNear = *globals::game::cameraNear;
-	dispatchParameters.enableSharpening = true;
+	dispatchParameters.enableSharpening = !a_unsharpened;
 	dispatchParameters.sharpness = a_sharpness;
 	dispatchParameters.cameraFovAngleVertical = Util::GetVerticalFOVRad();
 	dispatchParameters.viewSpaceToMetersFactor = 0.01428222656f;
@@ -386,8 +387,10 @@ void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	dispatchParameters.preExposure = 1.0f;
 	dispatchParameters.flags = 0;
 
+	bool done = false;
 	__try {
-		if (ffxFsr3ContextDispatchUpscale(&fsrContext[0], &dispatchParameters) != FFX_OK)
+		done = ffxFsr3ContextDispatchUpscale(&fsrContext[0], &dispatchParameters) == FFX_OK;
+		if (!done)
 			logger::critical("[FidelityFX] Failed to dispatch upscaling!");
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		if (!fsrDispatchCrashLogged) {
@@ -398,4 +401,5 @@ void FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 	if (state->frameAnnotations)
 		state->EndPerfEvent();
+	return done;
 }

@@ -6,6 +6,7 @@
 #include "DovakarnUpscale.h"
 #include "HDRDisplay.h"
 #include "Hooks.h"
+#include "Look.h"
 #include "State.h"
 #include "Upscaling/DX12SwapChain.h"
 #include "Upscaling/FidelityFX.h"
@@ -644,27 +645,38 @@ void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 			motionVectorCopyTexture->CreateUAV(uavDesc);
 		}
 
-		// RCAS sharpener texture - matches kMAIN format for HDR sharpening
-		if (!sharpenerTexture) {
-			main.texture->GetDesc(&texDesc);
-			main.SRV->GetDesc(&srvDesc);
-
-			texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-
-			srvDesc.Format = texDesc.Format;
-			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			srvDesc.Texture2D.MostDetailedMip = 0;
-			srvDesc.Texture2D.MipLevels = 1;
-
-			uavDesc.Format = texDesc.Format;
-			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-			uavDesc.Texture2D.MipSlice = 0;
-
-			sharpenerTexture = new Texture2D(texDesc);
-			sharpenerTexture->CreateSRV(srvDesc);
-			sharpenerTexture->CreateUAV(uavDesc);
-		}
+		CreateSharpenerTexture();
 	}
+}
+
+void Upscaling::CreateSharpenerTexture()
+{
+	// RCAS sharpener texture - matches kMAIN format for HDR sharpening
+	if (sharpenerTexture)
+		return;
+
+	auto& main = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+
+	D3D11_TEXTURE2D_DESC texDesc{};
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+	main.texture->GetDesc(&texDesc);
+	main.SRV->GetDesc(&srvDesc);
+
+	texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+
+	srvDesc.Format = texDesc.Format;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	srvDesc.Texture2D.MostDetailedMip = 0;
+	srvDesc.Texture2D.MipLevels = 1;
+
+	uavDesc.Format = texDesc.Format;
+	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+	uavDesc.Texture2D.MipSlice = 0;
+
+	sharpenerTexture = new Texture2D(texDesc, "Upscaling::SharpenerTexture");
+	sharpenerTexture->CreateSRV(srvDesc);
+	sharpenerTexture->CreateUAV(uavDesc);
 }
 
 void Upscaling::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
@@ -1446,7 +1458,13 @@ void Upscaling::Upscale()
 		if (upscaleMethod == UpscaleMethod::kDLSS) {
 			streamline.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
 		} else if (upscaleMethod == UpscaleMethod::kFSR) {
-			fidelityFX.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVector.texture, settings.sharpnessFSR);
+			// Dovakarn: while the look is on, the last step, the sharpening, is its own (ApplySharpening), with less of it on what is far
+			const bool leaveSharpening = main.UAV && globals::features::look.EasesSharpening();
+			if (leaveSharpening)
+				CreateSharpenerTexture();
+			unsharpenedFSR = fidelityFX.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVector.texture, settings.sharpnessFSR,
+								 leaveSharpening ? sharpenerTexture->resource.get() : nullptr) &&
+			                 leaveSharpening;
 		}
 
 		state->EndPerfEvent();
@@ -1649,7 +1667,11 @@ void Upscaling::ApplySharpening()
 
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 
-	if (settings.sharpnessEnabledDLSS && settings.sharpnessDLSS > 0.0f && main.UAV) {
+	if (unsharpenedFSR) {
+		// Dovakarn: as strong near by as FSR's own step, which knows the picture times the exposure it measures: 0.4 is about a day's
+		unsharpenedFSR = false;
+		globals::features::look.Sharpen(sharpenerTexture->srv.get(), main.UAV, exp2(2.0f * settings.sharpnessFSR - 2.0f), 0.4f);
+	} else if (settings.sharpnessEnabledDLSS && settings.sharpnessDLSS > 0.0f && main.UAV) {
 		// Match FSR3's slider->RCAS conversion exactly (ffx_fsr3upscaler.cpp + FsrRcasCon):
 		//   sharpenessRemapped = -2*slider + 2   (sharpness in stops)
 		//   rcasAttenuation    = exp2(-sharpenessRemapped) = exp2(2*slider - 2)
@@ -1657,7 +1679,10 @@ void Upscaling::ApplySharpening()
 		currentSharpness = exp2(-currentSharpness);
 
 		// DLSS has already written to sharpenerTexture; sharpen directly into kMAIN.UAV.
-		rcas.ApplySharpen(sharpenerTexture->srv.get(), main.UAV, currentSharpness);
+		if (globals::features::look.EasesSharpening())
+			globals::features::look.Sharpen(sharpenerTexture->srv.get(), main.UAV, currentSharpness, 1.0f);
+		else
+			rcas.ApplySharpen(sharpenerTexture->srv.get(), main.UAV, currentSharpness);
 	} else {
 		// Sharpening is disabled: resolve the DLSS output without altering it.
 		context->CopyResource(main.texture, sharpenerTexture->resource.get());
@@ -1731,7 +1756,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA)
 		upscaling.PerformUpscaling();
 
-	if (upscaleMethod == UpscaleMethod::kDLSS)
+	if (upscaleMethod == UpscaleMethod::kDLSS || upscaling.unsharpenedFSR)
 		upscaling.ApplySharpening();
 
 	Util::SetTemporal(upscaleMethod == UpscaleMethod::kTAA);

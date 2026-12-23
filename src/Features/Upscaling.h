@@ -156,6 +156,10 @@ public:
 	Texture2D* transparencyCompositionMaskTexture = nullptr;
 	Texture2D* motionVectorCopyTexture = nullptr;
 	Texture2D* sharpenerTexture = nullptr;
+	bool unsharpenedFSR = false;  // Dovakarn: this frame's FSR left its picture in sharpenerTexture, for the look to sharpen
+
+	/** @brief A picture as large and deep as kMAIN between an upscaler and the sharpening after it; made when first needed. */
+	void CreateSharpenerTexture();
 
 	virtual void ClearShaderCache() override;
 
@@ -191,7 +195,7 @@ public:
 	/**
 	 * @brief Applies RCAS sharpening to the main render target after DLSS upscaling.
 	 *
-	 * Runs in HDR space before tonemapping. Only called when DLSS is active and sharpness > 0.
+	 * Runs in HDR space before tonemapping. Only called when DLSS is active, or when FSR left its sharpening to the look.
 	 */
 	void ApplySharpening();
 

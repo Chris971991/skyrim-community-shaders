@@ -334,13 +334,16 @@ when it is on. Off, every picture is the one of before, to the bit: also when it
   the foot of the grass and no white tips.
 - The mist round far mountains (Effect.hlsl, only the kind the file itself calls IS_VOLUMETRIC_FOG) is given our air where it really hangs, half
   of it, in place of the fog of a level look, which made it bluer than the rock behind it.
-- Native anti-aliasing (ISTemporalAA.hlsl) sharpens what is far a third as much as what is near.
+- What is far is sharpened a third as much as what is near: in native anti-aliasing (ISTemporalAA.hlsl), and after FSR and DLSS, which leave
+  their last step, AMD's RCAS, to a pass of ours in its place (features/Look/Shaders/Look/SharpenCS.hlsl, Look::Sharpen, called from
+  Upscaling::ApplySharpening). FSR writes into a texture of its own for that; off, indoors and on the map it sharpens by itself as before.
 - Without the LOOK define all seven files compile to the same code as before. In a game's folder they are ISHDRLook, ISSAOCompositeLook,
   ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 32 of a player's 3,435 compiled
   shaders are made anew, in cache files of their own ("-look2", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
 - [Look] in CommunityShaders_DovakarnServer.ini: Enabled=0 (default) or 1, and one number for each part, all listed in src/Features/Look.h and
   read again when the file changes. The same keys in the player's own CommunityShaders_Dovakarn.ini win, for a trial.
-- tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check.
+- tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check, and AMD's
+  own FSR 3 with our last step in place of its own.
 
 Shade and sky light of the far world (2026-12-23, branch dovakarn/farshade on top of the look). Off, to the bit, until the server's
 file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_DovakarnServer.ini, both 0 when not named.
