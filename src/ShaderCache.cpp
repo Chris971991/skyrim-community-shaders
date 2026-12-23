@@ -1,5 +1,6 @@
 #include "DovakarnPerf.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/GroundDepth.h"
 #include "ShaderCache.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
@@ -118,7 +119,7 @@ namespace SIE
 		// a_ours, Wind: Dovakarn, the same shader with the wind in it (LightingWind.hlsl beside Lighting.hlsl). Under a name of its own
 		// the official file keeps its age, by which a player's compiled shaders are judged: a newer Lighting.hlsl would have
 		// every one of its shaders compiled again, several hundred pixel shaders without a line of wind among them
-		// a_ours: Look (ISHDRLook.hlsl beside ISHDR.hlsl) is the same for the look of the picture
+		// a_ours: Look (ISHDRLook.hlsl beside ISHDR.hlsl) is the same for the look of the picture, Ground for the relief of the land
 		static std::wstring GetShaderPath(const std::string_view& name, const wchar_t* a_ours = L"")
 		{
 			return std::format(L"Data/Shaders/{}{}.hlsl", std::wstring(name.begin(), name.end()), a_ours);
@@ -736,6 +737,15 @@ namespace SIE
 					*(end + 2) = { nullptr, nullptr };
 				}
 			}
+
+			// Dovakarn: relief in the ground, only for the land's own pixel shaders (a vertex shader of the same number does not read it)
+			if (shader.shaderType == RE::BSShader::Type::Lighting && DovakarnGroundDepth::ChangesShader(descriptor)) {
+				const auto end = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; });
+				if (end != defines.end() && end + 1 != defines.end()) {
+					*end = { "GROUND", nullptr };
+					*(end + 1) = { nullptr, nullptr };
+				}
+			}
 		}
 
 		static std::array<std::array<std::unordered_map<std::string, int32_t>,
@@ -1325,7 +1335,7 @@ namespace SIE
 			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false, bool a_look = false, bool a_join = false, bool a_sunlight = false)
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false, bool a_look = false, bool a_join = false, bool a_sunlight = false, bool a_ground = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
 			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
@@ -1341,6 +1351,8 @@ namespace SIE
 				suffix += std::format(L"-join{}", DovakarnGrassJoin::kShaderRevision);
 			if (a_sunlight)  // the light round the sun, in the game's last pass
 				suffix += std::format(L"-sun{}", DovakarnSunlight::kShaderRevision);
+			if (a_ground)  // the land with relief in it
+				suffix += std::format(L"-ground{}", DovakarnGroundDepth::kShaderRevision);
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -1418,8 +1430,9 @@ namespace SIE
 			const bool withLook = (shaderClass == ShaderClass::Pixel || type == RE::BSShader::Type::Grass) && globals::features::look.ChangesShader(shader, descriptor);
 			const bool joined = type == RE::BSShader::Type::Grass && shaderClass == ShaderClass::Vertex && (descriptor & DovakarnGrassJoin::kJoined);
 			// (the look's grass file holds the wind as well, and both halves of the grass have to come from one file; joined grass is that same file)
-			const wchar_t* ours = joined ? L"Join" : withLook ? L"Look" : withWind ? L"Wind" : L"";
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook, joined, withLook && DovakarnSunlight::InShader(shader));
+			const bool ground = type == RE::BSShader::Type::Lighting && shaderClass == ShaderClass::Pixel && DovakarnGroundDepth::ChangesShader(descriptor);
+			const wchar_t* ours = joined ? L"Join" : ground ? L"Ground" : withLook ? L"Look" : withWind ? L"Wind" : L"";
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook, joined, withLook && DovakarnSunlight::InShader(shader), ground);
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {

@@ -61,3 +61,9 @@ copies both. If one is missing it stays off and the log says so.
 bit, on the graphics card and on Windows' software renderer: run it after every change of the grass vertex shader or the wind.
 `python tools/grassjoin/field.py --out <folder>` draws the real grass at the reference spot and says what it costs the card: for choosing the
 Thin switches.
+
+Relief in the ground (2026-12-23) is this fork's `Lighting.hlsl` once more, as `LightingGround.hlsl`, and `package/Shaders/Ground`; the same script
+copies both. If one is missing it stays off and the log says so. After every change of `Ground.hlsli` or a `GROUND` block raise
+`DovakarnGroundDepth::kShaderRevision` once it has been with players. `python tools/ground/compile.py --base <branch>` compiles every land shader and
+proves the others unchanged; `python tools/ground/ground-test.py` holds the relief against a reference on the graphics card;
+`python tools/ground/ground-picture.py --out <folder>` draws tundra, forest, road, snow and the Reach with and without it.
