@@ -21,7 +21,7 @@ FAULTS = {
     'the look takes far rocks and land too': ('return !(a_shape.flags & (kLand | kObjects)) && (a_shape.alphaFlags', 'return (a_shape.alphaFlags'),
     'the look asks for shaders that are not there': ('return a_look && a_number == kLitBase + kPlainLit && ForLook(a_mode, a_shape) ? kLitBase + (kPlainLit | kCutsHoles)', 'return a_look && ForLook(a_mode, a_shape) ? ((a_number - kLitBase) | kCutsHoles) + kLitBase'),
     'switching the look off leaves its shader on a kept pass': ('return !a_look && a_number ==', 'return a_look && a_number =='),
-    'the look is on when it is off': ('return a_look && a_number == kLitBase + kPlainLit', 'return a_number == kLitBase + kPlainLit'),
+    'the look is on when it is off': ('return a_look && a_number == kLitBase + kPlainLit', 'return (a_look || true) && a_number == kLitBase + kPlainLit'),
     'the depth of what was left out never gets in': ('if (now < Blended[at.xy]) {', 'if (now < 0) {'),
     'the farther depth wins': ('if (now < Blended[at.xy]) {', 'if (now > Blended[at.xy]) {'),
     'the small picture is forgotten': ('\t\tBlended16[at.xy] = now;\n', ''),

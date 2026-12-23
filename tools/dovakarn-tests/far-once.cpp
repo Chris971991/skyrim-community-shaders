@@ -23,12 +23,18 @@ using winrt::com_ptr;
 namespace
 {
 	int failed = 0, checked = 0;
-	void Check(bool a_held, const std::string& a_what)
+	void Fail(const std::string& a_what)
 	{
-		++checked;
-		if (!a_held && ++failed <= 20)
+		if (++failed <= 20)
 			std::printf("FAILED: %s\n", a_what.c_str());
 	}
+// (a macro: the words are only put together when something failed, there are millions of checks)
+#define Check(a_held, a_what) \
+	do { \
+		++checked; \
+		if (!(a_held)) \
+			Fail(a_what); \
+	} while (0)
 
 	// ---- the engine's side, from AE 106516 and 106517 (read with Ghidra, written anew) ----
 
@@ -216,6 +222,16 @@ namespace
 			}
 		std::printf("left out of the depth pass in %u of the cases; the real shapes are drawn once in %u of 12 places\n", left, once);
 		Check(left > 0 && once == 12, "something is left out at all");
+		// Only the plain lit shader has a part for them: every other kind of far block shape keeps its own
+		for (const uint32_t technique : kTechniques)
+			for (const Mode mode : kModes) {
+				const World w{ .technique = technique };
+				const Shape s{ 0x2180000000ull, kBlockAlpha, false, 1.0f, true };
+				Pass with = EnginePass(s, w), without = with;
+				Frame(mode, s, w, with, true);
+				Frame(mode, s, w, without);
+				Check((with.number != without.number) == (technique == 1 && mode != Mode::All), "the look asks only for a shader that has it: " + Say(s, w, mode, mode));
+			}
 		std::printf("the look's shader for far trees that are drawn twice: %u cases\n", looked);
 		Check(looked > 0, "far trees get the look's shader at all");
 	}

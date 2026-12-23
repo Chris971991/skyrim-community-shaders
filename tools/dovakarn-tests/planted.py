@@ -1,5 +1,5 @@
 """Dovakarn (2026-12-23): builds a test and runs it, then plants faults in a copy of the header it tests. A fault counts as found only
-when the test itself ran and said FAILED: a build that breaks finds nothing."""
+when the test itself ran and said FAILED: a build that breaks finds nothing. --only <words>: just the faults with these words in their name."""
 import os, pathlib, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -23,16 +23,19 @@ def build_and_run(header, text, test, folder):
 def main(header, test, faults):
     text = (ROOT / 'src' / header).read_text(encoding='utf-8')
     missed = 0
+    only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else ''
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         r = build_and_run(header, text, test, t / 'whole')
-        print((r.stdout + r.stderr).strip())
+        print((r.stdout + r.stderr).strip(), flush=True)
         if r.returncode or ' checked, 0 failed' not in r.stdout:
             sys.exit('it does not pass as it is: no use in planting faults')
         for i, (name, (old, new)) in enumerate(faults.items()):
             assert text.count(old) == 1, f'{name}: its line stands {text.count(old)} times in {header}'
+            if only not in name:
+                continue
             r = build_and_run(header, text.replace(old, new), test, t / str(i))
             found = r.returncode == 1 and 'FAILED: ' in r.stdout and ' checked, ' in r.stdout
             missed += not found
-            print(f"{'found' if found else 'NOT FOUND'}: {name}" + ('' if found else f' (exit {r.returncode}) {(r.stdout + r.stderr)[-400:]}'))
+            print(f"{'found' if found else 'NOT FOUND'}: {name}" + ('' if found else f' (exit {r.returncode}) {(r.stdout + r.stderr)[-400:]}'), flush=True)
     sys.exit(1 if missed else 0)

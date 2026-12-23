@@ -471,9 +471,9 @@ it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged
   ever, because its wait for the card (id 77271) never looks at a failed answer. Now the log gets Windows' reason, the part of the frame the
   card did not finish and what was drawn, a freeze report for the launcher is written, one Windows message says it, and the game ends. It is
   told by Windows, by Present's answer and by that wait; nothing happens while the card answers. INI [Card] Message=1, Marks=1.
+  DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
 - These four ([Upscale] Settle, SettleSeconds; [Card] Message, Marks) are read once, when the game starts: the player's own file, else the
   server's, else the default.
-  DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
 - tools/dovakarn-tests/settle.cpp and card-watch.cpp try both without the game (the second on Windows' software card, really taken away).
 
 Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
