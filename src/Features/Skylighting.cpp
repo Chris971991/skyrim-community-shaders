@@ -2,7 +2,9 @@
 
 #include "Deferred.h"
 #include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/ShadowRules.h"
 #include "Dovakarn/ShadowSchedule.h"
+#include "DovakarnShadows.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -588,7 +590,9 @@ void Skylighting::RenderOcclusion()
 					static uint randFrameCount = 0;
 
 					// r2 sequence
-					vPoint = float2(randSeed * rcpRandMax) + (float)randFrameCount * float2(0.245122333753f, 0.430159709002f);
+					// Dovakarn ([Perf] SkylightingEven): one point for the map's four quarters, so each probe walks the row point by point
+					const uint dovakarnPoint = DovakarnShadows::Rules::SkyPoint(randFrameCount, DovakarnShadows::settings.skylightingEven);
+					vPoint = float2(randSeed * rcpRandMax) + (float)dovakarnPoint * float2(0.245122333753f, 0.430159709002f);
 					vPoint.x -= static_cast<unsigned long long>(vPoint.x);
 					vPoint.y -= static_cast<unsigned long long>(vPoint.y);
 

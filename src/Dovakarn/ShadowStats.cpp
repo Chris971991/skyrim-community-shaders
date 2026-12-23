@@ -300,9 +300,9 @@ namespace DovakarnShadows
 		void LogSettings(const char* a_what)
 		{
 			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} LeafShadows={} "
-						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={} KeptShadows={} ShadowVerify={}",
+						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={} SkylightingEven={} KeptShadows={} ShadowVerify={}",
 				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst, settings.leafShadows,
-				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery, settings.keptShadows, settings.shadowVerify);
+				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery, settings.skylightingEven, settings.keptShadows, settings.shadowVerify);
 		}
 	}
 
@@ -440,6 +440,76 @@ namespace DovakarnShadows
 
 	namespace
 	{
+		// Where the sun pre-pass's time goes ([Perf] ShadowStats=1). It draws the shapes that cast no shadow (mostly the ground) into the light
+		// shafts' own map (target 3): 290 of them took 1.24 ms of the main thread in the woods and 297 took 0.13 at Windhelm's forge (lap of
+		// 23/12/2026), so it is not their number. This tells the target's set-up, the first shape and the slow ones apart, and names the slowest.
+		struct PrePassLook
+		{
+			bool in = false;
+			int64_t begun = 0;  // of the call going on, until its first shape
+			uint64_t calls = 0, shapes = 0, undrawn = 0, slow = 0;
+			int64_t setUp = 0, first = 0, others = 0, slowTicks = 0, undrawnTicks = 0, worst = 0;
+			CasterKind worstKind = CasterKind::NoRef;
+			char worstName[48]{};
+
+			void Begin()
+			{
+				in = true;
+				begun = Groups::Ticks();
+				++calls;
+			}
+			void End()
+			{
+				if (begun)
+					setUp += Groups::Ticks() - begun;  // nothing to draw
+				in = false;
+				begun = 0;
+			}
+			template <class DRAW>
+			void Shape(const RE::BSRenderPass* a_pass, DRAW&& a_draw)
+			{
+				const auto& drawn = Groups::draws[static_cast<size_t>(Groups::Group::MapPrePass)];
+				const auto before = drawn;
+				const int64_t start = Groups::Ticks();
+				a_draw();
+				const int64_t took = Groups::Ticks() - start;
+				if (begun) {
+					setUp += start - begun;
+					first += took;
+					begun = 0;
+				} else {
+					others += took;
+				}
+				++shapes;
+				if (Groups::active && drawn == before) {
+					++undrawn;
+					undrawnTicks += took;
+				}
+				if (took * qpcToMicroseconds > 20.0) {
+					++slow;
+					slowTicks += took;
+				}
+				if (took > worst && a_pass->geometry) {
+					worst = took;
+					worstKind = Classify(a_pass);
+					strncpy_s(worstName, a_pass->geometry->name.c_str() ? a_pass->geometry->name.c_str() : "", _TRUNCATE);
+				}
+			}
+			void Log(uint64_t a_frames)
+			{
+				static constexpr const char* kinds[] = { "static", "tree", "no reference", "actor", "other reference", "skinned" };
+				static_assert(std::size(kinds) == static_cast<size_t>(CasterKind::Count));
+				if (calls && a_frames) {
+					const double f = static_cast<double>(a_frames), ms = qpcToMicroseconds / 1000.0 / f;
+					logger::info("[Dovakarn shadows] sun pre-pass a frame: {:.1f} calls, target set-up {:.3f} ms, the first shape of each {:.3f}, the other shapes {:.3f}; {:.0f} shapes, of which not drawn {:.1f} ({:.3f} ms), "
+								 "slower than 0.02 ms {:.1f} ({:.3f} ms); the slowest {:.3f} ms: \"{}\" ({})",
+						calls / f, setUp * ms, first * ms, others * ms, shapes / f, undrawn / f, undrawnTicks * ms, slow / f, slowTicks * ms, worst * qpcToMicroseconds / 1000.0, worstName, kinds[static_cast<size_t>(worstKind)]);
+				}
+				*this = PrePassLook{};
+			}
+		};
+		PrePassLook prePassLook;
+
 		// BSBatchRenderer geometry group render (AE 107630) calls the pass draw (107644) directly at +0xFD.
 		struct GroupSite_RenderPassImmediately
 		{
@@ -450,6 +520,9 @@ namespace DovakarnShadows
 						CountPass(a_pass, a_technique, 4);
 					if (FarCascadeCache::TakePass(a_pass, a_technique, a_alphaTest, a_renderFlags, reinterpret_cast<FarCascadeCache::DrawFn>(func.address())))
 						return;
+				} else if (prePassLook.in) {
+					prePassLook.Shape(a_pass, [&] { func(a_pass, a_technique, a_alphaTest, a_renderFlags); });
+					return;
 				} else if (Schedule::notingPasses) {
 					Schedule::NotePass(a_pass);
 				}
@@ -475,7 +548,11 @@ namespace DovakarnShadows
 				const bool timed = settings.shadowCasters && runtimeOk && cascade < kMaxCascades;
 				if (timed)
 					QueryPerformanceCounter(&start);
+				if (scope.on)
+					prePassLook.Begin();
 				func(a_light, a_descriptor, a_arg2, a_flags);
+				if (prePassLook.in)
+					prePassLook.End();
 				if (timed) {
 					QueryPerformanceCounter(&end);
 					prePassMicroseconds[cascade] += static_cast<double>(end.QuadPart - start.QuadPart) * qpcToMicroseconds;
@@ -497,6 +574,11 @@ namespace DovakarnShadows
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+	}
+
+	void LogPrePass(uint64_t a_frames)
+	{
+		prePassLook.Log(a_frames);
 	}
 
 	void InstallGroupSiteHook()

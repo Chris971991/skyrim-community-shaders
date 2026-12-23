@@ -2,6 +2,9 @@
 //   cl /nologo /std:c++20 /DNOMINMAX /EHsc /W4 /I src tools\dovakarn-tests\shadow-rules.cpp /Fe:shadow-rules.exe
 // in an empty folder: it writes its own Data\SKSE\Plugins\*.ini there. Exit code 0: all held.
 
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
 #include "Dovakarn/ShadowRules.h"
 #include "DovakarnShadows.h"
 
@@ -38,12 +41,12 @@ namespace
 	bool AllOff()
 	{
 		const auto& s = settings;
-		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
+		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
 	}
 	bool TheSet()
 	{
 		const auto& s = settings;
-		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
+		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.skylightingEven && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
 	}
 	void Files(const std::string& a_own, const std::string& a_server)
 	{
@@ -57,7 +60,7 @@ namespace
 	{
 		const std::string launcher = "[Perf]\r\nParticleLightShaderGate=1\r\nPrefetchNextPass=1\r\nProfilerOnlyWhenVisible=1\r\nPrefetchPassObjects=1\r\nGrassCollisionCache=1\r\n";
 		const std::string rowOff = "[Perf]\r\nParticleLightShaderGate=0\r\nPrefetchNextPass=0\r\nProfilerOnlyWhenVisible=0\r\nPrefetchPassObjects=0\r\nGrassCollisionCache=0\r\n";
-		const std::string on = "[Perf]\r\nKeptShadows=1\r\n", off = "[Perf]\r\nKeptShadows=0\r\nFarCascadeCache=1\r\nFarCascadeEvery=2\r\nSkylightingEvery=4\r\n";
+		const std::string on = "[Perf]\r\nKeptShadows=1\r\n", off = "[Perf]\r\nKeptShadows=0\r\nFarCascadeCache=1\r\nFarCascadeEvery=2\r\n";
 
 		Files("", "");
 		Check(AllOff(), "no files at all: off");
@@ -102,6 +105,19 @@ namespace
 		Check(settings.leafShadows && !settings.keptShadows && !settings.sunGatherFirst, "LeafShadows stands by itself too");
 		Files(rowOff, off + "LeafShadows=1\r\n");
 		Check(!settings.leafShadows, "... and goes with Faster rendering");
+		// SkylightingEvery is one of the set, and counts without it when the server's file names it
+		Files(launcher, off + "SkylightingEvery=4\r\nSkylightingEven=1\r\n");
+		Check(settings.skylightingEvery == 4 && settings.skylightingEven && !settings.keptShadows && !settings.farCascadeCache, "the height map's pace needs no kept shadows");
+		Files(rowOff, off + "SkylightingEvery=4\r\nSkylightingEven=1\r\n");
+		Check(AllOff(), "... goes with Faster rendering");
+		Files(rowOff + "KeptShadows=1\r\n", on + "SkylightingEvery=2\r\n");
+		Check(settings.skylightingEvery == 2, "... unless the player asks for the set by name: then the server's value");
+		Files(launcher + "SkylightingEvery=1\r\n", on + "SkylightingEvery=4\r\n");
+		Check(settings.skylightingEvery == 1 && settings.farCascadeCache, "... and the player's own value wins");
+		Files(launcher, off + "SkylightingEvery=40\r\n");
+		Check(settings.skylightingEvery == 8, "nonsense stays in bounds here too");
+		Files(launcher, off + "SkylightingEvery=0\r\n");
+		Check(settings.skylightingEvery == 1, "... at the low end as well");
 	}
 
 	void Reading()
@@ -360,6 +376,88 @@ namespace
 		d = compare();
 		Check(d.ghosts == 1 && d.lacking == 1 && std::fabs(d.worstGhost - 45535.0f / 65535.0f) < 1e-4f, "one ghost, one lacking");
 	}
+
+	// ---- skylighting's height map: how often, and in which direction ----
+	void HeightMap()
+	{
+		using Rules::SkyPace;
+		{
+			SkyPace p;
+			int drawn = 0;
+			for (uint32_t f = 0; f < SkyPace::kWarmUp; ++f)
+				drawn += p.Draw(4, f, {});
+			Check(drawn == static_cast<int>(SkyPace::kWarmUp), "a new place: every frame draws the height map at first");
+			bool right = true;
+			for (uint32_t f = SkyPace::kWarmUp; f < 1000; ++f)
+				right &= p.Draw(4, f, {}) == (f % 4 == 3);
+			Check(right, "standing still: every 4th frame, the one before the far shadow map's");
+			right = true;
+			for (uint32_t f = 1000; f < 1040; ++f)
+				right &= p.Draw(1, f, {});
+			Check(right, "every frame when the switch says 1");
+			p.Restart();
+			drawn = 0;
+			for (uint32_t f = 1000; f < 1400; ++f)
+				drawn += p.Draw(4, f, {});
+			Check(drawn == static_cast<int>(SkyPace::kWarmUp) + 25, "a loading screen starts it anew");
+			drawn = 0;
+			for (uint32_t f = 1400; f < 1800; ++f)
+				drawn += p.Draw(4, f, { 0, 20000, 0 });
+			Check(drawn == static_cast<int>(SkyPace::kWarmUp) + 25, "so does a jump without one");
+		}
+		// However fast one goes, ground from the edge (5,000 units off) has had its 416 drawings, a quarter of them for each quarter, or one a frame
+		for (const float step : { 0.5f, 2.0f, 4.1f, 6.2f, 9.0f, 11.9f, 15.0f, 40.0f, 120.0f }) {
+			for (const int every : { 2, 4, 8 }) {
+				SkyPace p;
+				float x = 0, unseen = 0, longest = 0;
+				uint32_t f = 0;
+				for (; f < SkyPace::kWarmUp; ++f)
+					p.Draw(every, f, { x += step, 0, 0 });
+				int drawn = 0, frames = 0;
+				for (const float from = x; x < from + 5000; ++f, ++frames) {
+					unseen += step;
+					if (p.Draw(every, f, { x += step, 0, 0 })) {
+						++drawn;
+						unseen = 0;
+					}
+					longest = std::max(longest, unseen);
+				}
+				const std::string at = std::to_string(step) + " units a frame, every " + std::to_string(every);
+				Check(longest < 12, at + ": never 12 units without a drawing (" + std::to_string(longest) + ")");
+				Check(drawn >= std::min(static_cast<int>(5000 / (SkyPace::kStep + step)), frames), at + ": enough looks before one stands there (" + std::to_string(drawn) + ")");
+				Check(drawn <= frames / every + 5000 / SkyPace::kStep + 2, at + ": and no more than that");
+			}
+		}
+		// The directions one quarter of the map (so one probe) sees, as the game makes them: how far from the horizon to the zenith the
+		// widest unseen part of the sky is after 15 looks, and how evenly they lie round the compass
+		const auto widest = [](bool a_even, uint32_t a_quarter, uint32_t a_first, float a_step) {
+			std::vector<float> seen{ 0, 1 };
+			for (uint32_t look = 0; look < 15; ++look) {
+				const float v = Rules::SkyPoint((a_first + look) * 4 + a_quarter, a_even) * a_step;
+				seen.push_back(v - std::floor(v));
+			}
+			std::sort(seen.begin(), seen.end());
+			float gap = 0;
+			for (size_t i = 1; i < seen.size(); ++i)
+				gap = std::max(gap, seen[i] - seen[i - 1]);
+			return gap;
+		};
+		float evenGap = 0, oldGap = 1;
+		for (uint32_t quarter = 0; quarter < 4; ++quarter)
+			for (uint32_t first = 0; first < 200; ++first) {
+				evenGap = std::max({ evenGap, widest(true, quarter, first, 0.245122333753f), widest(true, quarter, first, 0.430159709002f) });
+				oldGap = std::min(oldGap, widest(false, quarter, first, 0.245122333753f));
+			}
+		Check(evenGap < 0.25f, "one point for all four quarters: after 15 looks no quarter of the sky is unseen (" + std::to_string(evenGap) + ")");
+		Check(oldGap > 0.35f, "a point for each: always a wide part of it (" + std::to_string(oldGap) + ")");
+		bool same = true, own = true;
+		for (uint32_t i = 0; i < 1000; ++i) {
+			same &= Rules::SkyPoint(i, true) == Rules::SkyPoint(i / 4 * 4, true) && Rules::SkyPoint(i + 4, true) == Rules::SkyPoint(i, true) + 1;
+			own &= Rules::SkyPoint(i, false) == i;
+		}
+		Check(same, "the four quarters look the same way, the next four one point on");
+		Check(own, "switched off: a point for each drawing, as Community Shaders has it");
+	}
 }
 
 int main()
@@ -370,6 +468,7 @@ int main()
 	Movers();
 	Ground();
 	Images();
+	HeightMap();
 	std::printf("%d checked, %d failed\n", checked, failed);
 	return failed ? 1 : 0;
 }

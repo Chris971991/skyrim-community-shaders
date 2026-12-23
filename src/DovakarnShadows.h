@@ -38,17 +38,20 @@
 //                          ; LocalShadowEvery=1 with this at 8 changes nothing for a light with anything moving in it;
 //                          ; at most a tenth of a second at any frame rate
 //   LocalShadowMaxMove=8   ; ... but at once when the light moved more than this many units since its map was drawn
-//   SkylightingEvery=1     ; draw skylighting's height map only every Nth frame (1-8); its probes gather over many frames,
-//                          ; so they settle that much more slowly (every frame for 300 frames after a new place)
+//   SkylightingEvery=1     ; draw skylighting's height map only every Nth frame (1-8), and at once when the eye has come 12 units further (its
+//                          ; probes gather over many frames; every frame for 300 frames after a new place). Counts without the set too:
+//                          ; from the server's file unless the player has "Faster rendering" off
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 //   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
 //                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
-// Not of the set, and off without it too: SunGatherFirst and LeafShadows, in the player's own file, else in the server's unless the player has
+// Not of the set, and off without it too: SunGatherFirst, LeafShadows and SkylightingEven, in the player's own file, else in the server's unless the player has
 // "Faster rendering" off (PrefetchNextPass=0):
 //   SunGatherFirst=0       ; 1: what lies outside a sun cascade is taken out of its list before the engine walks it object by object;
 //                          ; the same casters, the same picture (Dovakarn/SunGather.cpp)
 //   LeafShadows=0          ; read the same way. 1: when a tree or plant is drawn into a shadow map, each dot takes one sample of the leaf's
 //                          ; picture instead of up to sixteen (Dovakarn/LeafShadows.h)
+//   SkylightingEven=0      ; read the same way. 1: the four quarters of skylighting's height map take the same direction of the sky one after
+//                          ; the other, so a probe sees the whole sky evenly and settles in a half to a third of the looks (Dovakarn/ShadowRules.h)
 // A missing file or key means the default shown. Both files are re-read when either changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
@@ -82,6 +85,7 @@ namespace DovakarnShadows
 		int localShadowStillEvery = 1;
 		float localShadowMaxMove = 8.0f;
 		int skylightingEvery = 1;
+		bool skylightingEven = false;
 		int shadowVerify = 0;
 		bool keptShadows = false;  // the server's set is on for this player
 	};
@@ -142,6 +146,13 @@ namespace DovakarnShadows
 			const float v = Number(a_key, 1.0f, static_cast<float>(a_set), -1e9f, 1e9f);
 			return v < 1.0f ? 1 : v > static_cast<float>(a_max) ? a_max : static_cast<int>(v);
 		}
+		// ... for one of the set that also counts without it when the server's file names it
+		int CountAlone(const char* a_key, int a_set, int a_max) const
+		{
+			const bool servers = kept || Whole(kIniPath, "PrefetchNextPass", 1) != 0;
+			const int v = Whole(kIniPath, a_key, servers ? Whole(kServerIniPath, a_key, kept ? a_set : 1) : 1);
+			return v < 1 ? 1 : v > a_max ? a_max : v;
+		}
 	};
 
 	inline void Load()
@@ -169,7 +180,8 @@ namespace DovakarnShadows
 		s.localShadowEvery = r.Count("LocalShadowEvery", 1, 4);
 		s.localShadowStillEvery = r.Count("LocalShadowStillEvery", 8, 30);
 		s.localShadowMaxMove = r.Number("LocalShadowMaxMove", 8.0f, 0.0f, 256.0f);
-		s.skylightingEvery = r.Count("SkylightingEvery", 4, 8);
+		s.skylightingEvery = r.CountAlone("SkylightingEvery", 4, 8);
+		s.skylightingEven = Reader::Fast("SkylightingEven", 0) != 0;
 		s.sunGatherFirst = Reader::Fast("SunGatherFirst", 0) != 0;
 		s.leafShadows = Reader::Fast("LeafShadows", 0) != 0;
 		settings = s;

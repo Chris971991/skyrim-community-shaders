@@ -42,6 +42,9 @@ namespace DovakarnShadows
 	// Render pass hooks: a_site is which call site the pass came through (1-3 LightLimitFix, 4 geometry groups).
 	void CountPass(const RE::BSRenderPass* a_pass, uint32_t a_technique, int a_site);
 
+	// What the sun pre-pass's time went on, one log line for the frames since the last ([Perf] ShadowStats=1)
+	void LogPrePass(uint64_t a_frames);
+
 	// The geometry-group call site (BSBatchRenderer geometry group render, AE 107630 +0xFD) that no other hook sees.
 	void InstallGroupSiteHook();
 }

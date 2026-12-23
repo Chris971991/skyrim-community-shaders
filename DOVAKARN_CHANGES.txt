@@ -312,6 +312,20 @@ eight samples side by side at the sharpness meant for the screen. A shadow map w
   held against one worked out from 36 pictures finer than a dot. Woods at 7100,-52000: 2.01 ms as Skyrim asks, 1.17 ms with one look, and
   no further from the truth. Skipping more (one step finer) fills small holes and was not taken.
 
+Skylighting's height map by itself, and evenly (2026-12-23, branch dovakarn/sunshade). Community Shaders draws the scene from above once more a
+frame, always from another direction of the sky, for probes that average what they are shown: 0.2 to 1.25 ms of the main thread.
+- [Perf] SkylightingEvery (1 to 8), so far read only as one of the set of KeptShadows=1, counts without it too, from the server's file unless
+  "Faster rendering" is off (PrefetchNextPass=0). It also draws at once when the eye has come 12 units further since the last
+  drawing (src/Dovakarn/ShadowRules.h, SkyPace), so new ground is looked at often enough before one is there; a jump of more
+  than 1,000 units without a loading screen counts as a new place, where every frame draws it for 300 frames.
+- [Perf] SkylightingEven=1: each drawing covers one quarter of the map in turn, and took a new direction, so a probe saw every 4th of the row
+  only: those creep from the horizon to the zenith in 51 steps, and new ground had one part of the sky first. Now one
+  direction for all four quarters. tools/dovakarn-tests/sky-row.py works out what a probe gives after how many looks: light off by 38, 27 and
+  16 hundredths after 15, 25 and 37 looks before, by 15, 10 and 7 now. The value it settles at is the same.
+- Tests: tools/dovakarn-tests/shadow-rules.cpp, with planted faults in shadow-rules.py.
+- With ShadowStats=1 the log takes the sun pre-pass's time on the main thread apart: the target's set-up, the first shape, the slow ones and the
+  slowest by name (src/Dovakarn/ShadowStats.cpp, PrePassLook). A measurement only.
+
 Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
 launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
 picture, on purpose, when it is on.
