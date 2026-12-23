@@ -1,5 +1,6 @@
 #include "VolumetricShadows.h"
 
+#include "Dovakarn/CardCuts.h"
 #include "Globals.h"
 #include "State.h"
 #include "Utils/D3D.h"
@@ -22,6 +23,8 @@ void VolumetricShadows::SetupResources()
 		Util::SetResourceName(linearSampler, "VolumetricShadows::LinearSampler");
 	}
 
+	CompileDownsampleLess();
+
 	// Compile compute shaders
 	std::vector<std::pair<const char*, const char*>> defines;
 	defines.push_back({ "DOWNSAMPLE_SHADOW_MIP0", nullptr });
@@ -38,8 +41,26 @@ void VolumetricShadows::SetupResources()
 	blurShadowVerticalCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\VolumetricShadows\\BlurShadowCS.hlsl", defines, "cs_5_0"));
 }
 
+// Dovakarn: in a file of our own beside the official one, which stays as it is. Not there: the official one runs.
+void VolumetricShadows::CompileDownsampleLess()
+{
+	const std::filesystem::path less = "Data\\Shaders\\VolumetricShadows\\DownsampleShadowDovakarn.hlsl";
+	std::error_code none;
+	if (!std::filesystem::exists(less, none)) {
+		logger::info("[Dovakarn] no DownsampleShadowDovakarn.hlsl: the soft shadow map is made Community Shaders' own way");
+		return;
+	}
+	for (int part = 0; part < 2; ++part) {
+		std::vector<std::pair<const char*, const char*>> defines{ { part ? "DOWNSAMPLE_SHADOW_MIP1" : "DOWNSAMPLE_SHADOW_MIP0", nullptr } };
+		downsampleLessCS[part] = nullptr;
+		downsampleLessCS[part].attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(less.c_str(), defines, "cs_5_0")));
+	}
+}
+
 void VolumetricShadows::ClearShaderCache()
 {
+	CompileDownsampleLess();
+
 	if (downsampleShadowMip0CS) {
 		downsampleShadowMip0CS->Release();
 		downsampleShadowMip0CS = nullptr;
@@ -190,20 +211,29 @@ void VolumetricShadows::CopyShadowLightData()
 					// Dispatch covers full input: each thread gathers 2x2, 8 threads per group
 					auto dispatchSize = srcDesc.Width / 16;
 
+					// Dovakarn: one group for two dots of the far part and one for each dot of the near one
+					const bool less = DovakarnCardCuts::SoftShadowFits(srcDesc.Width, srcDesc.Height, SHADOW_COPY_SIZE) && downsampleLessCS[0] && downsampleLessCS[1];
+
 					// Mip 0 (cascade 1)
 					ID3D11UnorderedAccessView* csUavs[1]{ shadowCopyMip0UAV };
 					context->CSSetUnorderedAccessViews(0, 1, csUavs, nullptr);
-					context->CSSetShader(downsampleShadowMip0CS, nullptr, 0);
+					context->CSSetShader(less ? downsampleLessCS[0].get() : downsampleShadowMip0CS, nullptr, 0);
 					globals::profiler->BeginPass("VolumetricShadows::DownsampleMip0");
-					context->Dispatch(dispatchSize, dispatchSize, 1);
+					if (less)
+						context->Dispatch(SHADOW_COPY_SIZE / 2, SHADOW_COPY_SIZE, 1);
+					else
+						context->Dispatch(dispatchSize, dispatchSize, 1);
 					globals::profiler->EndPass();
 
 					// Mip 1 (cascade 0)
 					csUavs[0] = shadowCopyMip1UAV;
 					context->CSSetUnorderedAccessViews(0, 1, csUavs, nullptr);
-					context->CSSetShader(downsampleShadowMip1CS, nullptr, 0);
+					context->CSSetShader(less ? downsampleLessCS[1].get() : downsampleShadowMip1CS, nullptr, 0);
 					globals::profiler->BeginPass("VolumetricShadows::DownsampleMip1");
-					context->Dispatch(dispatchSize, dispatchSize, 1);
+					if (less)
+						context->Dispatch(SHADOW_COPY_SIZE / 2, SHADOW_COPY_SIZE / 2, 1);
+					else
+						context->Dispatch(dispatchSize, dispatchSize, 1);
 					globals::profiler->EndPass();
 
 					// Unbind SRVs before blur passes

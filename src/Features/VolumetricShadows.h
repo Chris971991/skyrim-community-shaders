@@ -33,6 +33,8 @@ public:
 	// Compute shaders
 	ID3D11ComputeShader* downsampleShadowMip0CS = nullptr;
 	ID3D11ComputeShader* downsampleShadowMip1CS = nullptr;
+	winrt::com_ptr<ID3D11ComputeShader> downsampleLessCS[2];  // Dovakarn: the same two with fewer looks at the shadow map (Dovakarn/CardCuts.h)
+	void CompileDownsampleLess();
 	ID3D11ComputeShader* blurShadowHorizontalCS = nullptr;
 	ID3D11ComputeShader* blurShadowVerticalCS = nullptr;
 

@@ -4,6 +4,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "Dovakarn/CardCuts.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
@@ -609,7 +610,7 @@ void ScreenSpaceGI::SetupResources()
 void ScreenSpaceGI::ClearShaderCache()
 {
 	static const std::vector<winrt::com_ptr<ID3D11ComputeShader>*> shaderPtrs = {
-		&prefilterDepthsCompute, &prefilterRadianceCompute, &prefilterNormalCompute, &radianceDisoccCompute, &giCompute, &blurCompute, &upsampleCompute
+		&prefilterDepthsCompute, &prefilterRadianceCompute, &prefilterNormalCompute, &radianceDisoccCompute, &giCompute, &blurCompute, &upsampleCompute, &giLessCompute
 	};
 
 	for (auto shader : shaderPtrs)
@@ -657,7 +658,23 @@ void ScreenSpaceGI::CompileComputeShaders()
 			info.programPtr->attach(rawPtr);
 	}
 
+	// Dovakarn: our own light pass, in a file of its own beside the official one, which stays as it is. Not there: the official one runs.
+	const std::filesystem::path less = "Data\\Shaders\\ScreenSpaceGI\\giDovakarn.cs.hlsl";
+	std::error_code none;
+	if (DovakarnCardCuts::SsgiFits(settings.EnableTemporalDenoiser, settings.EnableGI, settings.EnableExperimentalSpecularGI, settings.ResolutionMode, settings.AORadius, settings.GIRadius, settings.GIDistanceCompensation)) {
+		if (!std::filesystem::exists(less, none))
+			logger::info("[Dovakarn] no giDovakarn.cs.hlsl: Screen Space GI runs Community Shaders' own light pass");
+		else if (auto rawPtr = reinterpret_cast<ID3D11ComputeShader*>(Util::CompileShader(less.c_str(), { { "TEMPORAL_DENOISER", "" }, { "GI", "" } }, "cs_5_0")))
+			giLessCompute.attach(rawPtr);
+	}
+
 	recompileFlag = false;
+}
+
+ID3D11ComputeShader* ScreenSpaceGI::GiCompute() const
+{
+	const bool fits = DovakarnCardCuts::SsgiFits(settings.EnableTemporalDenoiser, settings.EnableGI, settings.EnableExperimentalSpecularGI, settings.ResolutionMode, settings.AORadius, settings.GIRadius, settings.GIDistanceCompensation);
+	return DovakarnCardCuts::on.ssgiLess && fits && giLessCompute ? giLessCompute.get() : giCompute.get();
 }
 
 bool ScreenSpaceGI::ShadersOK()
@@ -714,6 +731,9 @@ void ScreenSpaceGI::UpdateSB()
 		data.MaxAccumFrames = settings.MaxAccumFrames;
 		data.BlurRadius = settings.BlurRadius;
 		data.DistanceNormalisation = settings.DistanceNormalisation;
+
+		const auto distant = DovakarnCardCuts::SsgiFar(settings.NumSlices);  // Dovakarn: read by giDovakarn.cs.hlsl only
+		data.pad = { distant.slices, distant.from };
 	}
 
 	ssgiCB->Update(data);
@@ -917,7 +937,7 @@ void ScreenSpaceGI::DrawSSGI()
 
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		context->CSSetShader(giCompute.get(), nullptr, 0);
+		context->CSSetShader(GiCompute(), nullptr, 0);
 		globals::profiler->BeginPass("ScreenSpaceGI::GI");
 		context->Dispatch((internalRes[0] + 7u) >> 3, (internalRes[1] + 7u) >> 3, 1);
 		globals::profiler->EndPass();
