@@ -62,6 +62,9 @@ public:
 	/** @brief Creates FSR3 upscaling resources including scratch buffers and context. */
 	void CreateFSRResources();
 
+	/** @brief Dovakarn: FSR was made for the other kind of picture ([Upscale] FsrHdr= changed), and has to be made anew. */
+	bool Stale() const;
+
 	/** @brief Destroys FSR3 upscaling resources and frees the scratch buffer. */
 	void DestroyFSRResources();
 
@@ -80,6 +83,9 @@ public:
 private:
 	// FSR scratch buffer - needs to be freed in DestroyFSRResources
 	void* fsrScratchBuffer = nullptr;
+
+	// Dovakarn: what FSR was made for
+	bool madeForHdr = false;
 
 	// Flag to prevent spamming the log with FSR3 dispatch crash messages
 	bool fsrDispatchCrashLogged = false;

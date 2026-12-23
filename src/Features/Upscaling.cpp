@@ -3,6 +3,7 @@
 #include "../I18n/I18n.h"
 #include "Deferred.h"
 #include "Dovakarn/CardWatch.h"
+#include "Dovakarn/Flies.h"
 #include "Dovakarn/MainCamera.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
@@ -584,6 +585,8 @@ void Upscaling::PostPostLoad()
 	// Forces FXAA off
 	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
 
+	DovakarnFlies::Install();  // Dovakarn: looks what the game's effects add to the picture, for FSR
+
 	logger::info("[Upscaling] Installed hooks");
 }
 
@@ -685,6 +688,8 @@ void Upscaling::CreateSharpenerTexture()
 
 void Upscaling::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
 {
+	DovakarnFlies::Release();
+
 	logger::debug("[Upscaling] Destroying texture resources for method {} ({})", static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod));
 
 	// Clean up D3D11 textures that are no longer needed
@@ -773,7 +778,12 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		// (upstream #2873: asked by method. IsUpscalingActive still has the size of the frame before here, so a switch from full
 		// size said "not active", and that upscaler's memory was never given back)
 		previousUpscalingWasActive = a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR;
+	} else if (a_upscalemethod == UpscaleMethod::kFSR && fidelityFX.Stale()) {  // Dovakarn: [Upscale] FsrHdr= changed in the running game
+		fidelityFX.DestroyFSRResources();
+		fidelityFX.CreateFSRResources();
 	}
+	if (a_upscalemethod == UpscaleMethod::kFSR)
+		DovakarnFlies::Compile();
 }
 
 ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS()
@@ -1056,6 +1066,7 @@ void Upscaling::ClearShaderCache()
 	depthRefractionUpscalePS = nullptr;  // com_ptr automatically releases
 	underwaterMaskUpscalePS = nullptr;   // com_ptr automatically releases
 	upscaleVS = nullptr;                 // com_ptr automatically releases
+	DovakarnFlies::ClearShaderCache();
 }
 
 void Upscaling::CopySharedD3D12Resources()
@@ -1442,7 +1453,9 @@ void Upscaling::Upscale()
 		};
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 
-		context->Dispatch((renderWidth + 7) / 8, (renderHeight + 7) / 8, 1);
+		// Dovakarn: FSR is told what flies (Dovakarn/Flies.h); its own step where there is nothing to tell
+		if (upscaleMethod != UpscaleMethod::kFSR || !DovakarnFlies::Tell(renderWidth, renderHeight, temporalAAMask.SRV))
+			context->Dispatch((renderWidth + 7) / 8, (renderHeight + 7) / 8, 1);
 
 		ID3D11ShaderResourceView* nullViews[4] = { nullptr, nullptr, nullptr, nullptr };
 		context->CSSetShaderResources(0, ARRAYSIZE(nullViews), nullViews);
