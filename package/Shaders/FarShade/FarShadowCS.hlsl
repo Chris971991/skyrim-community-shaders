@@ -42,6 +42,7 @@ cbuffer FarShadow : register(b0)
 static const float None = -1e6;
 static const uint Steps = 130;
 static const float Growth = 1.042;       // each step this much further than the last
+static const uint FineSteps = 3;         // on each side of the summit
 static const uint TreeSteps = 12;
 static const float TreeTall = 1100.0;    // units: taller than nearly every tree
 static const float LeavesInTheWay = 1.7; // straight down through a closed wood exp(-1.7) = 18% of the sun comes to the ground
@@ -71,24 +72,47 @@ float HeightAt(float2 uv, float mip) { return lerp(HeightRange.x, HeightRange.y,
 	if (HasLand)
 		land = lerp(LandRange.x, LandRange.y, LandShade.SampleLevel(Linear, here * LandScale + LandOffset, 0)) - 256.0;
 	bottom = lerp(min(bottom, HasLand ? land.x : HeightRange.x - 256.0), bottom, farAway);
+	float foot = lerp(min(ground, HasLand ? land.x + 256.0 : HeightRange.x), ground, farAway);  // where one stands
 
-	float upper = None, lower = None;
-	float d = reach;
+	float upper = None, lower = None, horizon = None;
+	float d = reach, top = 0.0;
 	for (uint i = 0; i < Steps; ++i) {
 		float2 to = uv + SunXY * d * MapInvSize;
 		if (any(to <= 0.0) || any(to >= 1.0) || HeightTop - d * TanUpper < max(upper, bottom))
 			break;
 		// Steps wider than this pass right over a summit far off, and its shadow ends in a jump instead of fading
 		float h = HeightAt(to, max(0.0, log2(d * 0.02 / Point))) - 32.0;
+		if ((h - foot) / d > horizon)
+			top = d;
 		upper = max(upper, h - d * TanUpper);
 		lower = max(lower, h - d * TanLower);
+		horizon = max(horizon, (h - foot) / d);
 		d = max(d * Growth, d + Point);
 	}
 
-	// Nothing in the way: the sun shines from just under the ground up. The half shade is never cut off at the ground, or it would be too dark.
-	if (upper <= bottom) {
+	// Once more round the summit that counts, finely: the steps above land beside its top, once more, once less, and its shadow would end ragged
+	float beside = max(top * (Growth - 1.0), Point) / (FineSteps + 1);
+	for (uint n = 1; top > 0.0 && n <= FineSteps * 2; ++n) {
+		float e = top + (n & 1 ? 1.0 : -1.0) * ((n + 1) / 2) * beside;
+		float2 to = uv + SunXY * e * MapInvSize;
+		if (e < reach || any(to <= 0.0) || any(to >= 1.0))
+			continue;
+		float h = HeightAt(to, max(0.0, log2(beside * 0.5 / Point))) - 32.0;
+		upper = max(upper, h - e * TanUpper);
+		lower = max(lower, h - e * TanLower);
+		horizon = max(horizon, (h - foot) / e);
+	}
+
+	if (upper <= bottom) {  // nothing in the way: the sun shines from just under the ground up
 		upper = bottom;
 		lower = bottom - 512.0;
+	} else if (lower < foot && upper > foot) {
+		// Half shade at the ground: the line goes through what is really seen of the sun there. The lowest line alone will not do: the
+		// ground just in front is always nearly as high as the place itself, and would cut the soft edge of a far summit's shadow off.
+		float sun = clamp((TanLower - horizon) / (TanLower - TanUpper), 0.0, 0.98);
+		lower = max((foot - sun * upper) / (1.0 - sun), ShadeRange.x - 256.0);
+		if (sun > 0.0)
+			upper = min(upper, foot + (foot - lower) * (1.0 - sun) / sun);
 	}
 	lower = min(lower, upper - 8.0);
 
@@ -96,7 +120,7 @@ float HeightAt(float2 uv, float mip) { return lerp(HeightRange.x, HeightRange.y,
 	if (HasLand && farAway < 1.0) {
 		land = lerp(land, None, farAway * farAway);
 		land.y = min(land.y, land.x - 8.0);
-		if (saturate((ground - land.y) / (land.x - land.y)) < saturate((ground - lower) / (upper - lower))) {
+		if (saturate((foot - land.y) / (land.x - land.y)) < saturate((foot - lower) / (upper - lower))) {
 			upper = land.x;
 			lower = land.y;
 		}
@@ -114,12 +138,12 @@ float HeightAt(float2 uv, float mip) { return lerp(HeightRange.x, HeightRange.y,
 			float2 tree = Trees.SampleLevel(Linear, to, mip);
 			if (tree.y <= 0.004)
 				continue;
-			float tall = max(tree.x * TreeRange, 100.0), foot = HeightAt(to, mip);
-			float up = (ground + s * SinSun - foot) / tall;
+			float tall = max(tree.x * TreeRange, 100.0), root = HeightAt(to, mip);
+			float up = (ground + s * SinSun - root) / tall;
 			// Crowns are widest low down and thin out to the top; the first tenth is bare trunk
 			float leaves = saturate(up * 10.0) * saturate(1.0 - up) * 2.0;
 			inTheWay += tree.y * leaves * part / tall;
-			tops = max(tops, foot + tall * saturate(tree.y * 3.0) - s * SinSun);
+			tops = max(tops, root + tall * saturate(tree.y * 3.0) - s * SinSun);
 		}
 		float through = exp(-LeavesInTheWay * woods * inTheWay);
 		if (through < 0.99) {

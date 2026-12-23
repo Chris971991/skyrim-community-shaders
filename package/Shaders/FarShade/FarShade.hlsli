@@ -29,6 +29,7 @@ namespace FarShade
 	static const float FlatSky0 = 1.7724538509;  // what an open plain sees, first and up number (bake.py stores against these)
 	static const float FlatSky1 = 1.5349900619;
 	static const float LeavesInTheWay = 1.5;
+	static const float OpenGround = 0.9;  // hills round the horizon take a tenth of the sky from every plain; that is still open ground
 
 	sh2 UnpackSky(float4 stored)
 	{
@@ -48,7 +49,7 @@ namespace FarShade
 		float3 n = float3(normal.xy, max(0.0, normal.z));
 		n = dot(n, n) > 1e-6 ? normalize(n) : float3(0, 0, 1);
 		float open = 0.5 + 0.5 * n.z;
-		float visibility = saturate(SphericalHarmonics::FuncProductIntegral(UnpackSky(FarSky.SampleLevel(FarSampler, uv, 0)), SphericalHarmonics::EvaluateCosineLobe(n)) / Math::PI / open);
+		float visibility = saturate(SphericalHarmonics::FuncProductIntegral(UnpackSky(FarSky.SampleLevel(FarSampler, uv, 0)), SphericalHarmonics::EvaluateCosineLobe(n)) / Math::PI / open / OpenGround);
 
 		open = lerp(open, 1.0, OpenLift * smoothstep(6000.0, 22000.0, a_away));
 		visibility = pow(max(visibility, 1e-3), SkyStrength) * lerp(1.0, open, saturate(SkyStrength));
