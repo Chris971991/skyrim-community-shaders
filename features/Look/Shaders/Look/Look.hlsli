@@ -51,13 +51,22 @@ namespace Look
 		return lerp(colour * (Bend(strongest).x / strongest), Bend(colour), smoothstep(1.6, 4, strongest));
 	}
 
-	// By moonlight an eye sees next to no red: what is dim turns blue, as bright as it was. What has a light of its own is brighter or as red as
-	// a flame (much less green than red) and stays, and so does what is blue already
-	float3 Night(float3 colour)
+	// By moonlight an eye sees next to no red: what is dim turns blue, as bright as it was. What a lamp lights has less green than red and no more
+	// blue than green: that stays, bright or not (a far window is a few dim dots), and so does what is blue already. Brown wood under the moon has
+	// little green too, but much blue: it goes grey with a breath of blue, and it never comes out violet, which no moon and no lamp makes. Only a
+	// spell does, and the sky (at depth 1): theirs is far stronger, and stays
+	float3 Night(float3 colour, float depth)
 	{
-		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
-		float dim = 1 - smoothstep(0.25, 0.6, strongest), flame = 1 - smoothstep(0.76, 0.9, colour.y / max(colour.x, 1e-5)), blue = 1 - smoothstep(0.25, 0.6, colour.x / max(colour.z, 1e-5));
-		return lerp(colour, Color::RGBToLuminance(colour) * float3(0.53, 1.04, 2.0), 0.6 * LookAirColour.w * dim * (1 - flame) * (1 - blue));
+		float3 c = max(colour, 1e-5);
+		float strongest = max(c.x, max(c.y, c.z)), light = Color::RGBToLuminance(colour);
+		float lamp = (1 - smoothstep(0.9, 0.97, c.y / c.x)) * (1 - smoothstep(0.8, 1.0, c.z / c.y));
+		float brown = 1 - smoothstep(0.76, 0.9, c.y / c.x), land = depth < 1 ? smoothstep(0.4, 0.65, c.y / min(c.x, c.z)) : 0;
+		float turns = (1 - smoothstep(0.25, 0.6, strongest)) * smoothstep(0.25, 0.6, c.x / c.z) * (1 - lamp) * lerp(1, 0.35 * land, brown);
+		float3 seen = lerp(colour, light * float3(0.53, 1.04, 2.0), 0.6 * LookAirColour.w * turns);
+
+		// (all of it soon after sunset: half way into the night the two lights meet all the same)
+		seen.y += max(0, min(seen.x, seen.z) - seen.y) * saturate(3 * LookAirColour.w) * land * (1 - smoothstep(0.45, 0.8, strongest));
+		return seen * (light / max(Color::RGBToLuminance(seen), 1e-5));
 	}
 
 	// Fire stays orange when it is bright. The game's curve bends red, green and blue each for itself, so whatever is bright goes to white: planks

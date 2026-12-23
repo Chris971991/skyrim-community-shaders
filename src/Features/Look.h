@@ -5,7 +5,9 @@
 //
 // What it does, each with a number of its own (0: as it was, 1: as built):
 //   Curve       by day a soft top instead of a wall of white, and fuller colours; what is dark, nights, indoors, menus: untouched
-//   Night       by moonlight what is dim turns from grey and straw to blue, as bright as it was; lamps, fires and stars keep theirs
+//   Night       by moonlight what is dim turns from grey and straw to blue, as bright as it was, and brown wood to grey, never to violet; lamps,
+//               windows however far, fires and stars keep theirs
+//   Moon        how strong the moon's light is, 1 as the game has it: only what it falls on, its shadows stay as dark
 //   Land        a third less of a bright day's sun on everything under the sky, so that the sky is the brightest thing. Shade keeps the sky's
 //               light and lamps, torches and fires keep all of theirs
 //   Air         past 12,000 units (where the server stops showing players to each other) our own haze: real distance, blue first,
@@ -31,7 +33,7 @@
 // player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
-//   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
+//   Curve=1 Night=1 Moon=1.5 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
 //   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1 DayFire=1 DayFireGlow=0.35 DayFireReach=130 DayFireShade=0.2
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
@@ -45,7 +47,7 @@ class ConstantBuffer;
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 7;
+	static constexpr int kShaderRevision = 9;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }

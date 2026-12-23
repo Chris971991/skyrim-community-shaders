@@ -89,6 +89,7 @@ Look::Switches Look::Read()
 	auto& t = read.tuning;
 	t.curve = number("Curve", 1, 0, 1.5f);
 	t.night = number("Night", 1, 0, 1);
+	t.moon = number("Moon", 1.5f, 0, 3);
 	t.land = number("Land", 1, 0, 1.5f);
 	t.air = number("Air", 1, 0, 1);
 	t.airThick = number("AirThick", 1, 0, 4);
@@ -118,8 +119,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
 		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade,
 		switches.log);
 }
@@ -436,7 +437,7 @@ void Look::Bind()
 void Look::BeginPicture()
 {
 	Bind();
-	pictureHasDepth = loaded && now.fire[0] > 0;
+	pictureHasDepth = loaded && (now.fire[0] > 0 || now.airColour[3] > 0);
 	if (!pictureHasDepth)
 		return;
 	// The engine takes the depth off its targets before it finishes the picture (Main_PostProcessing), so it can be read here; behind an upscaler it is as big as the picture by now.

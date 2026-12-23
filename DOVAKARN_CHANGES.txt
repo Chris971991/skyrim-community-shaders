@@ -560,3 +560,14 @@ the night needs, and Windhelm's forge painted its yard orange at noon. Part of t
   the strongest is in the sun), DayFireReach=130 (how far it reaches then, in units), DayFireShade=0.2 (the share of sky up to which a place is dark
   enough for all of a lamp's light). Log=1 says how many were taken down, the strongest by number, and what it costs.
 - tools/look/look-test.py: the rule over every strength, reach, share of sky, weather and minute of the day, with six planted faults.
+
+Wood, windows and the moon by night (2026-12-23, branch dovakarn/dayfire). Part of the look. At 23:00 planks, shingles and bark came out violet, and the
+windows of Dragonsreach white from afar. Both were the night's own colouring (Night in Look.hlsli): it left whatever is red with little green alone, as a
+fire's light, and took a dim warm dot for moonlit straw.
+- Now one rule by the colour alone: what a lamp lights has less green than red and no more blue than green, and stays as it is, however dim. Brown wood
+  under the moon goes grey with a breath of blue, and nothing on land comes out with less green than both red and blue. A spell's violet and the sky's
+  (known by its depth) stay. As bright as before, everywhere.
+- INI [Look] Moon=1.5: the moon's light half as strong again (1 as the game has it), only what it falls on; its shadows stay as dark. Our ground by
+  moonlight was half as bright as in the picture we go by (ref-6), our darks the same.
+- tools/look/look-test.py: lamplight fading into moonlight on stone, planks, shingles, bark and clay, no violet, no step; the far windows' own colours; six
+  planted faults. Look revision 9, so its 39 own shaders are compiled once more.
