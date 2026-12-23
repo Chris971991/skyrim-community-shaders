@@ -19,6 +19,7 @@ SWITCHES = {
     'it stays with Faster rendering off': ('const bool servers = kept || Whole(kIniPath, "PrefetchNextPass", 1) != 0;', 'const bool servers = true;'),
     'the even row does not go with Faster rendering': ('Reader::Fast("SkylightingEven", 0)', 'Reader::Whole(kServerIniPath, "SkylightingEven", 0)'),
     'the leaves do not go with it': ('Reader::Fast("LeafShadows", 0)', 'Reader::Whole(kServerIniPath, "LeafShadows", 0)'),
+    'the sorted pre-pass does not go with it': ('Reader::Fast("PrePassSorted", 0)', 'Reader::Whole(kServerIniPath, "PrePassSorted", 0)'),
     'no upper end': ('v > a_max ? a_max : v;', 'v > a_max ? v : v;'),
 }
 bad = 0

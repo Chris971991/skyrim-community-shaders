@@ -41,12 +41,12 @@ namespace
 	bool AllOff()
 	{
 		const auto& s = settings;
-		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
+		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
 	}
 	bool TheSet()
 	{
 		const auto& s = settings;
-		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.skylightingEven && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
+		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
 	}
 	void Files(const std::string& a_own, const std::string& a_server)
 	{
@@ -105,6 +105,10 @@ namespace
 		Check(settings.leafShadows && !settings.keptShadows && !settings.sunGatherFirst, "LeafShadows stands by itself too");
 		Files(rowOff, off + "LeafShadows=1\r\n");
 		Check(!settings.leafShadows, "... and goes with Faster rendering");
+		Files(launcher, off + "PrePassSorted=1\r\n");
+		Check(settings.prePassSorted && !settings.keptShadows && !settings.leafShadows, "PrePassSorted stands by itself too");
+		Files(rowOff, off + "PrePassSorted=1\r\n");
+		Check(!settings.prePassSorted, "... and goes with Faster rendering");
 		// SkylightingEvery is one of the set, and counts without it when the server's file names it
 		Files(launcher, off + "SkylightingEvery=4\r\nSkylightingEven=1\r\n");
 		Check(settings.skylightingEvery == 4 && settings.skylightingEven && !settings.keptShadows && !settings.farCascadeCache, "the height map's pace needs no kept shadows");
