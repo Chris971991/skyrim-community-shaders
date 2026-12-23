@@ -38,12 +38,12 @@ namespace
 	bool AllOff()
 	{
 		const auto& s = settings;
-		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
+		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
 	}
 	bool TheSet()
 	{
 		const auto& s = settings;
-		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
+		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
 	}
 	void Files(const std::string& a_own, const std::string& a_server)
 	{
@@ -89,6 +89,15 @@ namespace
 		Check(settings.shadowStats && settings.shadowCasters && settings.shadowVerify == 60, "the measuring aids are read from the player's own file");
 		Files(launcher, on + "ShadowStats=1\r\nShadowVerify=60\r\n");
 		Check(!settings.shadowStats && settings.shadowVerify == 0, "... and never from the server's");
+		// SunGatherFirst stands by itself
+		Files(launcher, off + "SunGatherFirst=1\r\n");
+		Check(settings.sunGatherFirst && !settings.keptShadows && !settings.farCascadeSkipObjects, "SunGatherFirst needs no kept shadows");
+		Files(rowOff, off + "SunGatherFirst=1\r\n");
+		Check(!settings.sunGatherFirst, "... goes with Faster rendering");
+		Files(rowOff + "SunGatherFirst=1\r\n", off);
+		Check(settings.sunGatherFirst, "... unless the player's own file names it");
+		Files(launcher + "SunGatherFirst=0\r\n", off + "SunGatherFirst=1\r\n");
+		Check(!settings.sunGatherFirst, "... which wins either way");
 	}
 
 	void Reading()
@@ -107,6 +116,59 @@ namespace
 		std::filesystem::remove(kServerIniPath);
 		Check(poll() && !settings.keptShadows && settings.skylightingEvery == 1, "one that goes too");
 		Check(!poll(), "and then all is quiet");
+	}
+
+	// ---- a view that turns ----
+	// a_life: how many frames an image can be shown after the one it is made in, for each frame of the run
+	struct Turning
+	{
+		int images = 0, unseen = 0, shown = 0, plain = 0;
+	};
+	template <class Life>
+	Turning Turn(int a_frames, Life a_life)
+	{
+		Rules::Patience p;
+		Turning t;
+		int madeAt = -1;
+		bool showed = false;
+		for (int f = 0; f < a_frames; ++f) {
+			if (p.Plain()) {
+				t.plain++;
+				continue;
+			}
+			if (madeAt >= 0 && f - madeAt > a_life(madeAt)) {
+				t.unseen += !showed;
+				madeAt = -1;
+				if (p.Left() && p.Plain()) {
+					t.plain++;
+					continue;
+				}
+			}
+			if (madeAt < 0) {
+				p.Made();
+				t.images++;
+				madeAt = f;
+				showed = false;
+			} else {
+				p.Shown();
+				t.shown++;
+				showed = true;
+			}
+		}
+		return t;
+	}
+	void Views()
+	{
+		const auto still = Turn(600, [](int) { return 1000; });
+		Check(still.images == 1 && still.shown == 599 && still.plain == 0, "a view that stands still: one image, shown every frame");
+		const auto fast = Turn(600, [](int) { return 0; });
+		Check(fast.images < 45 && fast.shown == 0 && fast.plain > 550, "a view that turns fast: hardly any images nobody sees (" + std::to_string(fast.images) + " in 600 frames)");
+		const auto slow = Turn(600, [](int) { return 1; });
+		Check(slow.plain == 0 && slow.shown == 300, "an image that is shown once is worth making");
+		const auto stops = Turn(600, [](int f) { return f < 300 ? 0 : 1000; });
+		Check(stops.shown >= 300 - 1 - static_cast<int>(Rules::Patience::kLongest), "the turn is over: the image is back within 16 frames (" + std::to_string(stops.shown) + " of 300 shown)");
+		const auto twice = Turn(100, [](int f) { return f < 30 ? 0 : f < 60 ? 20 : 0; });
+		Check(twice.shown > 0 && twice.plain > 40, "it waits again when the view turns again");
 	}
 
 	// ---- how fast things go ----
@@ -300,6 +362,7 @@ int main()
 {
 	Switches();
 	Reading();
+	Views();
 	Movers();
 	Ground();
 	Images();

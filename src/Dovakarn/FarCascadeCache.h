@@ -12,6 +12,11 @@ namespace RE
 	class NiAVObject;
 }
 
+namespace DovakarnShadows::Gather
+{
+	class KeptTable;
+}
+
 namespace DovakarnShadows::FarCascadeCache
 {
 	// The pass draw (AE 107644) or whatever a hooked call site calls next.
@@ -36,6 +41,13 @@ namespace DovakarnShadows::FarCascadeCache
 	// This frame reuses the cache, and the shape is in its image, exactly where it was. Only while the far cascade is
 	// gathered with [Perf] FarCascadeSkipEarly on.
 	bool CachedAndUnmoved(const RE::BSGeometry* a_geometry);
+	// The far cascade's gather has come to this shape (only written down when the image is about to be made anew).
+	void NoteGathered(const RE::BSGeometry* a_geometry);
+	// What the kept image was made of, when this frame shows it and whole objects may be left out of the gather for it
+	// ([Perf] FarCascadeSkipObjects); else null.
+	Gather::KeptTable* Kept();
+	// The shape was in the gather the kept image was made from. Any thread, between a gather and the next.
+	bool GatheredForKept(const RE::BSGeometry* a_geometry);
 	// Decides this frame's mode (or takes Decide's) and sets the far cascade camera; called before the cascade's first render of the frame
 	// (the shadow-casting pre-pass when it runs, else the main render). a_newFrame: called from the pre-pass, which
 	// runs once a frame, so the decision is always made again.

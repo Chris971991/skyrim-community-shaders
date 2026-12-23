@@ -1,5 +1,6 @@
 #include "Dovakarn/FarCascadeCache.h"
 
+#include "Dovakarn/ShadowGather.h"
 #include "Dovakarn/ShadowRules.h"
 #include "Dovakarn/ShadowStats.h"
 #include "DovakarnShadows.h"
@@ -58,18 +59,7 @@ namespace DovakarnShadows::FarCascadeCache
 {
 	namespace
 	{
-		constexpr uint32_t kTableBits = 15;
-		constexpr uint32_t kTableSize = 1u << kTableBits;
-		constexpr uint32_t kTableMaxFill = kTableSize * 3 / 4;
 		constexpr double kMinSecondsBetweenGrowthRefreshes = 0.5;
-
-		struct Entry
-		{
-			const RE::BSGeometry* geometry;
-			RE::NiTransform world;  // compared whole (rotation, position, scale)
-			uint32_t stamp;
-		};
-		static_assert(sizeof(RE::NiTransform) == 0x34);
 
 		// A held pass is drawn from a COPY of the engine's pass: the batch renderer gives its lists back after each range
 		// (BSBatchRenderer_ClearPassLists, called from the range render 0x1414b4fe0), so the engine's pass objects are
@@ -144,9 +134,7 @@ namespace DovakarnShadows::FarCascadeCache
 
 		struct State
 		{
-			Entry table[kTableSize]{};
-			uint32_t stamp = 1;
-			uint32_t fill = 0;
+			Gather::KeptTable table;  // the shapes of the kept image, and what is known of the objects they belong to
 			uint32_t cachedCount = 0;
 
 			bool valid = false;
@@ -189,6 +177,7 @@ namespace DovakarnShadows::FarCascadeCache
 			Decision decision = Decision::Off;
 			uint32_t decidedReason = kReasonCount;
 			uint32_t keptInRow = 0;  // frames kept since the cascade was last drawn
+			Rules::Patience patience;
 
 			// this cascade render
 			Mode mode = Mode::Off;
@@ -217,6 +206,7 @@ namespace DovakarnShadows::FarCascadeCache
 
 			// statistics since the last log
 			uint64_t frames = 0, refreshFrames = 0, reuseFrames = 0, skipped = 0, drawnStill = 0, drawnNew = 0, drawnOther = 0, heldBack = 0;
+			uint64_t plainFrames = 0, unseenImages = 0;
 			uint64_t taintedRefreshes = 0, restoredReplays = 0, keptFrames = 0, tooFast = 0;
 			float fastest = 0;
 			uint64_t reasons[kReasonCount]{};
@@ -336,45 +326,28 @@ namespace DovakarnShadows::FarCascadeCache
 			}
 		}
 
-		inline uint32_t Hash(const void* a_ptr)
+		// In the kept image, and exactly where it stood then?
+		enum class InImage
 		{
-			return static_cast<uint32_t>((reinterpret_cast<uint64_t>(a_ptr) * 0x9E3779B97F4A7C15ull) >> (64 - kTableBits));
+			No,
+			Moved,
+			Yes
+		};
+		InImage Look(const RE::BSGeometry* a_geometry)
+		{
+			const auto* e = state->table.Find(a_geometry);
+			if (!e || !(e->marks & Gather::kCached))
+				return InImage::No;
+			return Gather::SameWorld(e->world, reinterpret_cast<const std::byte*>(&a_geometry->world)) ? InImage::Yes : InImage::Moved;
 		}
 
-		Entry* Find(const RE::BSGeometry* a_geometry)
+		// A new image is about to be made: nothing is known to be in it.
+		void StartOver()
 		{
 			auto& s = *state;
-			for (uint32_t i = Hash(a_geometry);; i = (i + 1) & (kTableSize - 1)) {
-				auto& e = s.table[i];
-				if (e.stamp != s.stamp)
-					return nullptr;
-				if (e.geometry == a_geometry)
-					return &e;
-			}
-		}
-
-		bool Insert(const RE::BSGeometry* a_geometry)
-		{
-			auto& s = *state;
-			if (s.fill >= kTableMaxFill)
-				return false;
-			for (uint32_t i = Hash(a_geometry);; i = (i + 1) & (kTableSize - 1)) {
-				auto& e = s.table[i];
-				if (e.stamp != s.stamp) {
-					e.stamp = s.stamp;
-					e.geometry = a_geometry;
-					std::memcpy(&e.world, &a_geometry->world, sizeof(RE::NiTransform));
-					++s.fill;
-					return true;
-				}
-				if (e.geometry == a_geometry)
-					return true;
-			}
-		}
-
-		inline bool Unmoved(const Entry& a_entry, const RE::BSGeometry* a_geometry)
-		{
-			return std::memcmp(&a_entry.world, &a_geometry->world, sizeof(RE::NiTransform)) == 0;
+			s.valid = false;  // becomes valid when this frame's draw completes
+			s.table.Clear();
+			s.cachedCount = 0;
 		}
 
 		bool FullViewport()
@@ -786,9 +759,26 @@ namespace DovakarnShadows::FarCascadeCache
 		s.decidedReason = RefreshReason(a_light, a_cascade, camera, now);
 		if (s.decidedReason == kReasonCount && settings.shadowVerify > 0 && a_frame % static_cast<uint32_t>(settings.shadowVerify) == 0)
 			s.decidedReason = kVerify;
+		if (settings.farCascadeTurnWait) {
+			bool plain = s.patience.Plain();
+			if (!plain && s.decidedReason == kMoved && s.patience.Left()) {
+				s.unseenImages++;
+				plain = s.patience.Plain();
+			}
+			if (plain) {
+				s.valid = false;
+				s.keptInRow = 0;
+				s.decided = true;
+				s.prepared = false;
+				return Decision::Off;
+			}
+		} else {
+			s.patience.Forget();
+		}
 		const uint32_t every = static_cast<uint32_t>(settings.farCascadeEvery);
 		if (s.decidedReason != kReasonCount) {
 			s.decision = Decision::Refresh;
+			StartOver();  // from here on what is gathered is written down (NoteGathered)
 		} else if (a_mayKeep && every > 1 && a_frame % every != 0 && s.keptInRow + 1 < every) {
 			s.decision = s.movers.MayKeep(Seconds(now)) ? Decision::Keep : Decision::Reuse;
 			if (s.decision != Decision::Keep)
@@ -797,6 +787,10 @@ namespace DovakarnShadows::FarCascadeCache
 			s.decision = Decision::Reuse;
 		}
 		s.keptInRow = s.decision == Decision::Keep ? s.keptInRow + 1 : 0;
+		if (s.decision == Decision::Refresh)
+			s.patience.Made();
+		else
+			s.patience.Shown();
 		s.decided = true;
 		s.prepared = false;
 		return s.decision;
@@ -811,8 +805,24 @@ namespace DovakarnShadows::FarCascadeCache
 	{
 		if (!state || !state->decided || state->decision != Decision::Reuse || !settings.farCascadeSkipEarly)
 			return false;
-		const auto* e = Find(a_geometry);
-		return e && Unmoved(*e, a_geometry);
+		return Look(a_geometry) == InImage::Yes;
+	}
+
+	void NoteGathered(const RE::BSGeometry* a_geometry)
+	{
+		if (state && state->decided && state->decision == Decision::Refresh)
+			state->table.Add(a_geometry, Gather::kRegistered);
+	}
+
+	Gather::KeptTable* Kept()
+	{
+		return state && state->decided && state->decision == Decision::Reuse && settings.farCascadeSkipObjects ? &state->table : nullptr;
+	}
+
+	bool GatheredForKept(const RE::BSGeometry* a_geometry)
+	{
+		const auto* e = state ? std::as_const(state->table).Find(a_geometry) : nullptr;
+		return e && e->marks & Gather::kRegistered;
 	}
 
 	void Prepare(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, bool a_newFrame)
@@ -850,6 +860,11 @@ namespace DovakarnShadows::FarCascadeCache
 			}
 			if (s.disabled)
 				return;
+		}
+		if (decided && s.decision == Decision::Off) {
+			s.plainFrames++;
+			s.frames++;
+			return;  // drawn the engine's way, through its own camera
 		}
 		if (s.decision == Decision::Keep) {
 			ApplyFrozenCamera(camera);  // the camera of the image that stays
@@ -902,11 +917,8 @@ namespace DovakarnShadows::FarCascadeCache
 			s.lightAtRefresh = a_light;
 			s.treesStill = TreesStill();
 			s.pendingRefresh = false;
-			s.valid = false;  // becomes valid when this frame's draw completes
-			if (++s.stamp == 0)
-				s.stamp = 1;
-			s.fill = 0;
-			s.cachedCount = 0;
+			if (!decided)
+				StartOver();
 			s.mode = Mode::Refresh;
 			refreshing.store(true, std::memory_order_relaxed);
 			s.refreshFrames++;
@@ -1026,8 +1038,8 @@ namespace DovakarnShadows::FarCascadeCache
 		if (s.mode == Mode::Reuse) {
 			if (!geometry)
 				return false;
-			if (const auto* e = Find(geometry)) {
-				if (Unmoved(*e, geometry)) {
+			if (const auto in = Look(geometry); in != InImage::No) {
+				if (in == InImage::Yes) {
 					s.skipped++;
 					return true;
 				}
@@ -1068,7 +1080,7 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 		if (geometry) {
 			const auto kind = Classify(a_pass);
-			if (IsStill(kind) && !s.volatileShapes.contains(geometry) && Insert(geometry)) {
+			if (IsStill(kind) && !s.volatileShapes.contains(geometry) && s.table.Add(geometry, Gather::kCached)) {
 				s.cachedCount++;
 				s.drawnStill++;
 				if (kind != CasterKind::NoRef)
@@ -1076,6 +1088,7 @@ namespace DovakarnShadows::FarCascadeCache
 						s.refreshRefs.push_back({ ref->GetFormID(), ref->GetPosition(), ref->Get3D() });
 				return false;  // into the slice now, into the cache with the copy
 			}
+			s.table.Add(geometry, Gather::kMoves);
 			Watch(geometry);
 		}
 		// Moving (or not rememberable): held back until the still casters are copied, with the group state it was taken in.
@@ -1173,12 +1186,12 @@ namespace DovakarnShadows::FarCascadeCache
 		const auto& fz = FrozenFrustum();
 		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} kept, {} refresh ({} not kept: a moving caster drawn in other stencil state; {} replays with depth state put back), {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
 					 "new still drawn {:.0f}, moving drawn {:.0f}, held back {:.0f}; cached casters {}; frozen l {:.0f} r {:.0f} t {:.0f} b {:.0f} n {:.0f} f {:.0f}; "
-					 "margin {:.2f}, sun {:.2f} deg, max {:.1f} s; not kept because something far moved too fast {}, the fastest {:.0f} units a second{}",
+					 "drawn plainly while the view turned {} ({} images nobody saw); margin {:.2f}, sun {:.2f} deg, max {:.1f} s; not kept because something far moved too fast {}, the fastest {:.0f} units a second{}",
 			s.frames, s.keptFrames, s.refreshFrames, s.taintedRefreshes, s.restoredReplays, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
 			s.skipped / f, s.drawnStill / f, s.drawnNew / f, s.drawnOther / f, s.heldBack / f, s.cachedCount,
 			fz.fLeft, fz.fRight, fz.fTop, fz.fBottom, fz.fNear, fz.fFar,
-			settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.tooFast, s.fastest, s.disabled ? " (turned itself off, see above)" : "");
-		s.frames = s.keptFrames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = s.tooFast = 0;
+			s.plainFrames, s.unseenImages, settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.tooFast, s.fastest, s.disabled ? " (turned itself off, see above)" : "");
+		s.frames = s.keptFrames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = s.tooFast = s.plainFrames = s.unseenImages = 0;
 		s.fastest = 0;
 		std::fill(std::begin(s.reasons), std::end(s.reasons), 0ull);
 	}
