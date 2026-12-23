@@ -61,6 +61,16 @@ public:
 	// into the new one for some frames.
 	std::atomic<bool> queuedResetHistory{ true };
 
+	/**
+	 * @brief Dovakarn: no history while the shaders just thrown away in a running game (Look, Wind switched) come back, and a moment longer.
+	 *
+	 * Until then the game draws with its own, which fill the buffers this reads with something else; the light bounced off that tints
+	 * the next frames, each of which hands it on: the grass stood in violet for ten seconds.
+	 */
+	void ForgetWhileCompiling() { forgetFrames = kForgetFrames; }
+	static constexpr int kForgetFrames = 30;
+	int forgetFrames = 0;
+
 	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 	{
 	public:

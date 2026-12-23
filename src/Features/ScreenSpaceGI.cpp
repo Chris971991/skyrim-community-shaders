@@ -4,6 +4,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
 
@@ -745,6 +746,11 @@ void ScreenSpaceGI::DrawSSGI()
 	static uint lastFrameAccumTexIdx = 0;
 	uint inputAoTexIdx = lastFrameAoTexIdx;
 	uint inputGITexIdx = lastFrameGITexIdx;
+
+	if (forgetFrames > 0) {
+		forgetFrames = globals::shaderCache->IsCompiling() ? kForgetFrames : forgetFrames - 1;
+		queuedResetHistory = true;
+	}
 
 	// Zeroing the accumulation count drives the denoiser's lerp factor to 1, dropping stale
 	// history in one frame instead of fading it over MaxAccumFrames.
