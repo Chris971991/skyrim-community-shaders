@@ -8,6 +8,7 @@
 
 #include "Buffer.h"
 #include "DovakarnShadows.h"
+#include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -15,7 +16,8 @@
 
 namespace
 {
-	constexpr UINT kSlot = 13;  // of the pixel shaders; the wind's is the vertex shaders'
+	constexpr UINT kSlot = 13;       // of the pixel shaders; the wind's is the vertex shaders'
+	constexpr UINT kVertexSlot = 3;  // for the grass's vertex shader: no vertex shader of the game's or ours has anything there
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
@@ -97,6 +99,10 @@ Look::Switches Look::Read()
 	t.clouds = number("Clouds", 1, 0, 1);
 	t.mist = number("Mist", 1, 0, 1);
 	t.grade = number("Grade", 0, 0, 1);
+	t.field = number("Field", 1, 0, 1);
+	t.fieldKind = number("FieldKind", 1, 0, 4);
+	t.fieldTall = number("FieldTall", 1, 0, 3);
+	t.fieldSpare = number("FieldSpare", 0, -1e6f, 1e6f);
 	return read;
 }
 
@@ -104,8 +110,9 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Log={}",
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Log={}",
 		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
+		t.field, t.fieldKind, t.fieldTall, t.fieldSpare,
 		switches.log);
 }
 
@@ -156,6 +163,7 @@ void Look::PollSwitches()
 		PutBack(globals::game::sky);
 		ID3D11Buffer* none = nullptr;
 		globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &none);
+		globals::d3d::context->VSSetConstantBuffers(kVertexSlot, 1, &none);
 		buffer.reset();
 		now = shown = {};
 		land = {};
@@ -163,6 +171,7 @@ void Look::PollSwitches()
 	// The compiled shaders of these types were built the other way: they come back from the other way's cache files
 	for (const auto type : kTypes)
 		globals::shaderCache->Clear(type);
+	globals::features::screenSpaceGI.ForgetWhileCompiling();
 }
 
 // Must cover every permutation whose code changes with LOOK
@@ -182,7 +191,7 @@ bool Look::ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) co
 			       technique == bit(Sky::CloudsFade);
 		}
 	case RE::BSShader::Type::Grass:
-		return (a_descriptor & 0b1111) != bit(SIE::ShaderCache::GrassShaderTechniques::RenderDepth);
+		return true;  // both halves and the depth drawn first: a blade moved in one and not in the others has holes
 	case RE::BSShader::Type::Lighting:
 		{
 			const uint32_t technique = (a_descriptor >> 24) & 0x3F;
@@ -394,4 +403,5 @@ void Look::Bind()
 	}
 	ID3D11Buffer* bound = buffer->CB();
 	globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &bound);
+	globals::d3d::context->VSSetConstantBuffers(kVertexSlot, 1, &bound);
 }

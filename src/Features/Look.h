@@ -18,6 +18,8 @@
 //   Grass       shade at the foot of the grass, no paper-white tips
 //   Sky         the sky's own dither one step high again, not ten: that was a checkerboard on a still picture
 //   Mist        the mist round far mountains keeps its own light: it had the haze of a level look and went blue
+//   Field       a field of grass is not of one colour and height all over (Shaders/GrassField); FieldKind which way, FieldTall how much of the
+//               height, FieldSpare one more number for a trial
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
 // It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
@@ -26,6 +28,7 @@
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
 //   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
+//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
@@ -38,7 +41,7 @@ class ConstantBuffer;
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 2;
+	static constexpr int kShaderRevision = 3;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }
@@ -67,7 +70,7 @@ struct Look : Feature
 	/** @brief How much of the sky's light the land gets, for the cube of colours the engine is about to use; 1 for any cube but the sky's own. */
 	float SkyLightLeft(const void* a_cube) const;
 
-	/** @brief True for the pixel shaders that hold code of the look, which get cache files of their own. */
+	/** @brief True for the shaders that hold code of the look, which get cache files of their own: pixel shaders, and both halves of the grass. */
 	bool ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const;
 
 	/** @brief Compiles the one pass of its own, which takes the place of the upscaler's sharpening. */

@@ -298,7 +298,7 @@ picture, on purpose, when it is on.
 - [Wind] in CommunityShaders_Dovakarn.ini (the player's own): Enabled=0 (default) or 1, and the debug keys. [Wind] in
   CommunityShaders_DovakarnServer.ini (the server's): Enabled=0 is off for everyone; Strength, Reach, FineGusts, Trees and
   KeptShadowsUpTo set its look and its cost. All of them are listed in src/Features/Wind.h and read again when a file changes.
-- Its vertex shaders have cache files of their own ("-wind4" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
+- Its vertex shaders have cache files of their own ("-wind5" in the name, src/ShaderCache.cpp), so turning it on or off never throws a
   player's compiled shaders away. Raise Wind::kShaderRevision with every change of the shader code.
 - src/ShaderCache.cpp, GetUtilityShaderDefines: WIND is handed to the depth and shadow shaders of leaves there. The official function asks
   no feature, so until 2026-12-23 the leaves' depth was drawn without the wind and their colour, drawn only where the depth is equal,
@@ -330,17 +330,24 @@ when it is on. Off, every picture is the one of before, to the bit: also when it
   Look.cpp hands them fog numbers fitted to ours (DovakarnLook::Follow).
 - The sky (Sky.hlsl): its dither is one step of 255 high again. Community Shaders 1.8.0 (ee5037eaf) made it ten, a checkerboard on the
   screen. Our own cloud pictures are lit from where the sun is (features/Look/Shaders/Look/Clouds.hlsli); other clouds are left alone.
+  In a storm or a fog that hides every mountain the foot of the sky fades into that fog too (Look::Closed), or they stand as pale
+  cut-outs before dark clouds. In any weather one can see through (8 tenths or less hidden at 60,000 units) the sky stays to the bit.
 - Far trees, far snow and grass (Lighting.hlsl, RunGrass.hlsl): the sun through far leaves, a softer edge of the snow on far rock, shade at
-  the foot of the grass and no white tips.
+  the foot of the grass and calm tips. Both only take light away: the hue of a blade is its picture's own (Chris: "very orange").
 - The mist round far mountains (Effect.hlsl, only the kind the file itself calls IS_VOLUMETRIC_FOG) is given our air where it really hangs, half
   of it, in place of the fog of a level look, which made it bluer than the rock behind it.
 - What is far is sharpened a third as much as what is near: in native anti-aliasing (ISTemporalAA.hlsl), and after FSR and DLSS, which leave
   their last step, AMD's RCAS, to a pass of ours in its place (features/Look/Shaders/Look/SharpenCS.hlsl, Look::Sharpen, called from
   Upscaling::ApplySharpening). FSR writes into a texture of its own for that; off, indoors and on the map it sharpens by itself as before.
 - Without the LOOK define all seven files compile to the same code as before. In a game's folder they are ISHDRLook, ISSAOCompositeLook,
-  ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 32 of a player's 3,435 compiled
-  shaders are made anew, in cache files of their own ("-look2", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+  ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 39 of a player's 3,435 compiled
+  shaders are made anew, in cache files of their own ("-look3", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+- The look or the wind switched in a running game throws shaders away, and until they are back the game draws with its own, whose buffers
+  hold something else. ScreenSpaceGI takes the light it bounces off things from them and hands it from frame to frame: it keeps nothing until
+  the compiler is done and 30 frames longer (ScreenSpaceGI::ForgetWhileCompiling).
 - [Look] in CommunityShaders_DovakarnServer.ini: Enabled=0 (default) or 1, and one number for each part, all listed in src/Features/Look.h and
   read again when the file changes. The same keys in the player's own CommunityShaders_Dovakarn.ini win, for a trial.
+- Both halves of the grass and its depth pass have the LOOK define and come from RunGrassLook.hlsl while the look is on, so that a blade can be
+  given another height in all three. The vertex shader finds the look's numbers in slot b3, as b13 is the wind's there.
 - tools/look/look-test.py: the real shaders on this PC, over every kind of weather and hour, with a planted fault for each check, and AMD's
   own FSR 3 with our last step in place of its own.
