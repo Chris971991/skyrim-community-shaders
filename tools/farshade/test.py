@@ -51,14 +51,14 @@ class Bench:
         return self.gpu.light(p, np.tile([0, 0, 1.0], (len(p), 1)) if normals is None else normals)
 
     # Each answers with (is it right, what was seen)
-    def mountain_throws_its_shadow(self):
+    def mountain_throws_its_shadow(self):      # on the plain round it, in the soft edge, where every fault shows first
         import near
         rng = np.random.default_rng(1); worst = 0
-        for hour in (8.0, 10.0, 12.75, 17.0):
-            sun = far.sun_at(hour, 'south'); p = np.column_stack([rng.uniform(45000, 115000, 6000), rng.uniform(40000, 85000, 6000)]); z = ground(self.solid, p) + 20
-            s, _ = self.light(np.column_stack([p, z]), hour=hour, woods=0)
-            true = near.seen(self.solid, p[:, 0] / 64, p[:, 1] / 64, z, sun[:2] / np.hypot(*sun[:2]), np.arcsin(sun[2]), np.radians(2.0), 128, lower=0); worst = max(worst, float(np.abs(s - true).mean()))
-        return worst < 0.05, f'mean gap to the sun worked out by hand {worst:.3f}'
+        for hour in (8.0, 17.0):
+            sun = far.sun_at(hour, 'south'); p = np.column_stack([rng.uniform(25000, 125000, 20000), rng.uniform(40000, 120000, 20000)]); off = lambda q: np.hypot(*(p - q).T)
+            p = p[(off(MOUNTAIN) > WIDE * 1.05) & (off(MOUNTAIN) < 45000) & (off(PIT) > 6000) & (off(BRIDGE) > 9000)]; z = ground(self.solid, p) + 20; s, _ = self.light(np.column_stack([p, z]), hour=hour, woods=0)
+            true = near.seen(self.solid, p[:, 0] / 64, p[:, 1] / 64, z, sun[:2] / np.hypot(*sun[:2]), np.arcsin(sun[2]), np.radians(2.0), 128, lower=0); edge = (true > 0.02) & (true < 0.98); worst = max(worst, float(np.abs(s - true)[edge].mean()) if edge.sum() > 100 else 1)
+        return worst < 0.065, f'mean gap in its soft edge to the sun worked out by hand {worst:.3f}'
 
     def lit_under_the_bridge(self):
         x, y = np.meshgrid(np.arange(-900, 901, 100.0), np.arange(-350, 351, 50.0)); p = np.column_stack([x.ravel() + BRIDGE[0], y.ravel() + BRIDGE[1], np.full(x.size, -1500 + 60.0)])
@@ -66,14 +66,20 @@ class Bench:
 
     def half_shade_is_not_cut_at_the_ground(self):
         import near
-        sun = far.sun_at(17.5, 'south'); way = -sun[:2] / np.hypot(*sun[:2]); r = np.arange(15000, 60000, 100.0); p = np.column_stack([MOUNTAIN[0] + way[0] * r, MOUNTAIN[1] + way[1] * r]); p = p[(p > 200).all(1) & (p < SIDE * 64 - 200).all(1)]
-        z = ground(self.solid, p) + 20; s, _ = self.light(np.column_stack([p, z]), camera=p[len(p) // 2], hour=17.5, land=self.land, woods=0)
-        true = near.seen(self.solid, p[:, 0] / 64, p[:, 1] / 64, z, sun[:2] / np.hypot(*sun[:2]), np.arcsin(sun[2]), np.radians(2.0), 2800, lower=0); half = (true > 0.15) & (true < 0.85); near_by = np.hypot(*(p - p[len(p) // 2]).T) < 7000
-        gap = float((true - s)[near_by].max()); return gap < 0.3 and (half & near_by).sum() > 5, f'too dark by at most {gap:.2f} over {(half & near_by).sum()} places in half shade'
+        sun = far.sun_at(17.5, 'south'); way = -sun[:2] / np.hypot(*sun[:2]); r = np.arange(33000, 48000, 250.0); p = np.column_stack([MOUNTAIN[0] + way[0] * r, MOUNTAIN[1] + way[1] * r])
+        z = ground(self.solid, p) + 20; worst = 0
+        true = near.seen(self.solid, p[:, 0] / 64, p[:, 1] / 64, z, sun[:2] / np.hypot(*sun[:2]), np.arcsin(sun[2]), np.radians(2.0), 2800, lower=0); half = (true > 0.15) & (true < 0.85)
+        for camera, land in ((p[len(p) // 2], self.land), ((-1e6, -1e6), None)):      # near the player, and far from them
+            s, _ = self.light(np.column_stack([p, z]), camera=camera, hour=17.5, land=land, woods=0); worst = max(worst, float((true - s)[half].max()))
+        return worst < 0.1 and half.sum() > 15, f'too dark by at most {worst:.2f} over {half.sum()} places in half shade'
 
     def pit_sees_less_sky(self):
-        _, v = self.light([[*PIT, -DEEP + 10], [60000, 20000, 10]]); right = ROUND ** 2 / (ROUND ** 2 + DEEP ** 2)
+        _, v = self.light([[*PIT, -DEEP + 10], [60000, 20000, 10]]); right = ROUND ** 2 / (ROUND ** 2 + DEEP ** 2) / 0.9      # 0.9: FarShade.hlsli, OpenGround
         return abs(v[0] - right) < 0.08 and v[1] > 0.97, f'pit {v[0]:.2f} (by hand {right:.2f}), plain {v[1]:.2f}'
+
+    def open_ground_keeps_its_sky(self):
+        a = np.arange(0, 6.28, 0.5); _, v = self.light([[MOUNTAIN[0] + np.cos(b) * 19000, MOUNTAIN[1] + np.sin(b) * 19000, 10] for b in a], sky=3.0)
+        return v.min() > 0.9, f'the plain round a mountain, at three times the strength: darkest {v.min():.2f}'
 
     def wood_is_dark_at_its_foot(self):
         p = [[WOOD[0] + dx, WOOD[1] + dy, z] for z in (30, 860) for dx in (-1000, 0, 1000) for dy in (-1000, 0, 1000)]; s, v = self.light(p, hour=10)
@@ -90,10 +96,12 @@ class Bench:
         other, wrong, note = self.composite(20000); return other > 50 and wrong == 0, note
 
 
-FAULTS = [('mountain_throws_its_shadow', 'FarShadowCS.hlsl', 'Growth = 1.085', 'Growth = 2.4'),
+FAULTS = [('mountain_throws_its_shadow', 'FarShadowCS.hlsl', 'Growth = 1.042', 'Growth = 1.6'),
+          ('mountain_throws_its_shadow', 'FarShadowCS.hlsl', 'FineSteps = 3;', 'FineSteps = 0;'),
           ('lit_under_the_bridge', 'FarShadowCS.hlsl', 'bottom = lerp(min(bottom, HasLand ? land.x : HeightRange.x - 256.0), bottom, farAway);', ''),
-          ('half_shade_is_not_cut_at_the_ground', 'FarShadowCS.hlsl', 'lower = min(lower, upper - 8.0);', 'lower = clamp(lower, bottom - 512.0, upper - 8.0);'),
+          ('half_shade_is_not_cut_at_the_ground', 'FarShadowCS.hlsl', '} else if (lower < foot && upper > foot) {', '} else if (false) {'),
           ('pit_sees_less_sky', 'FarShade.hlsli', 'FlatSky1 = 1.5349900619', 'FlatSky1 = 0.4'),
+          ('open_ground_keeps_its_sky', 'FarShade.hlsli', 'OpenGround = 0.9;', 'OpenGround = 1.0;'),
           ('wood_is_dark_at_its_foot', 'FarShadowCS.hlsl', 'LeavesInTheWay = 1.7', 'LeavesInTheWay = 0.1'),
           ('near_picture_is_untouched', 'FarCompositeCS.hlsl', 'float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);', 'float farAway = 1.0;'),
           ('far_picture_is_shaded', 'FarCompositeCS.hlsl', 'float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);', 'float farAway = 0.0;')]
