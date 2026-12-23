@@ -44,7 +44,10 @@
 //   - ... or goes without an event (hidden by a script, switched off, its 3D made again, moved out of the ground the
 //     cascade gathers): every cached reference is looked at once in 30 frames (SweepRefs), and a change asks for a refresh.
 //   - a cached caster that moves (any change of its world transform): drawn where it is and refreshed next frame.
-//   - trees swaying in the wind: whoever makes them sway sets treesMove, and they are drawn every time.
+//   - trees swaying in the wind: whatever has the swaying shader's flag is drawn every time (or, with FarCascadeCacheTrees=1, while whoever makes
+//     them sway sets treesMove).
+//   - what stands on the edge of the view's cull planes, which the engine's own jobs (108492) drop in one frame and hand over in the next (Whiterun,
+//     24/12/2026: one object of 3127, 32,600 texels): the image is gathered with FarCascadeRoom units more, so it is always in it.
 //   - the light itself: another light object, a sun that turned, or a cascade camera that turned any other way.
 //   - anything not thought of here: FarCascadeCacheSeconds, 4 seconds.
 // [Perf] ShadowVerify=N draws the still casters again through the kept camera every Nth frame and compares the images.
@@ -121,6 +124,16 @@ namespace DovakarnShadows::FarCascadeCache
 			"cascade changed", "cells attached or detached", "a cached reference went", "trees began or stopped swaying", "checked" };
 		constexpr double kMinSecondsBetweenSceneRefreshes = 0.1;
 
+		// ShadowVerify: a still caster of an image, to say by name what came or went between two
+		struct Made
+		{
+			const void* shape;  // only compared
+			RE::FormID ref, base;
+			CasterKind kind;
+			float ball[4];
+			char name[40];
+		};
+
 		// A reference in the cached image: where it stood and the 3D it had.
 		struct CachedRef
 		{
@@ -161,8 +174,21 @@ namespace DovakarnShadows::FarCascadeCache
 			RE::NiTransform view{};  // the world camera at the last gather
 			float watchFrom = 0;     // casters nearer than this cannot wear the far cascade's shadow
 
+			// Where a kept map pays (FarCascadeFrom)
+			Rules::Worth worth;
+			uint32_t from = 0;
+			bool thin = false;      // no map is kept this frame for that reason
+			bool counting = false;  // ... and its still casters are counted
+			uint32_t counted = 0;
+			uint64_t thinFrames = 0;
+
+			// The planes the image was gathered with (FarCascadeRoom), and those the engine asked for at the last image
+			float imagePlanes[24]{}, wantedPlanes[24]{};
+			uint32_t imageMask = 0, wantedMask = 0;
+
 			// ShadowVerify
 			bool verifying = false;
+			std::vector<Made> made, madeBefore;
 			RE::NiTransform imageView{};
 			RE::NiPoint3 imageSun{}, sunNow{};
 			int64_t imageTick = 0;
@@ -286,10 +312,14 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 		double Seconds(int64_t a_ticks) { return static_cast<double>(a_ticks) / ticksPerSecond; }
 
-		// Trees by what they were at the last refresh: the image was made with that.
-		inline bool IsStill(CasterKind a_kind)
+		// What the shader makes sway (leaves, and plants that are no trees to the game) by what the trees were at the last refresh: the image was
+		// made with that. The rest of a tree stands as still as a house.
+		bool IsStill(const RE::BSRenderPass* a_pass, CasterKind a_kind)
 		{
-			return a_kind == CasterKind::Static || a_kind == CasterKind::NoRef || (a_kind == CasterKind::Tree && state->treesStill);
+			if (a_kind != CasterKind::Static && a_kind != CasterKind::NoRef && a_kind != CasterKind::Tree)
+				return false;
+			const bool sways = a_pass->shaderProperty && a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim);
+			return Rules::StandsStill(a_kind == CasterKind::Tree, sways, state->treesStill, settings.farCascadeTrunks);
 		}
 
 		// The angle between two rotations, in degrees (small ones; exactly 0 for the same).
@@ -530,6 +560,41 @@ namespace DovakarnShadows::FarCascadeCache
 				d.texels, d.covered, d.ghosts, d.worstGhost * std::fabs(fz.fFar - fz.fNear), d.lacking);
 		}
 
+		// The still casters one image has and the other lacks, by name.
+		void NameDifferences()
+		{
+			auto& s = *state;
+			const auto byShape = [](const Made& a, const Made& b) { return a.shape < b.shape; };
+			const auto one = [](const Made& a, const Made& b) { return a.shape == b.shape; };
+			std::sort(s.made.begin(), s.made.end(), byShape);
+			s.made.erase(std::unique(s.made.begin(), s.made.end(), one), s.made.end());
+			std::vector<Made> gone, came;
+			std::set_difference(s.madeBefore.begin(), s.madeBefore.end(), s.made.begin(), s.made.end(), std::back_inserter(gone), byShape);
+			std::set_difference(s.made.begin(), s.made.end(), s.madeBefore.begin(), s.madeBefore.end(), std::back_inserter(came), byShape);
+			const auto tell = [&](const std::vector<Made>& a_list, const char* a_what) {
+				if (a_list.empty())
+					return;
+				logger::info("[Dovakarn shadows] verify: {} still casters {}", a_list.size(), a_what);
+				// the biggest first: a small one hardly shows
+				auto list = a_list;
+				std::sort(list.begin(), list.end(), [](const Made& a, const Made& b) { return a.ball[3] > b.ball[3]; });
+				for (size_t i = 0; i < list.size() && i < 4; ++i) {
+					const auto& m = list[i];
+					auto* ref = m.ref ? RE::TESForm::LookupByID<RE::TESObjectREFR>(m.ref) : nullptr;
+					auto* root = ref ? ref->Get3D() : nullptr;
+					auto* fade = root ? root->AsFadeNode() : nullptr;
+					logger::info("[Dovakarn shadows] verify:   '{}', reference {:08X}, base {:08X}, kind {}, at {:.0f} {:.0f} {:.0f}, radius {:.0f}; behind the view's limits by {:.1f} units, the image's by {:.1f} (above 0: outside); 3D {}, {}, fade {:.2f}, flags {:08X}",
+						m.name, m.ref, m.base, static_cast<int>(m.kind), m.ball[0], m.ball[1], m.ball[2], m.ball[3],
+						Gather::Beyond(s.wantedPlanes, s.wantedMask, m.ball), Gather::Beyond(s.imagePlanes, s.imageMask, m.ball),
+						root ? "there" : m.ref ? "gone" : "without a reference", root && root->GetAppCulled() ? "hidden" : "shown",
+						fade ? *reinterpret_cast<const float*>(reinterpret_cast<const std::byte*>(fade) + 0x130) : -1.0f,
+						root ? Gather::Read<uint32_t>(root, Gather::kFlagsAt) : 0u);
+				}
+			};
+			tell(gone, "of the kept image are not in the fresh one");
+			tell(came, "of the fresh image are not in the kept one");
+		}
+
 		bool BoundDepthIsSlice()
 		{
 			ID3D11DepthStencilView* dsv = nullptr;
@@ -597,6 +662,7 @@ namespace DovakarnShadows::FarCascadeCache
 					if (s.verifying) {
 						CopyForReading(s.verifyFresh);
 						CompareImages();
+						NameDifferences();
 					}
 					s.imageView = s.view;
 					s.imageSun = s.sunNow;
@@ -733,7 +799,7 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 	}
 
-	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame, const RE::NiAVObject* a_view, bool a_mayKeep)
+	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame, const RE::NiAVObject* a_view, bool a_mayKeep, uint32_t a_width)
 	{
 		if (!runtimeOk || !state || !a_light)
 			return Decision::Off;
@@ -746,6 +812,20 @@ namespace DovakarnShadows::FarCascadeCache
 		auto* camera = descriptors[a_cascade].camera.get();
 		if (!camera || a_cascade + 1 != descriptors.size())
 			return Decision::Off;
+		s.from = Rules::Worth::From(settings.farCascadeFrom, a_width);
+		s.thin = s.counting = false;
+		if (!s.worth.Keep(s.from)) {
+			s.counting = s.worth.Look();
+			s.counted = 0;
+			s.valid = false;
+			s.keptInRow = 0;
+			s.patience.Forget();
+			s.treesStill = TreesStill();  // for the count
+			s.thin = true;
+			s.decided = true;
+			s.prepared = false;
+			return Decision::Off;
+		}
 		if (s.valid)
 			SweepRefs();
 		s.haveView = a_view != nullptr;
@@ -794,6 +874,23 @@ namespace DovakarnShadows::FarCascadeCache
 		s.decided = true;
 		s.prepared = false;
 		return s.decision;
+	}
+
+	void ImagePlanes(float* a_planes, uint32_t& a_mask)
+	{
+		if (!state)
+			return;
+		auto& s = *state;
+		std::memcpy(s.wantedPlanes, a_planes, sizeof(s.wantedPlanes));
+		s.wantedMask = a_mask;
+		if (s.decidedReason == kVerify && s.imageMask) {
+			std::memcpy(a_planes, s.imagePlanes, sizeof(s.imagePlanes));
+			a_mask = s.imageMask;
+			return;
+		}
+		Gather::GiveRoom(a_planes, a_mask, settings.farCascadeRoom);
+		std::memcpy(s.imagePlanes, a_planes, sizeof(s.imagePlanes));
+		s.imageMask = a_mask;
 	}
 
 	bool KeptThisFrame(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade)
@@ -862,7 +959,7 @@ namespace DovakarnShadows::FarCascadeCache
 				return;
 		}
 		if (decided && s.decision == Decision::Off) {
-			s.plainFrames++;
+			(s.thin ? s.thinFrames : s.plainFrames)++;
 			s.frames++;
 			return;  // drawn the engine's way, through its own camera
 		}
@@ -892,16 +989,18 @@ namespace DovakarnShadows::FarCascadeCache
 			s.reasons[reason]++;
 			if (reason == kGrowth)
 				s.lastGrowthRefreshTick = now;
-			if (reason == kScene || reason == kRefGone) {
+			if (reason == kScene || reason == kRefGone)
 				s.lastSceneRefreshTick = now;
+			if (sceneChanged.load(std::memory_order_relaxed) || cachedRefGone.load(std::memory_order_relaxed))
 				s.volatileShapes.clear();  // shapes may have been freed and their addresses reused
-			}
 			if (reason == kScene)
 				s.sweptOut.clear();
 			// this refresh redraws everything there is now: earlier scene changes are covered
 			sceneChanged.store(false, std::memory_order_relaxed);
 			cachedRefGone.store(false, std::memory_order_relaxed);
 			s.refreshRefs.clear();
+			s.made.swap(s.madeBefore);
+			s.made.clear();
 			const float len = sun.Length();
 			s.sunNow = len > 0 ? sun * (1.0f / len) : sun;
 			s.verifying = reason == kVerify;
@@ -973,6 +1072,7 @@ namespace DovakarnShadows::FarCascadeCache
 			// A refresh already decided this frame used the old settings: refresh again on the next frame.
 			state->pendingRefresh = true;
 			state->pendingReason = kFirst;
+			state->worth.Forget();  // counted anew, with the new numbers
 		}
 	}
 
@@ -1024,9 +1124,14 @@ namespace DovakarnShadows::FarCascadeCache
 
 	bool TakePass(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags, DrawFn a_draw)
 	{
-		if (!state || !state->activeCascade || state->mode == Mode::Off || !a_pass)
+		if (!state || !state->activeCascade || !a_pass)
 			return false;
 		auto& s = *state;
+		if (s.mode == Mode::Off) {
+			if (s.counting && a_pass->geometry && IsStill(a_pass, Classify(a_pass)) && !s.volatileShapes.contains(a_pass->geometry))
+				s.counted++;
+			return false;
+		}
 		if (!s.targetsCaptured) {
 			// A pass before the shadow map render's accumulator start: not expected. Draw everything this frame.
 			s.mode = Mode::Off;
@@ -1060,7 +1165,7 @@ namespace DovakarnShadows::FarCascadeCache
 				return false;
 			}
 			const auto kind = Classify(a_pass);
-			if (IsStill(kind) && !s.volatileShapes.contains(geometry)) {
+			if (IsStill(a_pass, kind) && !s.volatileShapes.contains(geometry)) {
 				s.drawnNew++;
 				if (++s.newStill > std::max<uint32_t>(64, s.cachedCount / 5) && !s.pendingRefresh) {
 					s.pendingRefresh = true;
@@ -1080,9 +1185,16 @@ namespace DovakarnShadows::FarCascadeCache
 		}
 		if (geometry) {
 			const auto kind = Classify(a_pass);
-			if (IsStill(kind) && !s.volatileShapes.contains(geometry) && s.table.Add(geometry, Gather::kCached)) {
+			if (IsStill(a_pass, kind) && !s.volatileShapes.contains(geometry) && s.table.Add(geometry, Gather::kCached)) {
 				s.cachedCount++;
 				s.drawnStill++;
+				if (settings.shadowVerify > 0) {
+					const auto* ref = geometry->GetUserData();
+					const auto* base = ref ? ref->GetBaseObject() : nullptr;
+					const auto& bound = geometry->worldBound;
+					auto& m = s.made.emplace_back(Made{ geometry, ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0, kind, { bound.center.x, bound.center.y, bound.center.z, bound.radius }, {} });
+					strncpy_s(m.name, geometry->name.c_str() ? geometry->name.c_str() : "", _TRUNCATE);
+				}
 				if (kind != CasterKind::NoRef)
 					if (auto* ref = geometry->GetUserData())
 						s.refreshRefs.push_back({ ref->GetFormID(), ref->GetPosition(), ref->Get3D() });
@@ -1139,6 +1251,8 @@ namespace DovakarnShadows::FarCascadeCache
 				s.held.clear();
 		}
 		if (s.mode == Mode::Off) {
+			if (std::exchange(s.counting, false))
+				s.worth.Counted(s.counted, s.from);
 			refreshing.store(false, std::memory_order_relaxed);
 			ReleaseTargets();
 			return;
@@ -1164,6 +1278,7 @@ namespace DovakarnShadows::FarCascadeCache
 				}
 				s.refreshRefs.clear();
 				s.valid = true;
+				s.worth.Counted(s.cachedCount, s.from);
 			} else {
 				s.valid = false;
 			}
@@ -1186,12 +1301,12 @@ namespace DovakarnShadows::FarCascadeCache
 		const auto& fz = FrozenFrustum();
 		logger::info("[Dovakarn shadows] far cascade cache over {} frames: {} kept, {} refresh ({} not kept: a moving caster drawn in other stencil state; {} replays with depth state put back), {} reuse ({}); a frame: skipped {:.0f}, still drawn {:.0f}, "
 					 "new still drawn {:.0f}, moving drawn {:.0f}, held back {:.0f}; cached casters {}; frozen l {:.0f} r {:.0f} t {:.0f} b {:.0f} n {:.0f} f {:.0f}; "
-					 "drawn plainly while the view turned {} ({} images nobody saw); margin {:.2f}, sun {:.2f} deg, max {:.1f} s; not kept because something far moved too fast {}, the fastest {:.0f} units a second{}",
+					 "drawn plainly while the view turned {} ({} images nobody saw), because too little stands still here {} (at the last look {}, kept from {}); margin {:.2f}, sun {:.2f} deg, max {:.1f} s; not kept because something far moved too fast {}, the fastest {:.0f} units a second{}",
 			s.frames, s.keptFrames, s.refreshFrames, s.taintedRefreshes, s.restoredReplays, s.reuseFrames, reasons.empty() ? "no refreshes" : reasons,
 			s.skipped / f, s.drawnStill / f, s.drawnNew / f, s.drawnOther / f, s.heldBack / f, s.cachedCount,
 			fz.fLeft, fz.fRight, fz.fTop, fz.fBottom, fz.fNear, fz.fFar,
-			s.plainFrames, s.unseenImages, settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.tooFast, s.fastest, s.disabled ? " (turned itself off, see above)" : "");
-		s.frames = s.keptFrames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = s.tooFast = s.plainFrames = s.unseenImages = 0;
+			s.plainFrames, s.unseenImages, s.thinFrames, s.worth.Last(), s.from, settings.farCascadeMargin, settings.farCascadeSunDegrees, settings.farCascadeCacheSeconds, s.tooFast, s.fastest, s.disabled ? " (turned itself off, see above)" : "");
+		s.frames = s.keptFrames = s.refreshFrames = s.reuseFrames = s.skipped = s.drawnStill = s.drawnNew = s.drawnOther = s.heldBack = s.taintedRefreshes = s.restoredReplays = s.tooFast = s.plainFrames = s.unseenImages = s.thinFrames = 0;
 		s.fastest = 0;
 		std::fill(std::begin(s.reasons), std::end(s.reasons), 0ull);
 	}

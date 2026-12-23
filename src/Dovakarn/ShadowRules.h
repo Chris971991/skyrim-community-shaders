@@ -127,6 +127,65 @@ namespace DovakarnShadows::Rules
 		uint32_t shown = 0, wait = 0, left = 0;
 	};
 
+	// Whether a shape of the land, a static or a tree is the same in every frame. a_sways: the shader moves its corners in the wind; a_calm: trees may be
+	// kept as they stand ([Perf] FarCascadeCacheTrees, and no wind); a_trunks: what of a tree does not sway counts as a static ([Perf] FarCascadeTrunks).
+	inline bool StandsStill(bool a_tree, bool a_sways, bool a_calm, bool a_trunks)
+	{
+		return a_sways ? a_calm : !a_tree || a_calm || a_trunks;
+	}
+
+	// Whether a kept far map pays here ([Perf] FarCascadeFrom). It costs the card one copy of the whole map a frame, whatever is in it, and saves what
+	// its still casters cost to gather and draw. Measured on 24/12/2026 (RTX 4090, Epic's map of 8192 texels each way: the copy 0.3 ms), still casters
+	// and frames a second without and with: Windhelm 5171, 96 and 120; Riften 2940, 99 and 99; Whiterun's gate 2537, 105 and 115; Solitude 2048,
+	// 81 and 87; Markarth 1505, 106 and 105; the woods 771, 82 and 81. So the line lies between 1505 and 2048 for that map; the copy goes by the
+	// map's texels, so for one half as wide it lies at a quarter of that. An eighth of slack, so that a view on the line does not change its mind.
+	class Worth
+	{
+	public:
+		static constexpr uint32_t kLook = 60;  // frames between two counts while no map is kept
+		static constexpr uint32_t kLeast = 100;
+
+		// The still casters from which a map this wide is kept; a_from is for one of 8192 texels, 0: always kept
+		static uint32_t From(int a_from, uint32_t a_width)
+		{
+			if (a_from <= 0)
+				return 0;
+			const double share = a_width / 8192.0;
+			return std::max(kLeast, static_cast<uint32_t>(a_from * share * share));
+		}
+		// What an image, or a count, came to
+		void Counted(uint32_t a_still, uint32_t a_from)
+		{
+			last = a_still;
+			wait = kLook;
+			if (a_still >= a_from)
+				keep = true;
+			else if (a_still < a_from - a_from / 8)
+				keep = false;
+		}
+		bool Keep(uint32_t a_from) const { return keep || a_from == 0; }
+		// Once a frame while no map is kept: this frame's still casters are to be counted
+		bool Look()
+		{
+			if (wait) {
+				--wait;
+				return false;
+			}
+			return true;
+		}
+		// Other numbers to go by: count at once
+		void Forget()
+		{
+			keep = false;
+			wait = 0;
+		}
+		uint32_t Last() const { return last; }
+
+	private:
+		bool keep = false;
+		uint32_t wait = 0, last = 0;
+	};
+
 	// How fast the quickest far caster goes, told by where each stood at the last two draws of the far map. A map may be
 	// kept (FarCascadeEvery) only while nothing in it can have moved more than kMaxLag since it was drawn: further, and a body
 	// would wear its own old shadow on its lit side (the far cascade's depth bias, 100 steps of a 16 bit depth, is about 23

@@ -34,8 +34,11 @@ namespace DovakarnShadows::FarCascadeCache
 	// Made when the far cascade is gathered, before its camera is frozen or anything is drawn, and binding for the rest of the
 	// frame: what is left out of the gather must be in the cached image. a_frame: the frame count, for FarCascadeEvery.
 	// a_view: the world camera. a_mayKeep: it stands where it stood at the last gather, so a kept map lacks nobody's casters
-	// (kept only while nothing far moves too fast for it as well).
-	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame, const RE::NiAVObject* a_view, bool a_mayKeep);
+	// (kept only while nothing far moves too fast for it as well). a_width: the shadow map's, in texels.
+	Decision Decide(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade, uint32_t a_frame, const RE::NiAVObject* a_view, bool a_mayKeep, uint32_t a_width);
+	// Around the far cascade's gather, for an image that is about to be made: its cull planes (culler +0xAC, six of four numbers, and their mask) with
+	// [Perf] FarCascadeRoom; for ShadowVerify those the kept image was gathered with.
+	void ImagePlanes(float* a_planes, uint32_t& a_mask);
 	// This cascade is the far one and was kept this frame: neither its pre-pass nor its draw may run.
 	bool KeptThisFrame(RE::BSShadowDirectionalLight* a_light, uint32_t a_cascade);
 	// This frame reuses the cache, and the shape is in its image, exactly where it was. Only while the far cascade is

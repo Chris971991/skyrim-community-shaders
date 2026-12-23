@@ -1,5 +1,5 @@
 """Dovakarn (2026-12-23): builds and runs shadow-rules.cpp, then plants faults in copies of the two headers it tests, each of which it has to
-find: the pace of skylighting's height map, its row of directions, and who the switches count for.
+find: the pace of skylighting's height map, its row of directions, what is kept and where, and who the switches count for.
    python tools/dovakarn-tests/shadow-rules.py"""
 import planted, sys
 
@@ -12,6 +12,16 @@ RULES = {
     'a longer way': ('kStep = 12.0f', 'kStep = 24.0f'),
     'a point for each quarter all the same': ('a_even ? a_drawing / 4 : a_drawing', 'a_even ? a_drawing : a_drawing'),
     'one point for all four with the switch off': ('a_even ? a_drawing / 4 : a_drawing', 'a_drawing / (a_even ? 4 : 4)'),
+    'leaves are kept with the trunks': ('return a_sways ? a_calm : !a_tree || a_calm || a_trunks;', 'return a_sways ? a_calm || a_trunks : !a_tree || a_calm || a_trunks;'),
+    'trunks are kept with the switch off': ('!a_tree || a_calm || a_trunks;', '!a_tree || a_calm || a_trunks || a_tree;'),
+    'trunks are never kept': ('!a_tree || a_calm || a_trunks;', '!a_tree || a_calm || (a_trunks && a_calm);'),
+    'the map is kept everywhere': ('return keep || a_from == 0;', 'return keep || a_from < 0xFFFFFFFF;'),
+    'no line, and never kept': ('return keep || a_from == 0;', 'return keep && a_from != 0;'),
+    'no slack': ('a_still < a_from - a_from / 8', 'a_still < a_from'),
+    'once kept, always kept': ('else if (a_still < a_from - a_from / 8)\n\t\t\t\tkeep = false;', ''),
+    'the line does not go by the size of the map': ('a_from * share * share', 'a_from * 1.0 + share * 0'),
+    'every frame is counted': ('wait = kLook;', 'wait = 0;'),
+    'new settings wait for the next look': ('keep = false;\n\t\t\twait = 0;', 'keep = false;'),
     'eight drawings to a point': ('a_even ? a_drawing / 4', 'a_even ? a_drawing / 8'),
 }
 SWITCHES = {
@@ -20,6 +30,10 @@ SWITCHES = {
     'the even row does not go with Faster rendering': ('Reader::Fast("SkylightingEven", 0)', 'Reader::Whole(kServerIniPath, "SkylightingEven", 0)'),
     'the leaves do not go with it': ('Reader::Fast("LeafShadows", 0)', 'Reader::Whole(kServerIniPath, "LeafShadows", 0)'),
     'the sorted pre-pass does not go with it': ('Reader::Fast("PrePassSorted", 0)', 'Reader::Whole(kServerIniPath, "PrePassSorted", 0)'),
+    'the set keeps swaying trees': ('r.On("FarCascadeCacheTrees", false, false)', 'r.On("FarCascadeCacheTrees", false, true)'),
+    'the set has no line': ('"FarCascadeFrom", 0.0f, 1900.0f', '"FarCascadeFrom", 0.0f, 0.0f'),
+    'the set has no room': ('"FarCascadeRoom", 0.0f, 64.0f', '"FarCascadeRoom", 0.0f, 0.0f'),
+    'the set shows a map for two frames': ('r.Count("FarCascadeEvery", 1, 4)', 'r.Count("FarCascadeEvery", 2, 4)'),
     'no upper end': ('v > a_max ? a_max : v;', 'v > a_max ? v : v;'),
 }
 bad = 0

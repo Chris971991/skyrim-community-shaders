@@ -552,6 +552,71 @@ namespace
 		}
 	}
 
+	// Some room behind the planes: nothing is lost by it, what stands on the edge is in it whatever the last bits say, and what is told of an
+	// object beyond them is what the engine does with it
+	void RoomRound()
+	{
+		uint32_t dropped = 0, taken = 0, edge = 0;
+		for (int round = 0; round < 40; ++round) {
+			Walk frame;
+			Box(frame.planes, Rand(-9000, 9000), Rand(-9000, 9000), Rand(0, 6.28f), Rand(1500, 9000), Rand(2000, 9000));
+			frame.mask = round % 4 ? 0x3F : 0x2B;
+			constexpr float kRoom = 64;
+			Walk image = frame, list = frame, none = frame;
+			GiveRoom(image.planes, image.mask, kRoom);
+			GiveRoom(list.planes, list.mask, 2 * kRoom);
+			GiveRoom(none.planes, none.mask, 0);
+			Check(!std::memcmp(none.planes, frame.planes, sizeof(none.planes)), "no room: the planes as they were");
+			// the engine writes the planes in one frame, in the next two it does not, then the same ones again, then others
+			RoomOnce once;
+			float planes[24];
+			std::memcpy(planes, frame.planes, sizeof(planes));
+			for (int f = 0; f < 3; ++f) {
+				once.Give(planes, frame.mask, 2 * kRoom);
+				Check(!std::memcmp(planes, list.planes, sizeof(planes)), "room given once, frame " + std::to_string(f));
+			}
+			std::memcpy(planes, frame.planes, sizeof(planes));
+			once.Give(planes, frame.mask, 2 * kRoom);
+			Check(!std::memcmp(planes, list.planes, sizeof(planes)), "the same planes written again: room again");
+			std::memcpy(planes, image.planes, sizeof(planes));
+			once.Give(planes, frame.mask, kRoom);
+			Check(std::memcmp(planes, image.planes, sizeof(planes)) != 0, "others: room for those");
+			for (int p = 0; p < 6; ++p)
+				if (!(frame.mask & (1u << p)))
+					Check(!std::memcmp(image.planes + p * 4, frame.planes + p * 4, 16), "a plane that is off is left alone");
+			const auto takes = [](Walk& a_walk, Object& a_object) {
+				a_walk.List({ &a_object });
+				return !a_walk.found.empty();
+			};
+			for (int i = 0; i < 400; ++i) {
+				Object o;
+				World::Place(o, Rand(-20000, 20000), Rand(-20000, 20000), Rand(-6000, 6000), Rand(4, 600));
+				float* b = o.Bound();
+				if (i % 2) {  // put on the edge of one plane, give or take a unit
+					const int p = i / 2 % 6;
+					const float* pl = frame.planes + p * 4;
+					const float off = pl[0] * b[0] + pl[1] * b[1] + pl[2] * b[2] - pl[3] + b[3] + Rand(-1, 1);
+					for (int c = 0; c < 3; ++c)
+						b[c] -= pl[c] * off;
+				}
+				const bool now = takes(frame, o), inImage = takes(image, o), inList = takes(list, o);
+				const float beyond = Beyond(frame.planes, frame.mask, b);
+				(now ? taken : dropped)++;
+				if (std::fabs(beyond) > 0.02f)
+					Check(now == (beyond < 0), "beyond the planes by " + std::to_string(beyond) + ", and the engine " + (now ? "takes it" : "drops it"));
+				Check(!now || inImage, "room lost an object");
+				Check(!inImage || inList, "the list has less than the image asks for");
+				if (std::fabs(beyond) < 1.5f) {
+					++edge;
+					Check(inImage && inList, "on the edge, and not in the image");
+				}
+				if (beyond > kRoom + 1)
+					Check(!inImage, "further off than the room, and in the image");
+			}
+		}
+		Check(dropped > 1000 && taken > 1000 && edge > 1000, "all kinds were tried: " + std::to_string(taken) + " taken, " + std::to_string(dropped) + " dropped, " + std::to_string(edge) + " on the edge");
+	}
+
 	void Table()
 	{
 		auto table = std::make_unique<KeptTable>();
@@ -647,6 +712,7 @@ int main(int a_count, char** a_words)
 {
 	Table();
 	Cases();
+	RoomRound();
 	OutsideOnly();
 	KeptMap();
 	if (a_count > 1 && std::string(a_words[1]) == "--cost") {

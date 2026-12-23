@@ -17,8 +17,9 @@
 //                  ; move as the game moves them. The cheapest thing to cut: what is past it costs next to nothing
 //   FineGusts=1    ; 0: without the small ripples in the big gusts, which are half the work of the weather's wind
 //   Trees=1        ; 0: grass only
-//   KeptShadowsUpTo=0.35 ; the weather's wind up to which the kept far shadow map (DovakarnShadows.h) leaves trees in it; above
-//                  ; it, and with a gust in the air, trees are drawn into it every time. 1 or more: never drawn for the wind
+//   KeptShadowsUpTo=0 ; only with [Perf] FarCascadeCacheTrees=1: the weather's wind up to which the kept far shadow map (DovakarnShadows.h) leaves
+//                  ; trees in it; above it, and with a gust in the air, they are drawn into it every time. 1 or more: never drawn for the wind.
+//                  ; 0 since 24/12/2026: with 0.35 the woods' kept map differed from a fresh one in 2 of 100 covered dots
 //   Cloth=1        ; how hard the weather's gusts, shouts, explosions and dragons push cloaks (src/Dovakarn/ClothWind.h), 0 to 3; 0:
 //                  ; not at all. Faster HDT-SMP blows an even wind on cloth besides, by its configs.json
 // For tests, in the player's own file only:
@@ -81,7 +82,7 @@ private:
 		float reach = 6144;
 		bool fineGusts = true;
 		bool trees = true;
-		float keptShadowsUpTo = 0.35f;
+		float keptShadowsUpTo = 0.0f;
 		float cloth = 1;
 		int testWind = -1;
 		int testAngle = -1;

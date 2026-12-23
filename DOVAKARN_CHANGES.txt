@@ -335,6 +335,25 @@ every shape has the engine set shaders, states and pictures up again.
 - The log line "sun pre-pass a frame" (ShadowStats=1) also says how many shapes were of another kind than the one before, and their time.
 - Tests: tools/dovakarn-tests/pass-order.cpp, with planted faults in pass-order.py; the switch in shadow-rules.cpp.
 
+Kept shadow maps after their first evening in the game (2026-12-24, branch dovakarn/kept-maps on dovakarn/one-6). Compared with maps drawn anew,
+standing in the woods: 2 of 100 covered dots differed, all of them trees in a light wind; and in Whiterun one object came and went.
+- Whatever the shader makes sway is drawn into the kept far map every frame, in any wind: FarCascadeCacheTrees and [Wind] KeptShadowsUpTo are 0 unless
+  a file says otherwise (src/DovakarnShadows.h, src/Features/Wind.h).
+- [Perf] FarCascadeTrunks=1 (of the set KeptShadows=1 turns on): what of a tree does not sway, its trunk and bare branches, is kept like a house
+  (src/Dovakarn/ShadowRules.h StandsStill).
+- [Perf] FarCascadeFrom=1900 (of the set): the far map is kept only where that many casters stand still, for a map of 8192 texels each way; the copy
+  a kept map costs goes by its texels, so for one of 4096 it is 475. An eighth of slack. Where too few do, they are counted once in 60 frames and
+  the map is drawn the engine's way (ShadowRules.h Worth). 0: everywhere.
+- [Perf] FarCascadeRoom=64 (of the set): the engine's own jobs drop an object at the edge of what the sun can see in one frame and hand it over in the
+  next. A kept map is now gathered with 64 units of room round those limits, and the jobs' lists with 128 (ShadowSchedule.cpp Sun_UpdateCamera,
+  the light's vtable slot 0x10), so such an object is in every image. What is drawn every frame keeps the engine's limits. While the sun's light is
+  hidden the engine writes no limits, and none get room twice (ShadowGather.h RoomOnce). 0: as before.
+- FarCascadeEvery is 1 in the set (it was 2): the far map is drawn every frame.
+- ShadowVerify asks for its fresh map with the limits of the kept one, and names the still casters only one of the two has: shape, reference, base,
+  place, size, how far outside the limits, and whether its 3D is there, shown and faded in.
+- The log line "far cascade cache" says in how many frames too little stood still, the last count and from how many it is kept.
+- Tests: tools/dovakarn-tests/shadow-rules.cpp and shadow-gather.cpp, with planted faults in the .py files beside them.
+
 Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
 launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
 picture, on purpose, when it is on.

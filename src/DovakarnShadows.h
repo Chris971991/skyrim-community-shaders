@@ -10,7 +10,8 @@
 // Kept shadow maps as one thing (2026-12-23): KeptShadows=1 in the SERVER's file turns the set below on for everyone,
 // each switch at the value the server's file gives it, or without one at the set's own value (in brackets):
 //   FarCascadeCache (1), FarCascadeSkipEarly (1), FarCascadeSkipObjects (1), FarCascadeTurnWait (1),
-//   FarCascadeMinTexels (2), FarCascadeEvery (2), LocalShadowStillEvery (8), SkylightingEvery (4)
+//   FarCascadeMinTexels (2), FarCascadeEvery (1), LocalShadowStillEvery (8), SkylightingEvery (4),
+//   FarCascadeTrunks (1), FarCascadeFrom (1900), FarCascadeRoom (64)
 // Not for a player whose own file says KeptShadows=0, or, with no KeptShadows there, PrefetchNextPass=0 (the launcher's
 // "Faster rendering" is off). A switch named in the player's own file is always what that file says.
 // Without KeptShadows=1 in the server's file, all is as below: a switch is off unless the player's own file names it.
@@ -41,7 +42,13 @@
 //   SkylightingEvery=1     ; draw skylighting's height map only every Nth frame (1-8), and at once when the eye has come 12 units further (its
 //                          ; probes gather over many frames; every frame for 300 frames after a new place). Counts without the set too:
 //                          ; from the server's file unless the player has "Faster rendering" off
-//   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
+//   FarCascadeCacheTrees=0 ; 1: leaves count as still casters while the wind is weak ([Wind] KeptShadowsUpTo): their far shadows then stand still
+//                          ; between redraws, and in a light wind already that shows. 0: whatever sways is drawn every frame
+//   FarCascadeTrunks=0     ; 1: what of a tree does not sway (trunk, bare branches) is kept, whatever its leaves do
+//   FarCascadeFrom=0       ; kept only where this many casters stand still (for a map of 8192 texels each way; a quarter of it for one half as
+//                          ; wide), dropped an eighth below; the copy costs the card more than fewer save. 0: everywhere
+//   FarCascadeRoom=0       ; the kept map is gathered with this many units (0 to 512) of room round the view's own limits, so that what stands on
+//                          ; the edge, which Skyrim drops in one frame and takes in the next, is always in it
 //   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
 //                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
 // Not of the set, and off without it too: SunGatherFirst, LeafShadows, SkylightingEven and PrePassSorted, in the player's own file, else in the server's unless the player has
@@ -75,7 +82,10 @@ namespace DovakarnShadows
 		float farCascadeCacheSeconds = 4.0f;
 		float farCascadeMargin = 0.15f;
 		float farCascadeSunDegrees = 0.25f;
-		bool farCascadeCacheTrees = true;
+		bool farCascadeCacheTrees = false;
+		bool farCascadeTrunks = false;
+		int farCascadeFrom = 0;
+		float farCascadeRoom = 0.0f;
 		int farCascadeEvery = 1;
 		bool farCascadeSkipEarly = false;
 		bool farCascadeSkipObjects = false;
@@ -174,8 +184,11 @@ namespace DovakarnShadows
 		s.farCascadeCacheSeconds = r.Number("FarCascadeCacheSeconds", 4.0f, 0.1f, 60.0f);
 		s.farCascadeMargin = r.Number("FarCascadeMargin", 0.15f, 0.02f, 0.5f);
 		s.farCascadeSunDegrees = r.Number("FarCascadeSunDegrees", 0.25f, 0.01f, 2.0f);
-		s.farCascadeCacheTrees = r.On("FarCascadeCacheTrees", true, true);
-		s.farCascadeEvery = r.Count("FarCascadeEvery", 2, 4);
+		s.farCascadeCacheTrees = r.On("FarCascadeCacheTrees", false, false);
+		s.farCascadeTrunks = r.On("FarCascadeTrunks", false, true);
+		s.farCascadeFrom = static_cast<int>(r.Number("FarCascadeFrom", 0.0f, 1900.0f, 0.0f, 1e6f));
+		s.farCascadeRoom = r.Number("FarCascadeRoom", 0.0f, 64.0f, 0.0f, 512.0f);
+		s.farCascadeEvery = r.Count("FarCascadeEvery", 1, 4);
 		s.farCascadeSkipEarly = r.On("FarCascadeSkipEarly", false, true);
 		s.farCascadeSkipObjects = r.On("FarCascadeSkipObjects", false, true);
 		s.farCascadeTurnWait = r.On("FarCascadeTurnWait", false, true);
