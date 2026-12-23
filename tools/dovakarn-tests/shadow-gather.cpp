@@ -514,6 +514,16 @@ namespace
 			Check(left(o, [&] { o->World()[9] += 1; part->World()[9] += 1; }) == Out{ part }, "a part that went with its house is not drawn anew");
 		}
 		{
+			// nodes in nodes, further down than it goes: what is left there is the engine's, whole
+			auto* part = shape(300);
+			part->moves = true;
+			std::vector<Object*> chain{ node(Kind::Node, { shape(0), part }) };
+			for (uint32_t i = 0; i < kDeepest + 3; ++i)
+				chain.push_back(node(Kind::Node, { shape(0), chain.back() }));
+			Check(left(chain.back(), nothing) == Out{ chain[3] }, "nodes in nodes: it goes as deep as it says, and no deeper");
+			Check(left(chain[kDeepest - 1], nothing) == Out{ part }, "nodes in nodes: down to the part that moves");
+		}
+		{
 			auto* small = shape(300);
 			small->Bound()[3] = 1;
 			small->fades = true;  // no pass at the refresh: for the engine this comes of its size
