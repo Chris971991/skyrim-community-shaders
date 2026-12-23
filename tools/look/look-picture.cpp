@@ -44,9 +44,10 @@ int main(int argc, char** argv)
 	m.kind = { one("cloudy"), one("rain"), one("snow") };
 	m.hour = HourOf(one("hour", 12), 5, 9, 17, 21);
 	m.cameraHeight = one("cameraHeight");
+	m.flames = true, m.sunUp = m.hour.day;
 	Tuning t;
 	t.curve = one("Curve", 1), t.night = one("Night", 1), t.land = one("Land", 1), t.air = one("Air", 1), t.airThick = one("AirThick", 1), t.airHeight = one("AirHeight", 1);
-	t.sunGlow = one("SunGlow", 1), t.mist = one("Mist", 1), t.grade = one("Grade", 0);
+	t.sunGlow = one("SunGlow", 1), t.mist = one("Mist", 1), t.grade = one("Grade", 0), t.flame = one("Flame", 1);
 	const GpuLook look = Fill(m, t), none;
 	const auto left = Land(m, t);
 	std::printf("the light on the land: %.3f of the sun's, %.3f of the sky's\n", left.sun, left.sky);
@@ -73,8 +74,10 @@ int main(int argc, char** argv)
 	std::memcpy(composite[2], m.fog.farColour.data(), 12);
 	composite[1][3] = one("skyScale", 1 / 1.2f);
 	composite[3][0] = m.cameraNear, composite[3][1] = m.cameraFar;
-	tone[2][0] = one("bloom"), tone[2][1] = one("white", 1);
-	tone[3][0] = one("saturation", 0.8f), tone[3][2] = one("contrast", 1), tone[3][3] = one("brightness", 1.5f);
+	// The players' game: Azurite Weathers III.ini turns the filmic curve on (bUseFilmicCurve=1, fFilmicWhiteScale=10, so 1.04 for its white) and takes
+	// 0.1 off every brightness: 1.5 in the weathers' image spaces by day and dusk, 1.1 by night
+	tone[2][0] = one("bloom"), tone[2][1] = one("white", 1.04f), tone[2][2] = one("filmic", 1);
+	tone[3][0] = one("saturation", 0.8f), tone[3][2] = one("contrast", 1), tone[3][3] = one("brightness", m.hour.night > 0.5f ? 1.0f : 1.4f);
 
 	const auto perFrame = Constants(camera.frame, sizeof(camera.frame)), forComposite = Constants(composite, sizeof(composite)), forTone = Constants(tone, sizeof(tone));
 	const auto b5 = Constants(shared, sizeof(shared)), b6 = Constants(features, sizeof(features)), b13 = Constants(&look, sizeof(look));
@@ -85,7 +88,7 @@ int main(int argc, char** argv)
 		const auto a = Pixel("ISSAOComposite.hlsl", haze), b = Pixel("ISHDR.hlsl", last);
 		const Texture hazed = Draw(a.Get(), width, height, { { 0, &light }, { 1, &white }, { 2, &depth }, { 3, &black }, { 4, &black }, { 5, &white }, { 6, &black } },
 			{ { 2, forComposite.Get() }, { 5, b5.Get() }, { 6, b6.Get() }, { 12, perFrame.Get() }, { 13, b13.Get() } });
-		const Texture done = Draw(b.Get(), width, height, { { 0, &black }, { 1, &hazed }, { 2, &white } }, { { 2, forTone.Get() }, { 5, b5.Get() }, { 6, b6.Get() }, { 12, perFrame.Get() }, { 13, b13.Get() } });
+		const Texture done = Draw(b.Get(), width, height, { { 0, &black }, { 1, &hazed }, { 2, &white }, { 17, &depth } }, { { 2, forTone.Get() }, { 5, b5.Get() }, { 6, b6.Get() }, { 12, perFrame.Get() }, { 13, b13.Get() } });
 		const auto pixels = ReadBack(done);
 		std::ofstream(argv[ours ? 6 : 5], std::ios::binary).write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size() * 4));
 	}

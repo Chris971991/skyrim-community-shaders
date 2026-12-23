@@ -18,6 +18,7 @@ namespace
 {
 	constexpr UINT kSlot = 13;       // of the pixel shaders; the wind's is the vertex shaders'
 	constexpr UINT kVertexSlot = 3;  // for the grass's vertex shader: no vertex shader of the game's or ours has anything there
+	constexpr UINT kDepthSlot = 17;  // SharedData::DepthTexture
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
@@ -103,6 +104,7 @@ Look::Switches Look::Read()
 	t.fieldKind = number("FieldKind", 1, 0, 4);
 	t.fieldTall = number("FieldTall", 1, 0, 3);
 	t.fieldSpare = number("FieldSpare", 0, -1e6f, 1e6f);
+	t.flame = number("Flame", 1, 0, 1);
 	return read;
 }
 
@@ -110,9 +112,9 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Log={}",
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} Log={}",
 		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
-		t.field, t.fieldKind, t.fieldTall, t.fieldSpare,
+		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame,
 		switches.log);
 }
 
@@ -241,6 +243,23 @@ bool Look::Outside(const RE::Sky* a_sky)
 	return outside = name == "Tamriel" || name == "DLC2SolstheimWorld" || name == "DLC01FalmerValley";
 }
 
+void Look::SeeFlames(const RE::Sky* a_sky)
+{
+	const auto* state = globals::state;
+	moment.flames = !state->IsMainOrLoadingMenuOpen() && !state->isMapMenuOpen;
+	if (!moment.flames)
+		return;
+	if (a_sky && a_sky->mode == RE::Sky::Mode::kFull && a_sky->currentClimate) {
+		const auto& timing = a_sky->currentClimate->timing;  // tens of minutes
+		moment.sunUp = DovakarnLook::HourOf(a_sky->currentGameHour, timing.sunrise.begin / 6.0f, timing.sunrise.end / 6.0f, timing.sunset.begin / 6.0f, timing.sunset.end / 6.0f).day;
+		moment.sunlight = ToRgb(a_sky->skyColor[Colour::kSunlight]);
+	}
+	if (globals::game::cameraNear && globals::game::cameraFar) {
+		moment.cameraNear = *globals::game::cameraNear;
+		moment.cameraFar = *globals::game::cameraFar;
+	}
+}
+
 void Look::PutBack(RE::Sky* a_sky)
 {
 	if (written && a_sky && Same(FogOf(*a_sky), ours))
@@ -264,12 +283,12 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 	moment = {};
 	moment.grade = here;
 	moment.air = here && !a_sky->flags.any(RE::Sky::Flags::kHideSky);
+	SeeFlames(a_sky);
 	if (here) {
 		game = FogOf(*a_sky);
 		moment.fog = game;
 		moment.horizon = ToRgb(a_sky->skyColor[Colour::kHorizon]);
 		moment.skyLower = ToRgb(a_sky->skyColor[Colour::kSkyLower]);
-		moment.sunlight = ToRgb(a_sky->skyColor[Colour::kSunlight]);
 		if (a_sky->sun && a_sky->sun->root) {
 			RE::NiPoint3 sun = a_sky->sun->root->local.translate;
 			if (sun.Unitize() > 1e-3f)
@@ -289,10 +308,6 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 
 		const auto* camera = RE::PlayerCamera::GetSingleton();
 		moment.cameraHeight = camera && camera->cameraRoot ? camera->cameraRoot->world.translate.z : Util::GetEyePosition().z;
-		if (globals::game::cameraNear && globals::game::cameraFar) {
-			moment.cameraNear = *globals::game::cameraNear;
-			moment.cameraFar = *globals::game::cameraFar;
-		}
 	}
 
 	now = DovakarnLook::Fill(moment, switches.tuning);
@@ -330,6 +345,7 @@ void Look::Reset()
 	if (!Outside(sky) || state->IsMainOrLoadingMenuOpen() || state->isMapMenuOpen) {
 		PutBack(sky);
 		moment = {};
+		SeeFlames(sky);
 		now = DovakarnLook::Fill(moment, switches.tuning);
 		land = {};
 	}
@@ -341,10 +357,10 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
-			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.fire[0], now.fire[3], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
 			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};
@@ -404,4 +420,35 @@ void Look::Bind()
 	ID3D11Buffer* bound = buffer->CB();
 	globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &bound);
 	globals::d3d::context->VSSetConstantBuffers(kVertexSlot, 1, &bound);
+}
+
+void Look::BeginPicture()
+{
+	Bind();
+	pictureHasDepth = loaded && now.fire[0] > 0;
+	if (!pictureHasDepth)
+		return;
+	// The engine takes the depth off its targets before it finishes the picture (Main_PostProcessing), so it can be read here; behind an upscaler it is as big as the picture by now.
+	// Should it still be one, D3D would hand the shader nothing without a word, so it goes; this pass sets targets of its own next
+	auto* context = globals::d3d::context;
+	ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+	ID3D11DepthStencilView* depthTarget = nullptr;
+	context->OMGetRenderTargets(ARRAYSIZE(targets), targets, &depthTarget);
+	if (depthTarget) {
+		context->OMSetRenderTargets(ARRAYSIZE(targets), targets, nullptr);
+		depthTarget->Release();
+	}
+	for (auto* target : targets)
+		if (target)
+			target->Release();
+	ID3D11ShaderResourceView* depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
+	context->PSSetShaderResources(kDepthSlot, 1, &depth);
+}
+
+void Look::EndPicture()
+{
+	if (!pictureHasDepth)
+		return;
+	ID3D11ShaderResourceView* depth = Util::GetCurrentSceneDepthSRV(true);  // what State::UpdateSharedData puts there
+	globals::d3d::context->PSSetShaderResources(kDepthSlot, 1, &depth);
 }

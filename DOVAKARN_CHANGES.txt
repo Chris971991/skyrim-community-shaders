@@ -322,6 +322,13 @@ when it is on. Off, every picture is the one of before, to the bit: also when it
 - The day (ISHDR.hlsl): a soft top instead of a wall at white and fuller colours, bent by the strongest of the three so that none of them
   turns; what is darker than three quarters of white stays as bright as it was. None of it at night, indoors, on the map or behind a
   loading screen. At night what is dim turns blue instead.
+- Fire (ISHDR.hlsl, Look::Flame and FlameTop; Flame in [Look], 0 off, 1 all of it): the players' curve is the filmic one (bUseFilmicCurve=1
+  comes with their weathers), which bends red, green and blue each for itself and turns whatever is bright white. Two thirds of the paleness
+  of a town's lamps came from there. What has a flame's colour now keeps it: green less than 0.64 of red, gone at 0.82, blue less than green.
+  Never redder than 0.51 of green and 0.12 of blue, so that a face stays a face; above twice white it goes over into the white heart of a
+  fire. While the sun is down, and indoors: all of that kind within 14,000 units, told from an evening sky by the depth. By day: only a fire
+  itself, close by and brighter than pale wood in the noon sun. While a low sun is orange too: nothing, or snow in it would turn. HDR: not
+  touched, like the rest of this file's look.
 - The light on the land (src/Features/Look.cpp, src/Hooks.cpp): a bright day's sun is a third weaker, in the engine's own light, so everything
   follows; shade keeps the sky's light and lamps keep theirs. It costs nothing.
 - The air (ISSAOComposite.hlsl): past 12,000 units our haze in place of the game's fog: by real distance, blue first, thick low down, ending
@@ -341,7 +348,7 @@ when it is on. Off, every picture is the one of before, to the bit: also when it
   Upscaling::ApplySharpening). FSR writes into a texture of its own for that; off, indoors and on the map it sharpens by itself as before.
 - Without the LOOK define all seven files compile to the same code as before. In a game's folder they are ISHDRLook, ISSAOCompositeLook,
   ISTemporalAALook, SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl beside the official ones, and only 39 of a player's 3,435 compiled
-  shaders are made anew, in cache files of their own ("-look3", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
+  shaders are made anew, in cache files of their own ("-look5", src/ShaderCache.cpp). Raise Look::kShaderRevision with every change of them.
 - The look or the wind switched in a running game throws shaders away, and until they are back the game draws with its own, whose buffers
   hold something else. ScreenSpaceGI takes the light it bounces off things from them and hands it from frame to frame: it keeps nothing until
   the compiler is done and 30 frames longer (ScreenSpaceGI::ForgetWhileCompiling).

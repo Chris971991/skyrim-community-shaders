@@ -313,8 +313,9 @@ namespace PostProcessingExtensions
 					static_cast<RE::RENDER_TARGET>(a3),
 					static_cast<RE::RENDER_TARGET>(a4)))
 				return;
-			globals::features::look.Bind();  // Dovakarn
+			globals::features::look.BeginPicture();  // Dovakarn
 			func(a1, a2, a3, a4, a5);
+			globals::features::look.EndPicture();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};

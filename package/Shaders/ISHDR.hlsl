@@ -179,6 +179,18 @@ PS_OUTPUT main(PS_INPUT input)
 		blendedColor += bloomMask * bloomColor;
 	}
 
+#		if defined(LOOK)
+	float flame = 0;
+	[branch] if (LookFire.x > 0 && !isHDR)
+	{
+		uint2 depthSize;
+		SharedData::DepthTexture.GetDimensions(depthSize.x, depthSize.y);
+		float4 fire = Look::Flame(inputColor, blendedColor, SharedData::DepthTexture.Load(int3(uv * depthSize, 0)).x);
+		blendedColor = fire.xyz;
+		flame = fire.w;
+	}
+#		endif
+
 	float blendedLuminance = Color::RGBToLuminance(blendedColor);
 	float3 tintedColor = Cinematic.w * lerp(lerp(blendedLuminance, blendedColor, Cinematic.x), blendedLuminance * Tint.xyz, Tint.w).xyz;
 	float3 contrastedColor = lerp(avgValue.x, tintedColor, Cinematic.z);
@@ -200,6 +212,7 @@ PS_OUTPUT main(PS_INPUT input)
 	{
 		outputColor = Look::Night(outputColor);
 	}
+	outputColor = Look::FlameTop(outputColor, flame);
 #		endif
 
 #		if defined(FADE)
