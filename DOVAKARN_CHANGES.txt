@@ -473,3 +473,20 @@ it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged
   told by Windows, by Present's answer and by that wait; nothing happens while the card answers. INI [Card] Message=1, Marks=1.
   DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
 - tools/dovakarn-tests/settle.cpp and card-watch.cpp try both without the game (the second on Windows' software card, really taken away).
+
+Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
+faint reflections in the lens. Off until a file says so: [Look] SunRays and SunFlare (0 to 2, 1 as built) in CommunityShaders_DovakarnServer.ini,
+or in the player's own CommunityShaders_Dovakarn.ini, which wins. Read again while the game runs. At 0 nothing runs and the picture is the same.
+- src/Dovakarn/Sunlight.*: a few compute passes on a sixteenth of the picture's dots, just before the game's own tone; ISHDR.hlsl puts the
+  result on with one look (features/Look/Shaders/Sunlight/Sunlight.hlsli, its own define SUNLIGHT, before the look's grade; the compiled file has
+  "-sun1" in its name). src/Dovakarn/SunlightMath.h: how strong, by the sun's height, the hour and the weather, with no game code in it.
+- Beams: how open the way to the sun is, by depth and by Community Shaders' own cloud shadows, smeared away from the sun in three passes of eight
+  looks. Only what differs from the mean over 24 degrees to both sides counts, more as light and less as shade, so that an open sky lays no haze
+  over the picture. Strongest with the sun low, a third at noon, faint for a bright moon, none in rain, snow, fog and storm.
+- Glare: 48 looks at the sun's own disc say how much of it is seen; it goes out bit by bit behind twigs, hills and clouds. While it is on,
+  Skyrim's own glare picture is turned down to a quarter (a flat blob) and its lens flare is not drawn; the player's own setting for that is
+  put back within the same frame and never changes in a file.
+- Works where the look works, needs it on; not indoors, on the map, in the main menu or under water. Every player's game works it out
+  of the sky, hour and weather that all of them share.
+- tools/sunlight/sunlight-test.py: the real shaders on this PC with a planted fault for each check; --cost: what it costs the card.
+  sunlight-picture.py: pictures with and without it on the real land, trees and clouds, with no game.

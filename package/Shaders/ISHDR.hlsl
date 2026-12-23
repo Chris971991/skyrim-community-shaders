@@ -99,6 +99,9 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 luminance, bool isHDR = false)
 #	if defined(LOOK) && defined(BLEND)
 #		include "Look/Look.hlsli"
 #	endif
+#	if defined(SUNLIGHT) && defined(BLEND)
+#		include "Sunlight/Sunlight.hlsli"
+#	endif
 
 PS_OUTPUT main(PS_INPUT input)
 {
@@ -155,6 +158,11 @@ PS_OUTPUT main(PS_INPUT input)
 		isHDR = false;
 
 	float3 outputColor = 0.0;
+
+#		if defined(SUNLIGHT)
+	// Dovakarn: beams, glare and reflections of the sun, while the picture is still light and before the look's soft top
+	inputColor = Sunlight::Add(inputColor, input.TexCoord.xy, input.Position.xy);
+#		endif
 
 	if (avgValue.x != 0 && avgValue.y != 0)
 		inputColor *= avgValue.y / avgValue.x;
