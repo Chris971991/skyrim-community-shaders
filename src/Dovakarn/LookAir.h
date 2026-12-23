@@ -370,10 +370,19 @@ namespace DovakarnLook
 		return m.grade ? std::clamp(t.shade, 0.0f, 2.0f) * Smooth(0.88f, 1, m.hour.day) : 0;
 	}
 
-	/** @brief The least of the sky's light a place gets that sees nothing of it (Skylighting's own number): by day light finds its way in under every arch and roof. */
-	inline float LeastSkyLight(float asSet, float noonShade, float deepShade)
+	/**
+	 * @brief How much of the least daylight (LeastSkyLight) counts now: all of it from dawn to dusk, half at night. A roof lets in the same share of the
+	 * sky at any hour; the sky itself grows dark. (Until 24/12/2026 it went with NoonShade, and Riverwood was black under its trees at 7 and at 18.)
+	 */
+	inline float SkyShade(const Moment& m, const Tuning& t)
 	{
-		return Mix(asSet, std::max(asSet, 0.15f + 0.2f * std::clamp(deepShade, 0.0f, 2.0f)), std::min(noonShade, 1.0f));
+		return m.grade ? std::clamp(t.shade, 0.0f, 1.0f) * (1 - 0.5f * m.hour.night) : 0;
+	}
+
+	/** @brief The least of the sky's light a place gets that sees nothing of it (Skylighting's own number): light finds its way in under every arch and roof. */
+	inline float LeastSkyLight(float asSet, float skyShade, float deepShade)
+	{
+		return Mix(asSet, std::max(asSet, 0.15f + 0.2f * std::clamp(deepShade, 0.0f, 2.0f)), skyShade);
 	}
 
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */

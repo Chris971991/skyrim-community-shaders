@@ -220,7 +220,7 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 			((int)cellID.y - probeArrayDims[1] / 2) % probeArrayDims[1],
 			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
 		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
-		.MinDiffuseVisibility = globals::features::look.LeastSkyLight(settings.MinDiffuseVisibility),  // Dovakarn: by day no arch is black
+		.MinDiffuseVisibility = globals::features::look.LeastSkyLight(settings.MinDiffuseVisibility),  // Dovakarn: no arch or wood is black
 		.MinSpecularVisibility = settings.MinSpecularVisibility
 	};
 }

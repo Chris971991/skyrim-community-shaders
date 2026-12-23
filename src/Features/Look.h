@@ -11,7 +11,7 @@
 //   NightSky    how strong the night sky's own light is, 1 as the game has it: what the moon does not reach is dim, not black (0.5 to 4)
 //   Shade       shade at noon near by is dim, never black: what sees no sky gets more of the sky's light than Skylighting left it (DeepShade), and what
 //               the game's curve pushes to nothing gets up to twice its light back; nothing brighter than a fifth of white, nothing far, nothing with a low sun
-//   DeepShade   the least of the sky's light by day in a place that sees none of it, in the same hours as Shade: 0.15 with 0, 0.35 with 1, 0.55 with 2
+//   DeepShade   the least of the sky's light in a place that sees none of it, from dawn to dusk and half as much at night: 0.15 with 0, 0.35 with 1, 0.55 with 2
 //               (the back of an open stable, a gateway, the floor of a dense wood). Skylighting's own number, so nothing without it, and nothing indoors
 //   FogLight    under a white fog the sky's light is as strong as the fog is bright (up to three times), as it comes from everywhere, and has the fog's
 //               colour, not a blue sky's; storms and dark fogs stay
@@ -35,7 +35,8 @@
 //   DayFire     lamps and fires out of doors give way to daylight: a glow close round the flames in the sun, all of their light in a dark arch, at night
 //               and indoors. Three numbers with it (Dovakarn/DayFire.h): DayFireGlow, DayFireReach and DayFireShade
 //   FarWater    water past 8,192 units is what it is near by: a mirror along its surface, dark from above. The game's shader makes a full mirror of all
-//               of it (a flag in the frame's numbers, FrameParams.w, that Skyrim leaves at 0), so from a hill every lake and river was a flat pale patch
+//               of it (a flag in the frame's numbers, FrameParams.w, that Skyrim leaves at 0), so from a hill every lake and river was a flat pale patch.
+//               Not on the world map, whose water keeps the mirror's blue
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
 // It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
@@ -93,8 +94,8 @@ struct Look : Feature
 	/** @brief What the frame's numbers say of far water: 1 as near water, 0 a mirror of the sky as the game has it. */
 	float FarWater() const { return loaded && switches.enabled ? switches.tuning.farWater : 0; }
 
-	/** @brief The least of the sky's light a place gets, for the shaders of Skylighting; what they were set to but by day. */
-	float LeastSkyLight(float a_asSet) const { return loaded ? DovakarnLook::LeastSkyLight(a_asSet, now.mist[3], switches.tuning.deepShade) : a_asSet; }
+	/** @brief The least of the sky's light a place gets, for the shaders of Skylighting; what they were set to indoors, and with the look off. */
+	float LeastSkyLight(float a_asSet) const { return loaded ? DovakarnLook::LeastSkyLight(a_asSet, DovakarnLook::SkyShade(moment, switches.tuning), switches.tuning.deepShade) : a_asSet; }
 
 	/** @brief True for the shaders that hold code of the look, which get cache files of their own: pixel shaders, and both halves of the grass. */
 	bool ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const;

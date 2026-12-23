@@ -261,8 +261,9 @@ namespace globals
 		using namespace game;
 		auto frameBuffer = (FrameBuffer*)mappedFrameBuffer->pData;
 		frameBufferCached.data = *frameBuffer;
-		// Dovakarn: how water past 8,192 units is drawn (Features/Look.h, FarWater). Water.hlsl alone reads this number
-		if (const float farWater = globals::features::look.FarWater(); farWater > frameBufferCached.data.FrameParams.w)
+		// Dovakarn: how water past 8,192 units is drawn (Features/Look.h, FarWater). Water.hlsl alone reads this number. Never on the world map:
+		// seen straight from above its rivers and seas would be black, there the mirror is what makes them blue
+		if (const float farWater = globals::state->isMapMenuOpen ? 0 : globals::features::look.FarWater(); farWater > frameBufferCached.data.FrameParams.w)
 			frameBuffer->FrameParams.w = frameBufferCached.data.FrameParams.w = farWater;
 		mappedFrameBuffer = nullptr;
 	}

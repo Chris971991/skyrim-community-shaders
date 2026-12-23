@@ -873,10 +873,22 @@ static std::string ShadeWrong(const Fault& fault = {}, bool talk = false)
 		return Text("16 of 255 comes out as %.0f: still black", dark);
 	if (more > 13)
 		return Text("up to %.0f steps lighter: a grey veil", more);
-	// The least light of the sky: by day only, and never less than what somebody set
+	// The least light of the sky: never less than what somebody set
 	const auto least = [](float asSet, float noon, float deep, float want) { return std::abs(LeastSkyLight(asSet, noon, deep) - want) < 1e-6f; };
-	if (!least(0.04f, 0, 1, 0.04f) || !least(0.04f, 1, 0, 0.15f) || !least(0.04f, 1, 1, 0.35f) || !least(0.1f, 2, 2, 0.55f) || !least(0.6f, 1, 1, 0.6f) || !least(0.04f, 0.5f, 1, 0.195f))
+	if (!least(0.04f, 0, 1, 0.04f) || !least(0.04f, 1, 0, 0.15f) || !least(0.04f, 1, 1, 0.35f) || !least(0.1f, 1, 2, 0.55f) || !least(0.6f, 1, 1, 0.6f) || !least(0.04f, 0.5f, 1, 0.195f))
 		return "the least light of the sky is not what it should be";
+	// ... all of it from dawn to dusk, half of it at night, no step on the way; none indoors, on the map or with Shade=0
+	Moment hour = noon;
+	float before = -1;
+	for (int minute = 0; minute <= 24 * 60; ++minute) {
+		hour.hour = HourOf(minute / 60.0f, 5, 9, 17, 21);
+		const float counts = SkyShade(hour, {});
+		if (counts < 0.5f - 1e-6f || counts > 1 || (before >= 0 && std::abs(counts - before) > 0.01f) || (minute >= 7 * 60 && minute <= 19 * 60 && counts < 1 - 1e-6f))
+			return Text("the least light of the sky counts for %.0f in a hundred at %.1f o'clock", counts * 100.0, minute / 60.0);
+		before = counts;
+	}
+	if (SkyShade({}, {}) != 0 || SkyShade(noon, without) != 0)
+		return "the least light of the sky counts where it should not";
 	return "";
 }
 
