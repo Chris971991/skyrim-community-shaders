@@ -13,14 +13,14 @@
 //               game's own fog, to the bit. Never thinner than the weather's own
 //   SunGlow     the light of a low sun in that haze
 //   FarLeaves   the sun's light that comes through a leaf, for trees too far away to have it from the game
-//   FarSharpen  native anti-aliasing sharpens what is far less than what is near
+//   FarSharpen  what is far gets less sharpening than what is near, in native anti-aliasing, FSR and DLSS alike
 //   FarSnow     a softer edge of the snow on far rock
 //   Grass       shade at the foot of the grass, no paper-white tips
 //   Sky         the sky's own dither one step high again, not ten: that was a checkerboard on a still picture
 //   Mist        the mist round far mountains keeps its own light: it had the haze of a level look and went blue
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
-// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
+// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
 // SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
 // player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
@@ -70,6 +70,22 @@ struct Look : Feature
 	/** @brief True for the pixel shaders that hold code of the look, which get cache files of their own. */
 	bool ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const;
 
+	/** @brief Compiles the one pass of its own, which takes the place of the upscaler's sharpening. */
+	virtual void SetupResources() override { CompileSharpen(); }
+	virtual void ClearShaderCache() override;
+
+	/** @brief True while what is far gets less of an upscaler's sharpening: FSR and DLSS then leave that last step to Sharpen(). */
+	bool EasesSharpening() const;
+
+	/**
+	 * @brief The upscaler's sharpening (AMD's RCAS), as strong as it was on what is near, a third of that from 12,000 units on.
+	 * @param a_picture The upscaled picture.
+	 * @param a_out Where the sharpened one goes.
+	 * @param a_strength Of the sharpening near by, as RCAS counts it (0 to 1).
+	 * @param a_exposure What the picture is multiplied by for the sharpening's own limits.
+	 */
+	void Sharpen(ID3D11ShaderResourceView* a_picture, ID3D11UnorderedAccessView* a_out, float a_strength, float a_exposure);
+
 	/** @brief The numbers to the shaders; again before the picture is finished, as others use the slots too. */
 	void Bind();
 
@@ -86,6 +102,12 @@ private:
 	/** @brief Out of doors where this is meant to be seen: Skyrim, Solstheim and the Forgotten Vale under their own sky. */
 	bool Outside(const RE::Sky* a_sky);
 	void PutBack(RE::Sky* a_sky);
+	void CompileSharpen();
+
+	struct SharpenNumbers
+	{
+		float strength = 0, exposure = 1, unused[2]{};
+	};
 
 	bool available = false;  // its files are installed
 	uint32_t seenRereads = 0;
@@ -97,6 +119,8 @@ private:
 	DovakarnLook::GpuLook now;    // as the sky was last worked out
 	DovakarnLook::GpuLook shown;  // in the buffer
 	std::unique_ptr<ConstantBuffer> buffer;
+	winrt::com_ptr<ID3D11ComputeShader> sharpen;
+	std::unique_ptr<ConstantBuffer> sharpenNumbers;
 
 	// The fog we left in the sky, and the game's own that stood there
 	bool written = false;

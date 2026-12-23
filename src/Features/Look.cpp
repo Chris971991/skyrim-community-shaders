@@ -20,7 +20,7 @@ namespace
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
 		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl",
-		L"Data/Shaders/EffectLook.hlsl" };
+		L"Data/Shaders/EffectLook.hlsl", L"Data/Shaders/Look/SharpenCS.hlsl" };
 
 	// The types with a shader in ChangesShader
 	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
@@ -124,6 +124,19 @@ void Look::PostPostLoad()
 	loaded = available && switches.enabled;
 }
 
+void Look::CompileSharpen()
+{
+	sharpen.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\Look\\SharpenCS.hlsl", {}, "cs_5_0")));
+	if (!sharpenNumbers)
+		sharpenNumbers = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SharpenNumbers>(), "Look::SharpenNumbers");
+}
+
+void Look::ClearShaderCache()
+{
+	if (loaded)
+		CompileSharpen();
+}
+
 void Look::PollSwitches()
 {
 	if (seenRereads == DovakarnShadows::rereads)
@@ -137,7 +150,9 @@ void Look::PollSwitches()
 		return;
 
 	loaded = switches.enabled;
-	if (!loaded) {
+	if (loaded) {
+		CompileSharpen();
+	} else {
 		PutBack(globals::game::sky);
 		ID3D11Buffer* none = nullptr;
 		globals::d3d::context->PSSetConstantBuffers(kSlot, 1, &none);
@@ -325,6 +340,44 @@ void Look::Reset()
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};
 	}
+}
+
+bool Look::EasesSharpening() const
+{
+	return loaded && sharpen && buffer && shown.sharpen[3] > 0;
+}
+
+void Look::Sharpen(ID3D11ShaderResourceView* a_picture, ID3D11UnorderedAccessView* a_out, float a_strength, float a_exposure)
+{
+	auto* context = globals::d3d::context;
+	const auto& depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
+	globals::profiler->BeginPass("Look::Sharpen");
+	globals::state->BeginPerfEvent("Look Sharpen");
+
+	sharpenNumbers->Update(SharpenNumbers{ a_strength, a_exposure });
+	ID3D11Buffer* numbers = sharpenNumbers->CB();
+	ID3D11Buffer* look = buffer->CB();
+	context->CSSetConstantBuffers(0, 1, &numbers);
+	context->CSSetConstantBuffers(kSlot, 1, &look);
+	ID3D11ShaderResourceView* views[]{ a_picture, depth.depthSRV };
+	context->CSSetShaderResources(0, ARRAYSIZE(views), views);
+	context->CSSetUnorderedAccessViews(0, 1, &a_out, nullptr);
+	context->CSSetShader(sharpen.get(), nullptr, 0);
+
+	const auto& screen = *globals::game::graphicsState;
+	context->Dispatch((screen.screenWidth + 7) / 8, (screen.screenHeight + 7) / 8, 1);
+
+	ID3D11Buffer* noBuffer = nullptr;
+	ID3D11ShaderResourceView* noViews[ARRAYSIZE(views)]{};
+	ID3D11UnorderedAccessView* noOut = nullptr;
+	context->CSSetConstantBuffers(0, 1, &noBuffer);
+	context->CSSetConstantBuffers(kSlot, 1, &noBuffer);
+	context->CSSetShaderResources(0, ARRAYSIZE(noViews), noViews);
+	context->CSSetUnorderedAccessViews(0, 1, &noOut, nullptr);
+	context->CSSetShader(nullptr, nullptr, 0);
+
+	globals::state->EndPerfEvent();
+	globals::profiler->EndPass();
 }
 
 void Look::Bind()
