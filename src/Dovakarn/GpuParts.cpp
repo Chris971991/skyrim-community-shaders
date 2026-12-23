@@ -2,6 +2,7 @@
 
 #include "Dovakarn/FarOnce.h"
 #include "Dovakarn/GpuTimeline.h"
+#include "Dovakarn/KeepBusy.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
 #include "State.h"
@@ -18,7 +19,8 @@ namespace DovakarnShadows::Gpu
 		constexpr uint32_t kGroups = static_cast<uint32_t>(Groups::Group::Count);
 		constexpr uint32_t kFixed = kGroups * kKinds;  // part = group * kKinds + kind; from here on the named ones
 		constexpr uint32_t kMostNames = 192;
-		constexpr uint32_t kParts = kFixed + kMostNames;
+		constexpr uint32_t kLoad = kFixed + kMostNames;  // CardFull's own work, never in a sum
+		constexpr uint32_t kParts = kLoad + 1;
 		constexpr double kHeldMs = 1.0;  // the main thread stood this long in Present: the card was the slower of the two
 		constexpr uint32_t kDepth = 8;
 
@@ -38,6 +40,9 @@ namespace DovakarnShadows::Gpu
 		DWORD owner = 0;
 		bool hooked = false;
 		bool counting = false;  // [Perf] CardCounts=1: triangles and shaded dots too
+		bool keepBusy = false;  // [Perf] CardFull=1: work of its own, so that the card never waits (KeepBusy.h)
+		KeepBusy busy;
+		uint32_t loadGroups = 0;  // the frame going on
 		uint32_t seenRereads = UINT32_MAX;
 		uint64_t epoch = 1;
 
@@ -62,7 +67,7 @@ namespace DovakarnShadows::Gpu
 			double ms[kParts]{};
 			uint64_t triangles[kParts]{};
 			uint64_t dots[kParts]{};
-			double total = 0;
+			double total = 0, load = 0;
 			uint64_t frames = 0, marks = 0, left = 0;
 		};
 		Sums sums[2];  // [1]: the frames the card held up
@@ -209,6 +214,7 @@ namespace DovakarnShadows::Gpu
 
 	void Part(Groups::Group a_group)
 	{
+		passKind = Kind::Other;  // what the last part drew says nothing about this one (the light shafts' volume read as "people and creatures")
 		if (!depth)
 			Go(Fixed(a_group, Kind::None));
 	}
@@ -234,8 +240,10 @@ namespace DovakarnShadows::Gpu
 
 	void FrameEnd(double a_waitedMs)
 	{
+		if (keepBusy)
+			busy.size.Waited(a_waitedMs);
 		if (timeline.Recording()) {
-			timeline.End(a_waitedMs >= kHeldMs ? 1u : 0u);
+			timeline.End((a_waitedMs >= kHeldMs ? 1u : 0u) | loadGroups << 1);
 			for (uint32_t i = 0; i < kParts; ++i)
 				blockDraws[i] += draws[i];
 			++blockFrames;
@@ -251,6 +259,12 @@ namespace DovakarnShadows::Gpu
 			for (const auto& span : frame.spans) {
 				if (span.part >= kParts)
 					continue;
+				if (span.part == kLoad) {
+					busy.size.Took(frame.extra >> 1, span.ms);
+					s.load += span.ms;
+					s.total -= span.ms;
+					continue;
+				}
 				s.ms[span.part] += span.ms;
 				s.triangles[span.part] += span.triangles;
 				s.dots[span.part] += span.dots;
@@ -276,12 +290,19 @@ namespace DovakarnShadows::Gpu
 		if (seenRereads != rereads) {
 			seenRereads = rereads;
 			counting = Reader::Whole(kIniPath, "CardCounts", 0) != 0;
+			keepBusy = Reader::Whole(kIniPath, "CardFull", 0) != 0;
+			busy.size.Reset();
 		}
+		loadGroups = 0;
 		if (globals::state->isLoadingMenuOpen)
 			return;
 		going = Fixed(Groups::current, Kind::None);
-		if (!timeline.Begin(going, epoch, counting))
+		if (!timeline.Begin(keepBusy ? kLoad : going, epoch, counting))
 			++leftOut;
+		if (keepBusy) {
+			loadGroups = busy.Load(globals::d3d::device, globals::d3d::context);
+			timeline.Mark(going);
+		}
 	}
 
 	void Forget()
@@ -316,7 +337,7 @@ namespace DovakarnShadows::Gpu
 
 		double kinds[kKinds]{}, passes = 0, screen = 0;
 		std::vector<uint32_t> order;
-		for (uint32_t i = 0; i < kParts; ++i) {
+		for (uint32_t i = 0; i < kLoad; ++i) {
 			if (s.ms[i] / f < 0.005 && !blockDraws[i])
 				continue;
 			order.push_back(i);
@@ -338,8 +359,9 @@ namespace DovakarnShadows::Gpu
 			if (kinds[k] >= 0.005)
 				together += fmt::format("{} {:.2f}, ", kKindNames[k], kinds[k]);
 		logger::info("[Dovakarn card] the card's own time over {} frames{}, at {}: {:.2f} ms a frame; in {} of {} frames the main thread waited in Present, for the card or a frame cap{}; "
-					 "together: {}Community Shaders' passes {:.2f}, full-screen steps {:.2f}, set-up and copies {:.2f}; {:.0f} marks a frame{}{}{}{}",
-			s.frames, a_what, a_where, s.total / f, held, all, full ? " (only those are counted)" : ": THE CARD ALSO WAITED, and its waits lie in these numbers", together, passes, screen, kinds[0],
-			s.marks / f, s.left ? fmt::format(", {} found no room", s.left) : "", unclear ? fmt::format(", {} frames unclear", unclear) : "", leftOut ? fmt::format(", {} frames left out", leftOut) : "", rows);
+					 "together: {}Community Shaders' passes {:.2f}, full-screen steps {:.2f}, set-up and copies {:.2f}; {:.0f} marks a frame{}{}{}{}{}",
+			s.frames, a_what, a_where, s.total / f, held, all, full ? " (only those are counted)" : ": THE CARD ALSO WAITED, and its waits lie in these numbers ([Perf] CardFull=1 takes them out)", together, passes, screen, kinds[0],
+			s.marks / f, s.left ? fmt::format(", {} found no room", s.left) : "", unclear ? fmt::format(", {} frames unclear", unclear) : "", leftOut ? fmt::format(", {} frames left out", leftOut) : "",
+			s.load > 0 ? fmt::format(", kept busy on purpose with {:.2f} ms a frame that is left out here (CardFull=1: no reading of frames a second)", s.load / f) : "", rows);
 	}
 }

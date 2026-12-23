@@ -5,6 +5,7 @@
 #include <pystring/pystring.h>
 
 #include "Deferred.h"
+#include "Dovakarn/CardCuts.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "DovakarnPerf.h"
 #include "DovakarnFrameGen.h"
@@ -259,6 +260,8 @@ void State::Reset()
 	DovakarnFarShade::Tick();
 	DovakarnGrassJoin::Tick();
 	DovakarnSunlight::Tick();
+	if (DovakarnCardCuts::Tick())
+		logger::info("[Dovakarn] IblOnlyWhenOn={}", DovakarnCardCuts::on.iblOnlyWhenOn);
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while

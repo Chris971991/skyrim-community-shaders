@@ -1,6 +1,7 @@
 #include "IBL.h"
 
 #include "Deferred.h"
+#include "Dovakarn/CardCuts.h"
 #include "DynamicCubemaps.h"
 #include "Shadercache.h"
 #include "State.h"
@@ -282,6 +283,10 @@ void IBL::ReflectionsPrepass()
 void IBL::Prepass()
 {
 	if (IsDisabledForCurrentScene())
+		return;
+
+	// Dovakarn: with the feature off (its shaders stay compiled in, every use of them asks EnableIBL) nobody reads what is gathered here
+	if (const auto& effects = globals::features::effects11; !DovakarnCardCuts::IblNeeded(settings.EnableIBL != 0, effects.loaded && effects.enableEffect))
 		return;
 
 	auto context = globals::d3d::context;

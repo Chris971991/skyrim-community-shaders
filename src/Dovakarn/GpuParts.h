@@ -4,6 +4,9 @@
 // the card, for the same parts of the frame, split by what is drawn (grass, far land, far objects, trees, people ...), with Community
 // Shaders' own passes and the full-screen steps by their names. One time stamp is put into the card's work at every change of part, so
 // the parts lie end to end and add up to the whole frame.
+// Where the main thread is slower than the card, the card waits for its work in the middle of the frame, and that wait lies in whatever part
+// is open just then (0.01 ms of work read 2.04 ms so). [Perf] CardFull=1 gives the card work of its own at the start of each frame, just enough
+// that it never waits, and leaves it out of the numbers (KeepBusy.h): every part then reads what it costs, and the game runs slower.
 // Only while [Perf] ShadowStats=1 (a test aid, never served): without it there is no query, no hook, and one branch in each scope below.
 // The thread that renders only.
 
