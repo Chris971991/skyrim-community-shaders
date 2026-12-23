@@ -3,6 +3,7 @@
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowStats.h"
+#include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/SunGather.h"
 #include "DovakarnShadows.h"
 
@@ -788,6 +789,7 @@ namespace DovakarnShadows::Schedule
 			statFrames, statFarKept, statFarTurned, statFarEarly / f, statFarSmall / f, statLocalDrawn, statLocalKept, statRedraw[0], statRedraw[1], statRedraw[2], statRedraw[3], statRedraw[5], statRedraw[4],
 			statSkyDrawn, statSkyKept);
 		SunGather::LogStats();
+		Leaves::LogStats();
 		ResetStats();
 	}
 

@@ -299,6 +299,19 @@ SunGather.cpp; the part that needs no game in src/Dovakarn/ShadowGather.h), seve
 - tools/dovakarn-tests/shadow-gather.py: a made up scene that moves, opens, fades, comes and goes, beside Skyrim's own walk written down, 200 frames
   a round: nothing missing, nothing drawn that Skyrim would not; with planted faults. --cost on the program: what the look costs offline.
 
+Leaves into the shadow maps with one look at their picture (2026-12-23, branch dovakarn/sunshade; AE 1.6.1170 only). A tree's shadow
+is all dots: each leaf card asks its picture where its holes are, up to 14 times for each dot that ends up dark, and Skyrim asks with
+eight samples side by side at the sharpness meant for the screen. A shadow map wants neither.
+- [Perf] LeafShadows=1: leaves and plants (TREE_ANIM with holes) going into a shadow map read their picture once, at a fixed sharpness
+  (two steps finer than the picture's own choice; what the shader adds for the upscaler is taken off first). Only the sampler
+  changes, for those draws alone; no shader is touched and none is compiled again. Read from the player's own file, else from the
+  server's unless "Faster rendering" is off (PrefetchNextPass=0). With ShadowStats=1 the log says how many draws had it.
+- src/Dovakarn/LeafShadows.cpp; which draws, and when the engine's own sampler comes back, in src/Dovakarn/LeafShadows.h, which needs
+  no game: tools/dovakarn-tests/leaf-shadows.py, with planted faults.
+- tools/leafshade: a place's real trees drawn into a shadow map on the card without the game, each way of asking timed and its light
+  held against one worked out from 36 pictures finer than a dot. Woods at 7100,-52000: 2.01 ms as Skyrim asks, 1.17 ms with one look, and
+  no further from the truth. Skipping more (one step finer) fills small holes and was not taken.
+
 Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
 launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
 picture, on purpose, when it is on.

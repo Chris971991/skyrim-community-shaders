@@ -6,6 +6,7 @@
 
 #include "Deferred.h"
 #include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/LeafShadows.h"
 #include "DovakarnPerf.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
@@ -1161,6 +1162,7 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 
 		data.HDRData = globals::features::hdrDisplay.GetSharedDataHDR();
 
+		DovakarnShadows::Leaves::shaderAdds = data.MipBias;  // Dovakarn: [Perf] LeafShadows takes it off again
 		sharedDataCB->Update(data);
 	}
 

@@ -7,6 +7,7 @@
 #include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/CardWatch.h"
 #include "Dovakarn/CardWatchGame.h"
+#include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/Sunlight.h"
 #include "Globals.h"
@@ -429,7 +430,13 @@ HRESULT WINAPI hk_D3D11CreateDeviceAndSwapChain(
 
 void Hooks::BSGraphics_SetDirtyStates::thunk(bool isCompute)
 {
+	// Dovakarn: leaves in shadow maps are looked up with one sample ([Perf] LeafShadows)
+	const bool leaves = DovakarnShadows::Leaves::on || DovakarnShadows::Leaves::busy;
+	if (leaves)
+		DovakarnShadows::Leaves::Before(isCompute);
 	func(isCompute);
+	if (leaves)
+		DovakarnShadows::Leaves::After();
 	globals::state->Draw();
 }
 

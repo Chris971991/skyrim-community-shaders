@@ -43,10 +43,12 @@
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 //   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
 //                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
-// Not one of the set, and off without it too: SunGatherFirst, in the player's own file, else in the server's unless the player has
+// Not of the set, and off without it too: SunGatherFirst and LeafShadows, in the player's own file, else in the server's unless the player has
 // "Faster rendering" off (PrefetchNextPass=0):
 //   SunGatherFirst=0       ; 1: what lies outside a sun cascade is taken out of its list before the engine walks it object by object;
 //                          ; the same casters, the same picture (Dovakarn/SunGather.cpp)
+//   LeafShadows=0          ; read the same way. 1: when a tree or plant is drawn into a shadow map, each dot takes one sample of the leaf's
+//                          ; picture instead of up to sixteen (Dovakarn/LeafShadows.h)
 // A missing file or key means the default shown. Both files are re-read when either changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
@@ -75,6 +77,7 @@ namespace DovakarnShadows
 		bool farCascadeTurnWait = false;
 		float farCascadeMinTexels = 0.0f;
 		bool sunGatherFirst = false;
+		bool leafShadows = false;
 		int localShadowEvery = 1;
 		int localShadowStillEvery = 1;
 		float localShadowMaxMove = 8.0f;
@@ -168,6 +171,7 @@ namespace DovakarnShadows
 		s.localShadowMaxMove = r.Number("LocalShadowMaxMove", 8.0f, 0.0f, 256.0f);
 		s.skylightingEvery = r.Count("SkylightingEvery", 4, 8);
 		s.sunGatherFirst = Reader::Fast("SunGatherFirst", 0) != 0;
+		s.leafShadows = Reader::Fast("LeafShadows", 0) != 0;
 		settings = s;
 	}
 
