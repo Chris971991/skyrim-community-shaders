@@ -13,6 +13,8 @@
 //   - The engine gives every shape of a far block an alpha test (AE 0x1404fdcf0). With a depth pass it is that one that cuts the holes, and the
 //     lit pass goes without. Chosen shapes get the lit shader that cuts them, with the same threshold: the engine sets that by the alpha
 //     property, whatever the shader (AE 107630). Those shaders are Skyrim's own, already in everybody's shader cache.
+//   - What is drawn that way stands in one plain list (group 0 of the accumulator, drawn at AE 106583 + 0x1B7) in the order of the scene's tree.
+//     [Perf] FarOnceNearFirst=1 puts the near ones first, so the card throws away what lies behind them before it is lit.
 //   - Right after those, before the sky (AE 106583 + 0x237), what was added to the scene's depth goes into the copies made after the depth
 //     pass, which everything later reads (the composite takes depth 1.0 for sky): Skyrim's own copy, or Terrain Blending's two pictures and its
 //     copy of the scene. Just setting bLodZPrepass=0 leaves that out, and the far land loses its sky light.
@@ -32,18 +34,22 @@
 #include <algorithm>
 #include <atomic>
 #include <d3dcompiler.h>
+#include <vector>
 
 namespace DovakarnFarOnce
 {
 	namespace
 	{
 		constexpr uint32_t kMainDepth = 0xC;  // the render mode of the scene's own depth pass
+		constexpr std::ptrdiff_t kFarCall = 0x1B7;
 		constexpr std::ptrdiff_t kSkyCall = 0x237;
 		constexpr std::ptrdiff_t kHadDepthPass = 0x5C;  // BSShaderAccumulator: the engine's own note, read by the lit scene
 
 		Mode wanted = Mode::Off;
 		Mode mode = Mode::Off;  // for the whole frame going on: both hooks have to go by the same
 		bool plant = false;
+		bool nearFirst = false;
+		std::vector<Place> places;  // (the thread that renders)
 		bool wantedLook = false;
 		bool look = false;  // FarTreesLook, for the whole frame too
 		bool installed = false;
@@ -70,6 +76,10 @@ namespace DovakarnFarOnce
 				asked = std::atoi(value);
 			const Mode now = asked > 0 && asked < static_cast<int>(Mode::Count) ? static_cast<Mode>(asked) : Mode::Off;
 			const bool nowPlant = Reader::Whole(DovakarnShadows::kIniPath, "FarOncePlant", 0) != 0;
+			const bool nowNear = Reader::Whole(DovakarnShadows::kIniPath, "FarOnceNearFirst", Reader::Whole(DovakarnShadows::kServerIniPath, "FarOnceNearFirst", 1)) != 0;
+			if (nowNear != nearFirst || seenRereads == UINT32_MAX)
+				logger::info("[Dovakarn far once] FarOnceNearFirst={}: what is drawn once is drawn {}", nowNear ? 1 : 0, nowNear ? "near ones first" : "in the scene's own order");
+			nearFirst = nowNear;
 			// No matter of speed, so it does not go by "Faster rendering": the player's own file, the server's, else on
 			const bool nowLook = Reader::Whole(DovakarnShadows::kIniPath, "FarTreesLook", Reader::Whole(DovakarnShadows::kServerIniPath, "FarTreesLook", 1)) != 0;
 			if (nowLook != wantedLook || seenRereads == UINT32_MAX)
@@ -197,6 +207,22 @@ namespace DovakarnFarOnce
 					view->Release();
 		}
 
+		// What is drawn once comes now
+		struct LitScene_FarWorld
+		{
+			static void thunk(RE::BSBatchRenderer::GeometryGroup* a_group, uint32_t a_flags)
+			{
+				if (mode != Mode::Off && nearFirst) {
+					const auto eye = Util::GetEyePosition();
+					NearFirst(a_group->passList.head, a_group->passList.tail, places, [&](const RE::BSRenderPass& a_pass) {
+						return a_pass.geometry ? a_pass.geometry->worldBound.center.GetDistance(eye) - a_pass.geometry->worldBound.radius : 0.0f;
+					});
+				}
+				func(a_group, a_flags);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// The far world is in the scene now, the sky comes next
 		struct LitScene_Sky
 		{
@@ -260,13 +286,14 @@ namespace DovakarnFarOnce
 
 	void Install()
 	{
-		const auto sky = REL::ID(106583).address() + kSkyCall;
-		if (*reinterpret_cast<const uint8_t*>(sky) != 0xE8) {
+		const auto sky = REL::ID(106583).address() + kSkyCall, far = REL::ID(106583).address() + kFarCall;
+		if (*reinterpret_cast<const uint8_t*>(sky) != 0xE8 || *reinterpret_cast<const uint8_t*>(far) != 0xE8) {
 			logger::warn("[Dovakarn far once] stays off: the lit scene is not the one it was made for");
 			return;
 		}
 		stl::write_vfunc<0x2B, BSLightingShaderProperty_GetDepthPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 		stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
+		stl::write_thunk_call<LitScene_FarWorld>(far);
 		stl::write_thunk_call<LitScene_Sky>(sky);
 		installed = true;
 		Read();

@@ -443,11 +443,13 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 - The map, the main menu, loading screens and the picture water reflects keep Skyrim's own way. If the game's code is not the one expected at
   that place, nothing is hooked.
 - DovakarnFarOnce::AddedDepth() is for other features that draw something in the lit scene only: call it in that frame.
+- [Perf] FarOnceNearFirst (1, read again while the game runs): what is drawn once is put in order, near ones first, in rings of a quarter farther
+  each and by shader within a ring, so the card throws away what lies behind them before it is lit (AE 106583 + 0x1B7, one plain list).
 - [Perf] FarTreesLook (1, read again while the game runs): the look's light through far leaves and its shade on flat far grass are in the lit
   shader that cuts the holes, which Skyrim asks for only while a far tree fades in. Whole ones get it now too, also while they are drawn twice.
 - FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
-  shader on Windows' software card, and plants 22 faults that it has to find.
+  shader on Windows' software card, and plants 27 faults that it has to find.
 
 DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
 it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.

@@ -6,6 +6,7 @@
 
 #include "Dovakarn/FarOnce.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <d3d11.h>
@@ -236,6 +237,46 @@ namespace
 		Check(looked > 0, "far trees get the look's shader at all");
 	}
 
+	// ---- near ones first ----
+
+	void Order()
+	{
+		struct Fake
+		{
+			Fake* passGroupNext = nullptr;
+			uint32_t passEnum = 0;
+			float nearest = 0;
+		};
+		std::vector<Place> places;
+		uint32_t seed = 12345, moved = 0;
+		const auto next = [&] { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+		for (uint32_t round = 0; round < 2000; ++round) {
+			std::vector<Fake> all(round < 4 ? round : next() % 400);
+			for (auto& f : all) {
+				f.passEnum = kLitBase + next() % 3;
+				f.nearest = static_cast<float>(next() % 9 ? next() % 400000 : 0) - (next() % 5 ? 0.0f : 3000.0f);  // (inside one: less than nothing)
+			}
+			for (size_t i = 0; i + 1 < all.size(); ++i)
+				all[i].passGroupNext = &all[i + 1];
+			Fake *first = all.empty() ? nullptr : &all.front(), *last = all.empty() ? nullptr : &all.back(), *const before = first;
+			NearFirst(first, last, places, [](const Fake& f) { return f.nearest; });
+			moved += first != before;
+			std::vector<bool> met(all.size());
+			size_t n = 0;
+			const Fake* end = nullptr;
+			for (const Fake* f = first; f && n <= all.size(); end = f, f = f->passGroupNext, ++n) {
+				met[f - all.data()] = true;
+				if (!end)
+					continue;
+				Check(f->nearest * 1.2501f >= end->nearest || end->nearest <= 1280.0f, "none comes after one that is a quarter farther: " + std::to_string(end->nearest) + " before " + std::to_string(f->nearest));
+				Check(Ring(f->nearest) != Ring(end->nearest) || f->passEnum > end->passEnum || (f->passEnum == end->passEnum && f > end), "in a ring the same shader together, else the engine's order");
+			}
+			Check(n == all.size() && std::count(met.begin(), met.end(), true) == static_cast<std::ptrdiff_t>(all.size()), "every pass is still there, once: " + std::to_string(n) + " of " + std::to_string(all.size()));
+			Check(end == last, "the list's end is its last one");
+		}
+		Check(moved > 1000, "something is put in order at all");
+	}
+
 	// ---- the depth pictures, on WARP ----
 
 	void Fill()
@@ -330,6 +371,7 @@ namespace
 int main()
 {
 	Rules();
+	Order();
 	Fill();
 	std::printf("%d checked, %d failed\n", checked, failed);
 	return failed ? 1 : 0;

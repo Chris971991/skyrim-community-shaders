@@ -3,7 +3,10 @@
 // Dovakarn (GPL-3.0, 2026-12-23): the far world drawn once instead of twice. The rules only, nothing of the game in them
 // (tools/dovakarn-tests/far-once.cpp tries them without it). What it is for and how it goes in: FarOnce.cpp.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace RE
 {
@@ -110,6 +113,35 @@ namespace DovakarnFarOnce
 	inline bool LookStale(bool a_look, Mode a_mode, const Shape& a_shape, uint32_t a_number)
 	{
 		return !a_look && a_number == kLitBase + (kPlainLit | kCutsHoles) && ForLook(a_mode, a_shape);
+	}
+
+	// Near ones first: what is drawn once has no depth pass before it, so a far tree behind a hill would be lit for nothing when it comes first.
+	// The engine's list goes by the scene's tree. Rings of a quarter farther each; within a ring the same shader together, as few changes as can be.
+	inline uint32_t Ring(float a_nearest)
+	{
+		return a_nearest > 1024.0f ? 1 + static_cast<uint32_t>(std::min(std::log(a_nearest / 1024.0f) / std::log(1.25f), 60.0f)) : 0;
+	}
+	struct Place
+	{
+		uint32_t ring = 0, number = 0, was = 0;
+		void* pass = nullptr;
+		bool operator<(const Place& a) const { return ring != a.ring ? ring < a.ring : number != a.number ? number < a.number : was < a.was; }
+	};
+	// The engine's list from first to last (Pass: passGroupNext, passEnum), put in that order; a_nearest says how near a pass's shape comes
+	template <class Pass, class Nearest>
+	void NearFirst(Pass*& a_first, Pass*& a_last, std::vector<Place>& a_places, Nearest&& a_nearest)
+	{
+		a_places.clear();
+		for (Pass* pass = a_first; pass; pass = pass->passGroupNext)
+			a_places.push_back({ Ring(a_nearest(*pass)), pass->passEnum, static_cast<uint32_t>(a_places.size()), pass });
+		if (a_places.size() < 2 || std::is_sorted(a_places.begin(), a_places.end()))
+			return;
+		std::sort(a_places.begin(), a_places.end());
+		for (size_t i = 0; i + 1 < a_places.size(); ++i)
+			static_cast<Pass*>(a_places[i].pass)->passGroupNext = static_cast<Pass*>(a_places[i + 1].pass);
+		a_first = static_cast<Pass*>(a_places.front().pass);
+		a_last = static_cast<Pass*>(a_places.back().pass);
+		a_last->passGroupNext = nullptr;
 	}
 
 	// A frame begins (State::Reset)
