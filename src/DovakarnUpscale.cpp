@@ -3,6 +3,7 @@
 
 #include "DovakarnUpscale.h"
 #include "Dovakarn/CardWatch.h"
+#include "Dovakarn/HistoryCut.h"
 #include "Dovakarn/Settle.h"
 #include "DovakarnShadows.h"
 
@@ -18,6 +19,8 @@ extern "C"
 	__declspec(dllexport) volatile float DovakarnUpscaleScale = 1.0f;
 	__declspec(dllexport) volatile float DovakarnUpscaleBehind = 0.0f;
 	__declspec(dllexport) volatile float DovakarnUpscaleFrameMs = 0.0f;
+	__declspec(dllexport) volatile unsigned DovakarnUpscalePictures = 0;
+	__declspec(dllexport) volatile unsigned DovakarnUpscaleForgotten = 0;
 }
 
 namespace DovakarnUpscale
@@ -47,7 +50,17 @@ namespace DovakarnUpscale
 			return std::max(0.0f, ReadFloat("Render", "FramerateLimit", 0.0f, ".\\Data\\SKSE\\Plugins\\SSEDisplayTweaks.ini"));
 		}
 
+		// J, K, L, M or 1 to 4; 0 for anything else
+		unsigned ReadPreset(const char* a_path, unsigned a_default)
+		{
+			char buf[16]{};
+			GetPrivateProfileStringA("Upscale", "Preset", "", buf, sizeof(buf), a_path);
+			const char c = char(buf[0] & ~0x20);
+			return !buf[0] ? a_default : c >= 'J' && c <= 'M' ? unsigned(c - 'J' + 1) : buf[0] >= '1' && buf[0] <= '4' ? unsigned(buf[0] - '0') : 0u;
+		}
+
 		DovakarnSettle::Settle settling;
+		DovakarnHistory::Count told;
 
 		winrt::com_ptr<ID3D11Query> queries[kQueries];
 		bool issued[kQueries]{};
@@ -84,10 +97,16 @@ namespace DovakarnUpscale
 		settings.minScale = std::clamp(ReadFloat("Upscale", "MinScale", 0.5f, kIni), 0.33f, 1.0f);
 		settings.maxScale = std::clamp(ReadFloat("Upscale", "MaxScale", 1.0f, kIni), settings.minScale, 1.0f);
 		settings.log = GetPrivateProfileIntA("Upscale", "Log", 0, kIni) != 0;
-		// These two are the server's to switch for everybody: the player's own file, else the server's, else the default
+		// These are the server's to switch for everybody: the player's own file, else the server's, else the default
 		constexpr auto kServer = DovakarnShadows::kServerIniPath;
 		settings.settle = std::clamp(int(GetPrivateProfileIntA("Upscale", "Settle", int(GetPrivateProfileIntA("Upscale", "Settle", 1, kServer)), kIni)), 0, 2);
 		settings.settleSeconds = std::clamp(ReadFloat("Upscale", "SettleSeconds", ReadFloat("Upscale", "SettleSeconds", 5.0f, kServer), kIni), 0.0f, 60.0f);
+		settings.preset = ReadPreset(kIni, ReadPreset(kServer, 0));
+		settings.mask = GetPrivateProfileIntA("Upscale", "Mask", int(GetPrivateProfileIntA("Upscale", "Mask", 1, kServer)), kIni) != 0;
+		settings.widen = GetPrivateProfileIntA("Upscale", "Widen", int(GetPrivateProfileIntA("Upscale", "Widen", 1, kServer)), kIni) != 0;
+		settings.mip = std::clamp(ReadFloat("Upscale", "Mip", ReadFloat("Upscale", "Mip", 1.0f, kServer), kIni), 0.0f, 1.0f);
+		logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={} Preset={} Mask={} Widen={} Mip={}", settings.settle, settings.settleSeconds, "0JKLM"[settings.preset],
+			int(settings.mask), int(settings.widen), settings.mip);
 		scale = settings.maxScale;
 		DovakarnUpscaleScale = scale;
 		QueryPerformanceFrequency(&qpf);
@@ -103,7 +122,7 @@ namespace DovakarnUpscale
 			logger::info("[Dovakarn] Upscale: the game has settled, {:.1f} s after the arrival. The card's memory: {}", settling.SinceArrival(now), DovakarnCard::Memory());
 		else if (!before && waits)
 			logger::info("[Dovakarn] Upscale: an arrival, {}", settings.settle ? "so DLSS waits until the game has settled" : "and Settle=0: the upscaler goes on");
-		return waits;
+		return settling.Anew() && !a_menu;
 	}
 
 	bool Waiting()
@@ -114,6 +133,17 @@ namespace DovakarnUpscale
 	bool HeldBack(bool a_dlss, bool a_fsr)
 	{
 		return Waiting() && (a_dlss || (a_fsr && settings.settle == 2));
+	}
+
+	void Told(bool a_forget, const DovakarnHistory::Cut& a_history)
+	{
+		if (told.Told(a_forget, a_history.Expected()))
+			logger::warn("[Dovakarn] Upscale: {} of the last {} pictures had to be made without the ones before them, and nobody had arrived anywhere. Leaves, grass and "
+						 "roofs get stairs and shimmer like that. The camera's last jump: from {:.0f}, {:.0f}, {:.0f} to {:.0f}, {:.0f}, {:.0f}. So far: {} such thousands, {} of {} pictures",
+				told.Over(), told.kWindow, a_history.from[0], a_history.from[1], a_history.from[2], a_history.to[0], a_history.to[1], a_history.to[2], told.Bad(), told.forgotten,
+				told.pictures);
+		DovakarnUpscalePictures = told.pictures;
+		DovakarnUpscaleForgotten = told.forgotten;
 	}
 
 	bool SizeForDynamic()

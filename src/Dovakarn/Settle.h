@@ -27,7 +27,8 @@ namespace DovakarnSettle
 		{
 			const double frame = started ? a_now - last : 0.0;
 			last = a_now;
-			if (!started || a_menu || frame >= kGap) {
+			anew = !started || a_menu || frame >= kGap;
+			if (anew) {
 				started = true;
 				waiting = true;
 				arrived = calmSince = a_now;
@@ -49,10 +50,11 @@ namespace DovakarnSettle
 		}
 
 		bool Waiting() const { return waiting; }
+		bool Anew() const { return anew; }  // the last Frame() was itself an arrival: a menu, or a frame as long as a load
 		double SinceArrival(double a_now) const { return a_now - arrived; }
 
 	private:
-		bool started = false;
+		bool started = false, anew = true;
 		bool waiting = true;
 		double last = 0.0, arrived = 0.0, calmSince = 0.0;
 		double average = 0.0;

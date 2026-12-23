@@ -4,6 +4,7 @@
 // its switches. Every player's game works it out of the sky, the hour and the weather that all of them share.
 
 #include "Buffer.h"
+#include "Dovakarn/MainCamera.h"
 #include "DovakarnShadows.h"
 #include "Features/CloudShadows.h"
 #include "Features/Look.h"
@@ -263,15 +264,13 @@ namespace DovakarnSunlight
 		const auto source = Choose(now, tuning);
 
 		const auto& screen = *globals::game::graphicsState;
-		const auto& camera = globals::game::frameBufferCached;
-		const auto& axes = camera.GetCameraView();
-		const auto& lens = camera.GetCameraProjUnjittered();
+		const auto& camera = DovakarnCamera::Now();  // (the last per-frame buffer is a shadow's camera on many frames)
 		View view;
 		for (int i = 0; i < 3; ++i)
-			view.right[i] = axes.m[0][i], view.up[i] = axes.m[1][i], view.ahead[i] = axes.m[2][i];
-		if (std::abs(lens.m[0][0]) < 1e-4f || std::abs(lens.m[1][1]) < 1e-4f)
+			view.right[i] = camera.right[i], view.up[i] = camera.up[i], view.ahead[i] = camera.ahead[i];
+		if (!camera.known || std::abs(camera.lens[0][0]) < 1e-4f || std::abs(camera.lens[1][1]) < 1e-4f)
 			return;
-		view.wide = 1 / lens.m[0][0], view.high = 1 / lens.m[1][1];
+		view.wide = 1 / camera.lens[0][0], view.high = 1 / camera.lens[1][1];
 		if (globals::game::cameraNear && globals::game::cameraFar)
 			view.nearest = *globals::game::cameraNear, view.farthest = *globals::game::cameraFar;
 		view.width = screen.screenWidth, view.height = screen.screenHeight;

@@ -454,9 +454,20 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
 it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.
 - A picture never starts with the place before in it: DLSS and FSR both keep a history of the last frames, and were never told when to
-  drop it. Now they are, on the first picture after a loading screen or the main menu, and whenever the camera is suddenly more than 1,000
-  units from where it was a frame ago (a teleport, the camera of a scene). src/Features/Upscaling.cpp, TakeHistoryReset; the reset
+  drop it. Now they are, once, on the first picture after a loading screen, the main menu or a time without the upscaler, and when the
+  main camera is suddenly more than 1,000 units from where it was a picture ago (a teleport, the camera of a scene, the map). Never while a
+  player stands, walks, rides, turns, falls, opens a menu or changes between first and third person. src/Dovakarn/HistoryCut.h; the reset
   flags of src/Features/Upscaling/Streamline.cpp and FidelityFX.cpp. (Upstream had a flag for it that nothing set or read.)
+- The camera they are told of is the main one (src/Dovakarn/MainCamera.h), this frame's and last frame's, out of the engine's own list of cameras,
+  taken once a frame when the world is drawn. It was the last per-frame buffer the game had filled, which is a shadow's or the first person's
+  camera on many frames: builds of 2026-12-23 up to 719b3579a found a "jump" in most frames that way and DLSS forgot everything 600 times in
+  1,000 pictures (leaves, grass and roofs full of stairs). The light round the sun reads the same camera now.
+- What the upscaler is really told is counted: when more than 2 of 1,000 pictures had to do without the ones before them though nobody had
+  arrived anywhere, the log says so, with the camera's last jump (the 1st, 2nd, 4th, 8th such thousand). DovakarnUpscalePictures and
+  DovakarnUpscaleForgotten are the two counts for the measuring tools.
+- To compare in one game run (INI [Upscale], the player's own file, else the server's): Preset=J, K, L or M (0: the player's setting), Mask=0 (the
+  upscaler is not told of the game's TAA mask; J, K, L and M do not look at it, measured and in NVIDIA's guide), Widen=0 (DLSS gets the game's
+  motion as it is), Mip=0 to 1 (how much finer things read their pictures for DLSS; 1 is NVIDIA's advice).
 - Reflex and PCL are asked for only where their files are (src/Features/Upscaling/Streamline.cpp): Dovakarn serves DLSS alone, and
   asking for what is not there filled the log with warnings.
 - DovakarnUpscaleOverride (src/DovakarnUpscale.h), the switch of the measuring tools, knows DLSS: 5 Quality, 6 Balanced, 7 full size
@@ -474,9 +485,10 @@ it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged
   card did not finish and what was drawn, a freeze report for the launcher is written, one Windows message says it, and the game ends. It is
   told by Windows, by Present's answer and by that wait; nothing happens while the card answers. INI [Card] Message=1, Marks=1.
   DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
-- These four ([Upscale] Settle, SettleSeconds; [Card] Message, Marks) are read once, when the game starts: the player's own file, else the
-  server's, else the default.
-- tools/dovakarn-tests/settle.cpp and card-watch.cpp try both without the game (the second on Windows' software card, really taken away).
+- [Upscale] Settle and SettleSeconds and [Card] Message and Marks: the player's own file, else the server's, else the default. Read when the
+  game starts; [Upscale] again when the player's file changes, with LiveReload=1 ([Perf]).
+- tools/dovakarn-tests/settle.cpp, history.cpp (history.py plants faults in it) and card-watch.cpp try all of it without the game (the last on
+  Windows' software card, really taken away).
 
 Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
 faint reflections in the lens. Off until a file says so: [Look] SunRays and SunFlare (0 to 2, 1 as built) in CommunityShaders_DovakarnServer.ini,

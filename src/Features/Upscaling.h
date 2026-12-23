@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Dovakarn/HistoryCut.h"
 #include "Feature.h"
 #include "Upscaling/DX12SwapChain.h"
 #include "Upscaling/FidelityFX.h"
@@ -180,18 +181,11 @@ public:
 	bool previousUpscalingWasActive = false;
 	bool depthUpscaleUseWideKernel = false;
 
-	/**
-	 * Dovakarn: set while a loading screen or the main menu is up, and read by the next picture DLSS or FSR draws, which
-	 * then starts anew: nothing of the place before is mixed into the new one. (Upstream meant this flag for DLSS and never
-	 * set or read it.)
-	 */
-	std::atomic<bool> pendingHistoryReset{ false };
+	// Dovakarn: whether a picture has nothing to do with the ones before it: a loading screen has just closed, or the main camera is
+	// somewhere else altogether (a teleport, the camera of a photo or a scene). (Upstream had a flag for it that nothing set or read.)
+	DovakarnHistory::Cut history;
 
-	// Dovakarn: whether this picture has nothing to do with the last one: a loading screen has just closed, or the camera is
-	// somewhere else altogether (a teleport, a camera of a photo or a scene). Asked once a picture, by Upscale()
-	bool TakeHistoryReset();
-
-	// What TakeHistoryReset said for the picture being drawn: Streamline and FidelityFX pass it on
+	// What it said for the picture being drawn: Streamline and FidelityFX pass it on
 	bool resetHistory = false;
 
 	// Dovakarn: DLSS was put aside for a loading screen; what it holds is given back when it is made anew, long after the card

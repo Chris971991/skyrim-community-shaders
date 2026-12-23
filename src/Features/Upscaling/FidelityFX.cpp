@@ -2,6 +2,7 @@
 
 #include <directx/d3dx12.h>
 
+#include "../../Dovakarn/MainCamera.h"
 #include "../../DovakarnUpscale.h"
 #include "../../State.h"
 #include "../../Utils/FileSystem.h"
@@ -210,24 +211,14 @@ void FidelityFX::Present(bool a_useFrameGeneration, bool a_isHDR)
 
 		ffx::DispatchDescFrameGenerationPrepareCameraInfo cameraConfig{};
 
-		auto viewMatrix = globals::game::frameBufferCached.GetCameraViewInverse().Transpose();
-		auto cameraViewToClip = globals::game::frameBufferCached.GetCameraProjUnjittered().Transpose();
-
-		cameraConfig.cameraRight[0] = viewMatrix._11;
-		cameraConfig.cameraRight[1] = viewMatrix._12;
-		cameraConfig.cameraRight[2] = viewMatrix._13;
-
-		cameraConfig.cameraUp[0] = viewMatrix._21;
-		cameraConfig.cameraUp[1] = viewMatrix._22;
-		cameraConfig.cameraUp[2] = viewMatrix._23;
-
-		cameraConfig.cameraForward[0] = viewMatrix._31;
-		cameraConfig.cameraForward[1] = viewMatrix._32;
-		cameraConfig.cameraForward[2] = viewMatrix._33;
-
-		cameraConfig.cameraPosition[0] = globals::game::frameBufferCached.GetCameraPosAdjust().x;
-		cameraConfig.cameraPosition[1] = globals::game::frameBufferCached.GetCameraPosAdjust().y;
-		cameraConfig.cameraPosition[2] = globals::game::frameBufferCached.GetCameraPosAdjust().z;
+		// Dovakarn: the main camera, never the last one the game drew something with (Dovakarn/MainCamera.h)
+		const auto& camera = DovakarnCamera::Now();
+		for (int i = 0; i < 3; ++i) {
+			cameraConfig.cameraRight[i] = camera.right[i];
+			cameraConfig.cameraUp[i] = camera.up[i];
+			cameraConfig.cameraForward[i] = camera.ahead[i];
+			cameraConfig.cameraPosition[i] = camera.at[i];
+		}
 
 		if (ffx::Dispatch(frameGenContext, dispatchParameters, cameraConfig) != ffx::ReturnCode::Ok) {
 			logger::critical("[FidelityFX] Failed to dispatch frame generation!");
@@ -398,6 +389,10 @@ bool FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 			fsrDispatchCrashLogged = true;
 		}
 	}
+	if (done)
+		DovakarnUpscale::Told(dispatchParameters.reset, upscaling.history);
+	else
+		globals::features::upscaling.history.Missed();
 
 	if (state->frameAnnotations)
 		state->EndPerfEvent();
