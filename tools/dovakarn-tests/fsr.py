@@ -1,6 +1,6 @@
 """Dovakarn (2026-12-23): builds and runs fsr.cpp, then plants faults in a copy of the header and of the shader it tries, each of which it has to
-find.   python tools/dovakarn-tests/fsr.py"""
-import os, pathlib, tempfile
+find.   python tools/dovakarn-tests/fsr.py [--only <words>]"""
+import os, pathlib, sys, tempfile
 import planted
 
 SHADER = planted.ROOT / 'features/Look/Shaders/Look/FliesCS.hlsl'
@@ -13,7 +13,10 @@ INPUTS = {
     'the view is as wide as it is tall': ('up = a_lens[1][1]', 'up = a_lens[0][0]'),
     'half the view': ('float(2 * std::atan(1 / up))', 'float(std::atan(1 / up))'),
     'a lens without depth is believed': (' || a_lens[2][3] != 1.0f)', ')'),
-    'an empty lens is believed': ('!(z > 1) || !(w < 0)', '!(z >= 1) || !(w <= 0)'),
+    'an endless lens is believed': ('!(z > 1)', '!(z >= 1)'),
+    'a lens that ends behind the eye is believed': ('!(z > 1)', 'z == 1'),
+    'a lens that begins in the eye is believed': ('lens.known = lens.nearest > 0;', 'lens.known = lens.nearest >= 0;'),
+    'a lens without a height is believed': ('!(up > 0)', 'up < 0'),
     'a reflection counts': ('return a_wanted && a_main &&', 'return a_wanted && (a_main || made == 0) &&'),
     'it runs though nobody wants it': ('return a_wanted && a_main &&', 'return (a_wanted || made == 0) && a_main &&'),
     'a menu\'s things count': ('&& !told && made', '&& made'),
@@ -55,6 +58,8 @@ text = SHADER.read_text(encoding='utf-8')
 with tempfile.TemporaryDirectory() as t:
     for i, (name, (old, new)) in enumerate(FLIES.items()):
         assert text.count(old) == 1, f'{name}: its line stands {text.count(old)} times in FliesCS.hlsl'
+        if '--only' in sys.argv and sys.argv[sys.argv.index('--only') + 1] not in name:
+            continue
         folder = pathlib.Path(t) / str(i)
         folder.mkdir()
         bad = folder / 'Flies.hlsl'

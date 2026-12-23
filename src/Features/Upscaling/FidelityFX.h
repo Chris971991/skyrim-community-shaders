@@ -16,6 +16,7 @@
 #include <FidelityFX/framegeneration/include/ffx_framegeneration.hpp>
 
 #include "../../Buffer.h"
+#include "../../Dovakarn/FsrDx12.h"
 #include "../../State.h"
 
 /** @brief Manages AMD FidelityFX Super Resolution 3 upscaling and frame generation. */
@@ -62,7 +63,7 @@ public:
 	/** @brief Creates FSR3 upscaling resources including scratch buffers and context. */
 	void CreateFSRResources();
 
-	/** @brief Dovakarn: FSR was made for the other kind of picture ([Upscale] FsrHdr= changed), and has to be made anew. */
+	/** @brief Dovakarn: FSR was made for something else ([Upscale] FsrHdr= or Fsr4= changed), and has to be made anew. */
 	bool Stale() const;
 
 	/** @brief Destroys FSR3 upscaling resources and frees the scratch buffer. */
@@ -85,7 +86,12 @@ private:
 	void* fsrScratchBuffer = nullptr;
 
 	// Dovakarn: what FSR was made for
-	bool madeForHdr = false;
+	bool madeForHdr = false, madeForDx12 = false;
+
+	// Dovakarn: AMD's own DLL, [Upscale] Fsr4=1. False: it does not draw, and the FSR 3.1 that is built in has to
+	bool UpscaleByDx12(const FfxFsr3DispatchUpscaleDescription& a_picture, ID3D11ShaderResourceView* a_depth);
+	DovakarnFsr12::Bridge dx12;
+	uint32_t dx12Drawn = 0;  // pictures in a row
 
 	// Flag to prevent spamming the log with FSR3 dispatch crash messages
 	bool fsrDispatchCrashLogged = false;

@@ -51,6 +51,10 @@ and `ISHDRLook.hlsl` puts it on. If one of the seven is missing it stays off and
 What FSR is told (2026-12-23): `Look\FliesCS.hlsl` finds embers and flames for it (`src/Dovakarn/Flies.h`). Without that file FSR draws as Community Shaders does it
 and the log says so. `python tools/dovakarn-tests/fsr.py` tests it on Windows' software card, with planted faults.
 
+AMD's own upscaler (2026-12-23, `[Upscale] Fsr4=1`, off): needs `amd_fidelityfx_upscaler_dx12.dll` and `amd_fidelityfx_loader_dx12.dll` from AMD's FidelityFX SDK
+2.4.0 (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, MIT) in `Data\Shaders\Upscaling\FSR4`. They are not in this source and not in what we serve.
+`python tools/dovakarn-tests/fsr12.py` tests the way there and back without them (`CARD=RTX` or `CARD=Radeon` in front: on that card of the PC).
+
 The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
 outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake
 them again whenever those are generated again: `python tools/farshade/bake.py --objects <DynDOLOD's meshes\terrain> --land <xLODGen's

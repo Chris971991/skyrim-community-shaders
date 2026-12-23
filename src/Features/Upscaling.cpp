@@ -778,7 +778,7 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		// (upstream #2873: asked by method. IsUpscalingActive still has the size of the frame before here, so a switch from full
 		// size said "not active", and that upscaler's memory was never given back)
 		previousUpscalingWasActive = a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR;
-	} else if (a_upscalemethod == UpscaleMethod::kFSR && fidelityFX.Stale()) {  // Dovakarn: [Upscale] FsrHdr= changed in the running game
+	} else if (a_upscalemethod == UpscaleMethod::kFSR && fidelityFX.Stale()) {  // Dovakarn: [Upscale] FsrHdr= or Fsr4= changed in the running game
 		fidelityFX.DestroyFSRResources();
 		fidelityFX.CreateFSRResources();
 	}

@@ -234,7 +234,8 @@ void FidelityFX::Present(bool a_useFrameGeneration, bool a_isHDR)
 
 bool FidelityFX::Stale() const
 {
-	return fsrScratchBuffer && madeForHdr != (globals::features::hdrDisplay.loaded || DovakarnUpscale::settings.fsrHdr);
+	return fsrScratchBuffer && (madeForDx12 != DovakarnUpscale::settings.fsr4 ||
+								   madeForHdr != (globals::features::hdrDisplay.loaded || DovakarnUpscale::settings.fsrHdr));
 }
 
 void FidelityFX::CreateFSRResources()
@@ -307,10 +308,22 @@ void FidelityFX::CreateFSRResources()
 	}
 	logger::info("[FidelityFX] Created FSR3 context (Display: {}x{}, Render: {}x{}, above white: {})",
 		displayWidth, displayHeight, renderWidth, renderHeight, madeForHdr ? "yes" : "no");
+
+	// Dovakarn: beside it, so that there is always one that can draw
+	madeForDx12 = DovakarnUpscale::settings.fsr4;
+	if (madeForDx12) {
+		if (dx12.Make(globals::d3d::device, L"Data\\Shaders\\Upscaling\\FSR4", displayWidth, displayHeight, renderWidth, renderHeight, madeForHdr))
+			logger::info("[Dovakarn] Upscale: AMD's own DLL draws, with FSR {} (for this card it has {}), {} MB of the card's memory", dx12.What(), dx12.Offered(), dx12.Bytes() >> 20);
+		else
+			logger::warn("[Dovakarn] Upscale: Fsr4=1, but AMD's own DLL cannot draw here ({}): the FSR that is built in does", dx12.Why());
+	}
 }
 
 void FidelityFX::DestroyFSRResources()
 {
+	dx12.Release();
+	dx12Drawn = 0;
+
 	if (ffxFsr3ContextDestroy(&fsrContext[0]) != FFX_OK)
 		logger::critical("[FidelityFX] Failed to destroy FSR3 context!");
 
@@ -340,6 +353,38 @@ FfxResource ffxGetResource(ID3D11Resource* dx11Resource,
 #endif
 
 	return resource;
+}
+
+bool FidelityFX::UpscaleByDx12(const FfxFsr3DispatchUpscaleDescription& a_picture, ID3D11ShaderResourceView* a_depth)
+{
+	if (!dx12.Ready())
+		return false;
+	const auto texture = [](const FfxResource& a_resource) { return static_cast<ID3D11Texture2D*>(static_cast<ID3D11Resource*>(a_resource.resource)); };
+	DovakarnFsr12::Picture picture;
+	picture.colour = texture(a_picture.color);
+	picture.depth = a_depth;
+	picture.motion = texture(a_picture.motionVectors);
+	picture.flies = texture(a_picture.reactive);
+	picture.to = texture(a_picture.upscaleOutput);
+	picture.width = a_picture.renderSize.width;
+	picture.height = a_picture.renderSize.height;
+	picture.shiftX = a_picture.jitterOffset.x;
+	picture.shiftY = a_picture.jitterOffset.y;
+	picture.milliseconds = a_picture.frameTimeDelta;
+	picture.nearest = a_picture.cameraNear;
+	picture.farthest = a_picture.cameraFar;
+	picture.tall = a_picture.cameraFovAngleVertical;
+	picture.sharpen = a_picture.enableSharpening;
+	picture.sharpness = a_picture.sharpness;
+	picture.forget = a_picture.reset;
+	if (!dx12.Draw(globals::d3d::context, picture)) {
+		if (!dx12.Ready())
+			logger::error("[Dovakarn] Upscale: AMD's own DLL stopped drawing ({}): the FSR that is built in goes on", dx12.Why());
+		return false;
+	}
+	if (++dx12Drawn == 600)
+		logger::info("[Dovakarn] Upscale: 600 pictures by FSR {}; AMD's part of one takes the card {:.2f} ms", dx12.What(), dx12.Milliseconds());
+	return true;
 }
 
 bool FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_reactiveMask, ID3D11Resource* a_transparencyCompositionMask, ID3D11Resource* a_motionVectors, float a_sharpness, ID3D11Resource* a_unsharpened)
@@ -400,6 +445,17 @@ bool FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	dispatchParameters.reset = upscaling.resetHistory;
 	dispatchParameters.preExposure = 1.0f;
 	dispatchParameters.flags = 0;
+
+	if (UpscaleByDx12(dispatchParameters, depthTexture.depthSRV)) {
+		DovakarnUpscale::Told(dispatchParameters.reset, upscaling.history);
+		if (state->frameAnnotations)
+			state->EndPerfEvent();
+		return true;
+	}
+	if (dx12Drawn) {  // the one that is built in has not seen the pictures before
+		dispatchParameters.reset = true;
+		dx12Drawn = 0;
+	}
 
 	bool done = false;
 	__try {

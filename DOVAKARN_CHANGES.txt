@@ -481,6 +481,16 @@ FSR gets what it needs (2026-12-23, branch dovakarn/amd on top of dovakarn/one-4
 - tools/dovakarn-tests/fsr.py: the lens, which drawings count, both steps of the shader on Windows' software card, and what stays bound; each with
   planted faults. Pictures and numbers: local-tools/perf/upscale/dlss-probe/fsr-leaves.cpp in the workspace.
 
+AMD's own upscaler (2026-12-23, branch dovakarn/amd). OFF unless [Upscale] Fsr4=1; the key is read again while the game runs.
+- AMD hands FSR 4 out as a signed DLL for DirectX 12 and not as source. With the key and AMD's two files (amd_fidelityfx_upscaler_dx12.dll and
+  amd_fidelityfx_loader_dx12.dll of the FidelityFX SDK 2.4.0, MIT) in Data\Shaders\Upscaling\FSR4 each picture goes across to a DirectX 12 device of
+  the same card, is drawn there and comes back (src/Dovakarn/FsrDx12.h and .cpp; one shared fence, the processor waits for nothing). The files are
+  not part of this plugin and are not handed out with it.
+- Which FSR draws is AMD's to say: FSR 4 on a Radeon that has it, FSR 3.1 on every other card. The log says which. The FSR 3.1 that is built in stays
+  ready and draws whenever the other cannot: no files, no DirectX 12, an error or a crash in AMD's DLL.
+- include/FidelityFX-2.4: AMD's headers for it (MIT, each says so), apart from the older ones that Community Shaders builds its own FSR with.
+- tools/dovakarn-tests/fsr12.py: the way there and back on Windows' software card, dot by dot, with a stand-in for AMD's DLLs and planted faults.
+
 DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
 it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.
 - A picture never starts with the place before in it: DLSS and FSR both keep a history of the last frames, and were never told when to
