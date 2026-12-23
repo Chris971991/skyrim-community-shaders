@@ -156,13 +156,23 @@ namespace DovakarnFlies
 	bool Tell(uint32_t a_width, uint32_t a_height, ID3D11ShaderResourceView* a_gameMask)
 	{
 		const int which = watch.Take(globals::state->frameCount);
-		if (which < 0 || !Wanted())
+		if (!Wanted())
 			return false;
+		if (which < 0) {
+			// Seconds on end without the world's effects: the hook does not see them, which the log has to say
+			if (static uint32_t without = 0; ++without == 600)
+				logger::warn("[Dovakarn] Upscale: 600 pictures by FSR without the world's effects seen, so it is not told what flies there");
+			return false;
+		}
 		auto& upscaler = Upscaler();
 		Run(tell.get(), a_width, a_height, { Answer(uint32_t(which))->srv.get(), a_gameMask }, upscaler.reactiveMaskTexture->uav.get());
 		// What the effects left in the other mask is no mask at all, and it takes the pictures before from the leaves behind mist
 		constexpr float kNone[4]{};
 		globals::d3d::context->ClearUnorderedAccessViewFloat(upscaler.transparencyCompositionMaskTexture->uav.get(), kNone);
+		if (static bool said = false; !said) {
+			said = true;
+			logger::info("[Dovakarn] Upscale: FSR is told what flies, {}x{}", a_width, a_height);
+		}
 		return true;
 	}
 
