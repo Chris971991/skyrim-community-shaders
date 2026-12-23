@@ -305,10 +305,19 @@ namespace DovakarnLook
 		g.fogNear[3] = m.fog.Hidden(kStart);
 	}
 
-	/** @brief How much of the sun's light the land gets and how much of the sky's, 1 as the game has it. */
+	/** @brief How much of the sun's light the land gets and how much of the sky's, 1 as the game has it, and how far the sky's has a white fog's colour. */
 	struct LandLight
 	{
-		float sun = 1, sky = 1;
+		float sun = 1, sky = 1, inFog = 0;
+		Rgb fogTint{ 1, 1, 1 };  // the fog's colour over its brightness
+
+		bool SkyAsItIs() const { return sky == 1 && inFog == 0; }
+		/** @brief One colour of the sky's light as the land gets it. In a white fog it keeps its brightness and has the fog's colour. */
+		Rgb Sky(const Rgb& c) const
+		{
+			const float bright = Light(c);
+			return { Mix(c[0], bright * fogTint[0], inFog) * sky, Mix(c[1], bright * fogTint[1], inFog) * sky, Mix(c[2], bright * fogTint[2], inFog) * sky };
+		}
 	};
 
 	/**
@@ -317,11 +326,17 @@ namespace DovakarnLook
 	 * The game's fog weathers have the light of a storm (a quarter of white) under a fog of nearly three: the land lay black in it. What stands in such a
 	 * fog has it on every side, so its light is the fog's own, a little less for the ground below: snow then ends as bright as the fog, never brighter. A thick dark fog,
 	 * a storm's, has the light it should have, and so has one whose own light is bright already.
+	 *
+	 * And it has the fog's colour: the weather's own light is a blue sky's, twice as blue as red, and made a white birch violet in front of a white fog.
 	 */
+	inline float WhiteFog(const Moment& m)
+	{
+		return Smooth(0.42f, 0.65f, Light(m.fog.farColour)) * Smooth(0.5f, 0.9f, m.fog.Hidden(15000)) * (1 - m.hour.night);
+	}
 	inline float FogLight(const Moment& m, const Tuning& t)
 	{
-		const float bright = Light(m.fog.farColour), needs = std::clamp(0.9f * bright / std::max(Light(m.ambient), 0.05f), 1.0f, 3.0f);
-		return Mix(1, needs, std::clamp(t.fogLight, 0.0f, 1.5f) * Smooth(0.42f, 0.65f, bright) * Smooth(0.5f, 0.9f, m.fog.Hidden(15000)) * (1 - m.hour.night));
+		const float needs = std::clamp(0.9f * Light(m.fog.farColour) / std::max(Light(m.ambient), 0.05f), 1.0f, 3.0f);
+		return Mix(1, needs, std::clamp(t.fogLight, 0.0f, 1.5f) * WhiteFog(m));
 	}
 
 	/**
@@ -337,8 +352,12 @@ namespace DovakarnLook
 		if (!m.grade)
 			return {};
 		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
-		return { (1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low)) * Mix(1, std::clamp(t.moon, 0.0f, 3.0f), m.hour.night),
-			(1 - much * (0.10f * low + 0.15f * m.hour.night)) * FogLight(m, t) };
+		LandLight left{ (1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low)) * Mix(1, std::clamp(t.moon, 0.0f, 3.0f), m.hour.night),
+			(1 - much * (0.10f * low + 0.15f * m.hour.night)) * FogLight(m, t), std::clamp(t.fogLight, 0.0f, 1.0f) * WhiteFog(m) };
+		if (left.inFog > 0)
+			for (int i = 0; i < 3; ++i)
+				left.fogTint[i] = m.fog.farColour[i] / Light(m.fog.farColour);
+		return left;
 	}
 
 	/** @brief How much of noon there is for the shade: all of it for most of the day, nothing left when the sun gets low, whose own shade is right. */

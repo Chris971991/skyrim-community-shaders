@@ -327,7 +327,7 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 	}
 
 	now = DovakarnLook::Fill(moment, switches.tuning);
-	// The engine works both out anew before the next call; the sky's light is taken where it is handed on (SkyLightLeft)
+	// The engine works both out anew before the next call; the sky's light is taken where it is handed on (SkyLight)
 	land = DovakarnLook::Land(moment, switches.tuning);
 	auto& sunlight = a_sky->skyColor[Colour::kSunlight];
 	sunlight.red *= land.sun;
@@ -347,10 +347,10 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 	}
 }
 
-float Look::SkyLightLeft(const void* a_cube) const
+const DovakarnLook::LandLight* Look::SkyLight(const void* a_cube) const
 {
 	const auto* sky = globals::game::sky;
-	return loaded && sky && a_cube == &sky->directionalAmbientColors ? land.sky : 1.0f;
+	return loaded && sky && a_cube == &sky->directionalAmbientColors && !land.SkyAsItIs() ? &land : nullptr;
 }
 
 void Look::Reset()
@@ -374,10 +374,10 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; shade at noon {:.2f}; the Reach {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; shade at noon {:.2f}; the Reach {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}, in a white fog's colour {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
-			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.mist[3], m.kind.reach, now.fire[0], now.fire[3], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.mist[3], m.kind.reach, now.fire[0], now.fire[3], land.sun, land.sky, land.inFog, game.from, game.to, game.power, game.most, ours.from,
 			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};

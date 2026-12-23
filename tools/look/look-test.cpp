@@ -575,6 +575,75 @@ static void Lights(const std::vector<Case>& cases)
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
 
+/** The colour of the light in a white fog (src/Hooks.cpp hands every colour of the sky's light to Land(...).Sky). */
+static std::string FogColourWrong(const std::vector<Case>& cases, const std::function<Rgb(const LandLight&, const Rgb&)>& sky, bool talk = false)
+{
+	// Skyrim's own white fog by day (0C821E SkyrimFog), whatever list the test was given
+	Moment fog;
+	fog.grade = fog.air = true;
+	fog.fog = { 0, 15000, 0.6f, 1, { 160 / 255.0f, 181 / 255.0f, 201 / 255.0f }, { 160 / 255.0f, 181 / 255.0f, 201 / 255.0f } };
+	fog.sunlight = { 106 / 255.0f, 106 / 255.0f, 106 / 255.0f }, fog.ambient = { 46 / 255.0f, 61 / 255.0f, 92 / 255.0f };
+	std::vector<Case> all{ { "the white fog", fog } };
+	all.insert(all.end(), cases.begin(), cases.end());
+
+	const Rgb birch{ 0.62f, 0.61f, 0.58f }, rock{ 0.3f, 0.3f, 0.3f };
+	float worst = 0, was = 0;
+	for (const auto& [name, m] : all) {
+		const auto land = Land(m, {});
+		const float white = WhiteFog(m);
+		// The sky's light comes as six colours, one from each side: some bluer, some darker
+		for (const Rgb& side : { m.ambient, Rgb{ m.ambient[0] * 0.5f, m.ambient[1] * 0.6f, m.ambient[2] * 0.9f }, Rgb{ m.ambient[0] * 1.6f, m.ambient[1] * 1.4f, m.ambient[2] * 1.2f } }) {
+			const Rgb lit = sky(land, side);
+			if (std::abs(Light(lit) - Light(side) * land.sky) > 1e-4f)
+				return name + Text(": the light is %.3f bright and should be %.3f", Light(lit), Light(side) * land.sky);
+			if (white == 0)
+				for (int i = 0; i < 3; ++i)
+					if (lit[i] != side[i] * land.sky)
+						return name + ": no white fog, and the light has another colour";
+			if (white < 1 || Light(side) <= 0)
+				continue;
+			// Trunk and rock out of the sun have their own colour times the fog's; in Skyrim's own fog with a good part of its grey sun on them too
+			const float fogs = m.fog.farColour[2] / m.fog.farColour[0];
+			for (const Rgb& own : { birch, rock })
+				for (float sun : { 0.0f, 0.3f, 0.6f }) {
+					if (sun > 0 && name != all[0].name)
+						break;
+					const auto part = [&](int i, const Rgb& s) { return own[i] * (m.sunlight[i] * land.sun * sun + s[i]); };
+					const Rgb plain{ side[0] * land.sky, side[1] * land.sky, side[2] * land.sky };
+					const float want = own[2] / own[0] * fogs;
+					worst = std::max(worst, std::abs(part(2, lit) / part(0, lit) / want - 1)), was = std::max(was, std::abs(part(2, plain) / part(0, plain) / want - 1));
+				}
+		}
+		Tuning off;
+		off.fogLight = 0;
+		const Rgb none = sky(Land(m, off), m.ambient);
+		for (int i = 0; i < 3; ++i)
+			if (none[i] != m.ambient[i] * Land(m, off).sky)
+				return name + ": FogLight=0 leaves the fog's colour in the light";
+	}
+	if (talk)
+		std::printf("     a birch and a grey rock in white fog: blue over red at most %.0f%% off their own colour times the fog's; it was %.0f%%\n", worst * 100, was * 100);
+	if (worst > 0.10f)
+		return Text("in a white fog blue over red is %.0f%% off", worst * 100);
+
+	// The fog comes and goes with the weather's own change: never in a step
+	float step = 0;
+	Moment clear = fog;
+	clear.fog = { 5000, 320000, 0.5f, 1, { 0.33f, 0.4f, 0.5f }, { 0.33f, 0.4f, 0.5f } };
+	const auto at = [&](float changed) {
+		Moment m = fog;
+		m.fog = { Mix(clear.fog.from, fog.fog.from, changed), Mix(clear.fog.to, fog.fog.to, changed), Mix(clear.fog.power, fog.fog.power, changed), 1, Mix(clear.fog.nearColour, fog.fog.nearColour, changed), Mix(clear.fog.farColour, fog.fog.farColour, changed) };
+		return sky(Land(m, {}), m.ambient);
+	};
+	for (int i = 0; i < 200; ++i) {
+		const Rgb now = at(i / 200.0f), next = at((i + 1) / 200.0f);
+		step = std::max(step, std::abs(next[2] / next[0] - now[2] / now[0]));
+	}
+	if (step > 0.1f)
+		return Text("the light's colour jumps while the fog comes: blue over red by %.2f in a step of 200", step);
+	return "";
+}
+
 using LampRule = std::function<LampLeft(float strength, float reach, float sky, float daylight, const Tuning& t)>;
 using DaylightRule = std::function<float(float sunUp, const Rgb& sunlight)>;
 
@@ -1514,6 +1583,14 @@ int main(int count, char** words)
 	caught("a storm as bright as the sun", day(LampByDay, [](float sunUp, const Rgb& sun) { return Light(sun) > 0 ? sunUp : 0.0f; }));
 	caught("all lamps cut off at one strength", day([](float strength, float reach, float sky, float daylight, const Tuning& t) { auto left = LampByDay(strength, reach, sky, daylight, t); left.strength *= strength > 2 ? 0.3f : 1; return left; }));
 	caught("a switch that does nothing", day([](float strength, float reach, float sky, float daylight, Tuning t) { t.dayFire = 1; return LampByDay(strength, reach, sky, daylight, t); }));
+	good("a white fog's light has the fog's colour and the brightness it had; every other weather and every night to the bit, FogLight=0 too",
+		FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return land.Sky(c); }, true));
+	caught("a birch violet in the fog", FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return Rgb{ c[0] * land.sky, c[1] * land.sky, c[2] * land.sky }; }));
+	caught("light in the fog's colour and as bright as the fog", FogColourWrong(cases, [](LandLight land, const Rgb& c) {
+		const Rgb is = land.Sky(c);
+		return Rgb{ Mix(is[0], land.fogTint[0], land.inFog), Mix(is[1], land.fogTint[1], land.inFog), Mix(is[2], land.fogTint[2], land.inFog) };
+	}));
+	caught("grey light in every weather", FogColourWrong(few, [](LandLight land, const Rgb& c) { land.inFog = std::max(land.inFog, 0.2f); return land.Sky(c); }));
 	good("the sky's dither: as bright as before, one step high", SkyWrong());
 	caught("the pattern ten steps high", SkyWrong({}, 0));
 	caught("a darker sky", SkyWrong({ "noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);", "noiseGrad = 0;" }));
