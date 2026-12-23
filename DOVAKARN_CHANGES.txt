@@ -394,6 +394,11 @@ the main thread and the graphics card. Off until a file says so: [GrassJoin] Ena
   land, so a far piece's draw simply ends earlier; each grows out of the ground over some hundreds of units, none comes at once. The same
   spot: about 2.5 ms. ThinFrom=0 gives the game's own picture.
 - Near pieces are drawn first.
+- Measured and left out: pieces wholly behind hills (384 of 2,507 at that spot, 0.4 to 0.5 ms before thinning, less after it), and grass without
+  its depth pass, which then has to cut its holes in the lit one (all of it 4.7 ms instead of 2.6; only what is past 6,000 units 2.3, but then
+  nothing that reads the depth between the two passes would know of that grass).
+- Whoever changes how a blade stands (height, lean) does it in GetMSPosition or after it, for both main functions of each kind: the thinning
+  has by then widened the tuft and scaled it out of the ground, and input.InstanceData1 is the tuft's own place in the world, joined or not.
 - src/Dovakarn/GrassJoinStore.h and GrassJoinRules.h: the store, the list of what to draw and the sums, with no game code in them.
 - package/Shaders/RunGrass.hlsl: with GRASS_JOIN the vertex shader looks its tuft up in the store (GrassJoin/GrassJoin.hlsli) and then goes
   on as always, wind, feet and fades included. Without GRASS_JOIN it compiles to the same code as before. In a game's folder it is
