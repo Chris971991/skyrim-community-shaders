@@ -41,12 +41,12 @@ namespace
 	bool AllOff()
 	{
 		const auto& s = settings;
-		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
+		return !s.keptShadows && !s.farCascadeCache && !s.farCascadeSkipEarly && !s.farCascadeSkipObjects && !s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 0 && !s.farCascadeCacheTrees && !s.farCascadeTrunks && s.farCascadeFrom == 0 && s.farCascadeRoom == 0 && s.localShadowEvery == 1 && s.localShadowStillEvery == 1 && s.skylightingEvery == 1;
 	}
 	bool TheSet()
 	{
 		const auto& s = settings;
-		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 2 && s.farCascadeMinTexels == 2 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
+		return s.keptShadows && s.farCascadeCache && s.farCascadeSkipEarly && s.farCascadeSkipObjects && s.farCascadeTurnWait && !s.sunGatherFirst && !s.leafShadows && !s.prePassSorted && !s.skylightingEven && s.farCascadeEvery == 1 && s.farCascadeMinTexels == 2 && !s.farCascadeCacheTrees && s.farCascadeTrunks && s.farCascadeFrom == 1900 && s.farCascadeRoom == 64 && s.localShadowEvery == 1 && s.localShadowStillEvery == 8 && s.skylightingEvery == 4;
 	}
 	void Files(const std::string& a_own, const std::string& a_server)
 	{
@@ -84,10 +84,14 @@ namespace
 		Check(settings.farCascadeCache && settings.farCascadeEvery == 3 && !settings.keptShadows, "a switch named in the player's own file works without the server (the trial tool)");
 		Files(launcher + "FarCascadeCache=0\r\n", on);
 		Check(!settings.farCascadeCache && settings.skylightingEvery == 4, "... and wins over the set");
-		Files(launcher, on + "FarCascadeEvery=1\r\nLocalShadowStillEvery=1\r\n");
-		Check(settings.farCascadeCache && settings.farCascadeEvery == 1 && settings.localShadowStillEvery == 1 && settings.skylightingEvery == 4, "one part taken out of the set in the server's file");
+		Files(launcher, on + "FarCascadeEvery=2\r\nLocalShadowStillEvery=1\r\n");
+		Check(settings.farCascadeCache && settings.farCascadeEvery == 2 && settings.localShadowStillEvery == 1 && settings.skylightingEvery == 4, "one part taken out of the set in the server's file");
 		Files(launcher, on + "FarCascadeEvery=99\r\nLocalShadowStillEvery=-3\r\nFarCascadeMinTexels=500\r\nFarCascadeCacheSeconds=0\r\n");
 		Check(settings.farCascadeEvery == 4 && settings.localShadowStillEvery == 1 && settings.farCascadeMinTexels == 0 && settings.farCascadeCacheSeconds == 4, "nonsense stays in bounds");
+		Files(launcher, on + "FarCascadeFrom=0\r\nFarCascadeRoom=0\r\nFarCascadeTrunks=0\r\nFarCascadeCacheTrees=1\r\n");
+		Check(settings.farCascadeCache && settings.farCascadeFrom == 0 && settings.farCascadeRoom == 0 && !settings.farCascadeTrunks && settings.farCascadeCacheTrees, "each of the newer parts by its own key");
+		Files(launcher, on + "FarCascadeFrom=-5\r\nFarCascadeRoom=9000\r\n");
+		Check(settings.farCascadeFrom == 0 && settings.farCascadeRoom == 0, "nonsense there: as if off");
 		Files(launcher + "ShadowStats=2\r\nShadowVerify=60\r\n", on);
 		Check(settings.shadowStats && settings.shadowCasters && settings.shadowVerify == 60, "the measuring aids are read from the player's own file");
 		Files(launcher, on + "ShadowStats=1\r\nShadowVerify=60\r\n");
@@ -193,6 +197,69 @@ namespace
 		Check(stops.shown >= 300 - 1 - static_cast<int>(Rules::Patience::kLongest), "the turn is over: the image is back within 16 frames (" + std::to_string(stops.shown) + " of 300 shown)");
 		const auto twice = Turn(100, [](int f) { return f < 30 ? 0 : f < 60 ? 20 : 0; });
 		Check(twice.shown > 0 && twice.plain > 40, "it waits again when the view turns again");
+	}
+
+	// ---- what stands still, and where keeping it pays ----
+	void Paying()
+	{
+		using Rules::StandsStill;
+		Check(StandsStill(false, false, false, false), "a house stands still, whatever the switches say");
+		Check(!StandsStill(true, true, false, true) && !StandsStill(true, true, false, false), "leaves are drawn every frame, trunks kept or not");
+		Check(!StandsStill(false, true, false, true), "so is what sways and is no tree to the game");
+		Check(StandsStill(true, false, false, true), "a trunk is kept while its leaves move");
+		Check(!StandsStill(true, false, false, false), "... not with FarCascadeTrunks=0");
+		Check(StandsStill(true, true, true, false) && StandsStill(true, false, true, false), "FarCascadeCacheTrees=1 in no wind: all of a tree");
+
+		using Rules::Worth;
+		constexpr uint32_t epic = 8192;
+		const uint32_t from = Worth::From(1900, epic);
+		Check(from == 1900 && Worth::From(1900, 4096) == 475 && Worth::From(1900, 1024) == Worth::kLeast, "from how many: by the map's texels, never below the least");
+		Check(Worth::From(0, epic) == 0 && Worth::From(-1, epic) == 0, "0: no line at all");
+		// the places of 23/12/2026 and whether keeping paid there
+		const struct
+		{
+			const char* what;
+			uint32_t still;
+			bool pays;
+		} places[] = { { "the woods", 771, false }, { "Markarth", 1505, false }, { "Solitude's forge", 2048, true }, { "Whiterun's gate", 2537, true }, { "Whiterun", 3363, true }, { "Windhelm's forge", 5171, true } };
+		for (const auto& p : places) {
+			Worth w;
+			Check(!w.Keep(from) && w.Look(), std::string(p.what) + ": the first frame counts");
+			w.Counted(p.still, from);
+			Check(w.Keep(from) == p.pays, std::string(p.what) + ": " + (p.pays ? "kept" : "not kept"));
+			Check(w.Last() == p.still, std::string(p.what) + ": the count is told");
+		}
+		Worth w;
+		Check(w.Keep(0), "no line: kept before anything is counted");
+		w.Counted(from - 1, from);
+		Check(!w.Keep(from), "one too few: not begun");
+		w.Counted(from, from);
+		Check(w.Keep(from), "enough: begun");
+		w.Counted(from - from / 8, from);
+		Check(w.Keep(from), "a little below: goes on");
+		w.Counted(from - from / 8 - 1, from);
+		Check(!w.Keep(from), "an eighth below: ended");
+		w.Counted(from - 1, from);
+		Check(!w.Keep(from), "and not begun again before the line");
+		// a view on the line, a little more and a little less in turn
+		int flips = 0;
+		bool was = w.Keep(from);
+		for (int i = 0; i < 1000; ++i) {
+			w.Counted(from + (i % 2 ? 90 : -90), from);
+			flips += std::exchange(was, w.Keep(from)) != w.Keep(from);
+		}
+		Check(flips == 1, "a view on the line makes up its mind once (" + std::to_string(flips) + ")");
+		int looks = 0;
+		w.Counted(10, from);
+		for (int f = 0; f < 610; ++f)
+			if (w.Look()) {
+				++looks;
+				w.Counted(10, from);
+			}
+		Check(looks == 10, "while it does not pay: one count in " + std::to_string(Worth::kLook) + " frames (" + std::to_string(looks) + " in 610)");
+		w.Counted(5000, from);
+		w.Forget();
+		Check(!w.Keep(from) && w.Look(), "new settings: counted at once");
 	}
 
 	// ---- how fast things go ----
@@ -469,6 +536,7 @@ int main()
 	Switches();
 	Reading();
 	Views();
+	Paying();
 	Movers();
 	Ground();
 	Images();

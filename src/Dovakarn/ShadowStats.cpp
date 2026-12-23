@@ -300,9 +300,9 @@ namespace DovakarnShadows
 	{
 		void LogSettings(const char* a_what)
 		{
-			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} SunGatherFirst={} LeafShadows={} PrePassSorted={} "
+			logger::info("[Dovakarn shadows] {}: ShadowStats={} FarCascadeCache={} FarCascadeCacheSeconds={:.1f} FarCascadeEvery={} FarCascadeSkipEarly={} FarCascadeSkipObjects={} FarCascadeTurnWait={} FarCascadeCacheTrees={} FarCascadeTrunks={} FarCascadeFrom={} FarCascadeRoom={:.0f} SunGatherFirst={} LeafShadows={} PrePassSorted={} "
 						 "FarCascadeMinTexels={:.1f} LocalShadowEvery={} LocalShadowStillEvery={} LocalShadowMaxMove={:.1f} SkylightingEvery={} SkylightingEven={} KeptShadows={} ShadowVerify={}",
-				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.sunGatherFirst, settings.leafShadows, settings.prePassSorted,
+				a_what, settings.shadowCasters ? 2 : settings.shadowStats ? 1 : 0, settings.farCascadeCache, settings.farCascadeCacheSeconds, settings.farCascadeEvery, settings.farCascadeSkipEarly, settings.farCascadeSkipObjects, settings.farCascadeTurnWait, settings.farCascadeCacheTrees, settings.farCascadeTrunks, settings.farCascadeFrom, settings.farCascadeRoom, settings.sunGatherFirst, settings.leafShadows, settings.prePassSorted,
 				settings.farCascadeMinTexels, settings.localShadowEvery, settings.localShadowStillEvery, settings.localShadowMaxMove, settings.skylightingEvery, settings.skylightingEven, settings.keptShadows, settings.shadowVerify);
 		}
 	}

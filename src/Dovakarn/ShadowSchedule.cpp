@@ -1,6 +1,7 @@
 #include "Dovakarn/ShadowSchedule.h"
 
 #include "Dovakarn/FarCascadeCache.h"
+#include "Dovakarn/ShadowGather.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Dovakarn/LeafShadows.h"
@@ -456,19 +457,24 @@ namespace DovakarnShadows::Schedule
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		float FarTexel(const RE::BSShadowLight::ShadowmapDescriptor& a_descriptor)
+		uint32_t ShadowMapWidth()
 		{
-			static const float resolution = [] {
+			static const uint32_t resolution = [] {
 				RE::Setting* setting = nullptr;
 				if (auto* prefs = RE::INIPrefSettingCollection::GetSingleton())
 					setting = prefs->GetSetting("iShadowMapResolution:Display");
 				if (!setting)
 					if (auto* ini = RE::INISettingCollection::GetSingleton())
 						setting = ini->GetSetting("iShadowMapResolution:Display");
-				return setting && setting->GetInteger() > 0 ? static_cast<float>(setting->GetInteger()) : 2048.0f;
+				return setting && setting->GetInteger() > 0 ? static_cast<uint32_t>(setting->GetInteger()) : 2048u;
 			}();
+			return resolution;
+		}
+
+		float FarTexel(const RE::BSShadowLight::ShadowmapDescriptor& a_descriptor)
+		{
 			const auto& frustum = a_descriptor.camera->GetRuntimeData2().viewFrustum;
-			return std::fabs(frustum.fRight - frustum.fLeft) / resolution;
+			return std::fabs(frustum.fRight - frustum.fLeft) / static_cast<float>(ShadowMapWidth());
 		}
 
 		// The main scene's shapes get the far cascade's bit from us (MarkKept) as far as its gather does not come to them.
@@ -484,6 +490,47 @@ namespace DovakarnShadows::Schedule
 			kept.farBit = a_bit;
 			anyKept.store(true, std::memory_order_release);
 		}
+
+		// A culler's own planes, put back at the end
+		constexpr std::ptrdiff_t kPlanes = 0xAC, kPlaneMask = 0x10C, kOwnPlanes = 0x11F;
+		struct PlanesAsWere
+		{
+			void* culler;
+			float planes[24];
+			uint32_t mask;
+
+			explicit PlanesAsWere(void* a_culler) :
+				culler(a_culler), mask(At<uint32_t>(a_culler, kPlaneMask))
+			{
+				std::memcpy(planes, &At<float>(a_culler, kPlanes), sizeof(planes));
+			}
+			PlanesAsWere(const PlanesAsWere&) = delete;
+			PlanesAsWere& operator=(const PlanesAsWere&) = delete;
+			~PlanesAsWere()
+			{
+				std::memcpy(&At<float>(culler, kPlanes), planes, sizeof(planes));
+				At<uint32_t>(culler, kPlaneMask) = mask;
+			}
+		};
+
+		// The sun's cameras and cull planes for this frame (AE 108496, vtable 0x10, from 107132 just before the jobs of 108492 list the objects the sun can
+		// see). Each job's culler gets some room behind its planes: each cascade's gather asks every listed object again with planes of its own,
+		// so nothing more is drawn, but an image can be gathered with room of its own (FarCascadeCache::ImagePlanes).
+		struct Sun_UpdateCamera
+		{
+			static bool thunk(RE::BSShadowDirectionalLight* a_light, const RE::NiCamera* a_view)
+			{
+				const bool result = func(a_light, a_view);
+				if (settings.farCascadeCache && settings.farCascadeRoom > 0) {
+					auto** cullers = At<void**>(a_light, 0x580);
+					for (uint32_t i = 0, count = cullers ? std::min(At<uint32_t>(a_light, 0x590), 64u) : 0; i < count; ++i)
+						if (cullers[i] && At<uint8_t>(cullers[i], kOwnPlanes))
+							Gather::GiveRoom(&At<float>(cullers[i], kPlanes), At<uint32_t>(cullers[i], kPlaneMask), 2.0f * settings.farCascadeRoom);
+				}
+				return result;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		// One sun cascade is gathered (AE 107602 from 108488 +0xA8).
 		struct Sun_GatherCascade
@@ -504,7 +551,7 @@ namespace DovakarnShadows::Schedule
 				const bool viewHeld = ViewHeldSinceFarGather();
 				if (!viewHeld)
 					statFarTurned++;
-				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewCamera, viewHeld);
+				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewCamera, viewHeld, ShadowMapWidth());
 				if (decision == FarCascadeCache::Decision::Keep) {
 					GiveFarBit(*a_descriptor, 1u << *a_count, false);
 					++*a_count;
@@ -518,6 +565,12 @@ namespace DovakarnShadows::Schedule
 				farGathered = viewCamera != nullptr;
 				farMinRadius = (settings.farCascadeMinTexels > 0 && a_descriptor->camera) ? std::min(kFarMinRadius, settings.farCascadeMinTexels * FarTexel(*a_descriptor) * 0.5f) : 0.0f;
 				farNoting = settings.farCascadeSkipObjects && decision == FarCascadeCache::Decision::Refresh;
+				// An image is gathered with some room round the view's limits (Sun_UpdateCamera has given the objects' lists twice as much)
+				std::optional<PlanesAsWere> planes;
+				if (auto* culler = a_descriptor->cullingProcess; culler && decision == FarCascadeCache::Decision::Refresh && At<uint8_t>(culler, kOwnPlanes)) {
+					planes.emplace(culler);
+					FarCascadeCache::ImagePlanes(&At<float>(culler, kPlanes), At<uint32_t>(culler, kPlaneMask));
+				}
 				if (auto* map = FarCascadeCache::Kept()) {
 					GiveFarBit(*a_descriptor, At<uint32_t>(a_descriptor->shaderAccumulator.get(), 0x164), true);
 					lists.emplace(*a_descriptor, a_cullers, true, map, farMinRadius);
@@ -819,6 +872,10 @@ namespace DovakarnShadows::Schedule
 		stl::write_thunk_call<Focus_Gather<1>>(lights + 0x239);
 		stl::write_thunk_call<Sun_GatherCascade>(sunGather);
 		stl::write_thunk_call<Sun_RenderFocus>(sunFocus);
+		if (const auto slot = RE::VTABLE_BSShadowDirectionalLight[0].address() + 0x10 * sizeof(void*); *reinterpret_cast<const std::uintptr_t*>(slot) == REL::ID(108496).address())
+			stl::write_vfunc<0x10, Sun_UpdateCamera>(RE::VTABLE_BSShadowDirectionalLight[0]);
+		else
+			logger::warn("[Dovakarn shadows] FarCascadeRoom does without room in the objects' lists: the sun's camera function is not where it was");
 		stl::write_vfunc<0x09, Local_Accumulate<0>>(RE::VTABLE_BSShadowParabolicLight[0]);
 		stl::write_vfunc<0x0A, Local_Render<0>>(RE::VTABLE_BSShadowParabolicLight[0]);
 		stl::write_vfunc<0x0C, Local_ReturnShadowmaps<0>>(RE::VTABLE_BSShadowParabolicLight[0]);

@@ -197,6 +197,29 @@ namespace DovakarnShadows::Gather
 		bool any = false;
 	};
 
+	// The same planes with a_room units more behind each of them ([Perf] FarCascadeRoom): what stands on the edge is dropped in one frame and
+	// taken in the next, by the last bits of the view's place, so an image is made of a little more than any frame asks for.
+	inline void GiveRoom(float* a_planes, uint32_t a_mask, float a_room)
+	{
+		for (int p = 0; p < 6; ++p)
+			if (a_mask & (1u << p))
+				a_planes[p * 4 + 3] -= a_room;
+	}
+	// How far a ball lies behind the plane it is furthest behind: above 0 the engine drops it
+	inline float Beyond(const float* a_planes, uint32_t a_mask, const float* a_ball)
+	{
+		float most = -1e30f;
+		for (int p = 0; p < 6; ++p) {
+			const float* pl = a_planes + p * 4;
+			if (!(a_mask & (1u << p)))
+				continue;
+			const float behind = -(pl[0] * a_ball[0] + pl[1] * a_ball[1] + pl[2] * a_ball[2] - pl[3]) - a_ball[3];
+			if (behind > most)
+				most = behind;
+		}
+		return most;
+	}
+
 	// ---- what is known of an object ----
 
 	struct Children

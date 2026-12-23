@@ -87,7 +87,7 @@ Wind::Switches Wind::Read()
 	read.reach = number("Reach", 6144, 500, 20000);
 	read.fineGusts = number("FineGusts", 1, -1e6f, 1e6f) != 0;
 	read.trees = number("Trees", 1, -1e6f, 1e6f) != 0;
-	read.keptShadowsUpTo = number("KeptShadowsUpTo", 0.35f, 0, 100);
+	read.keptShadowsUpTo = number("KeptShadowsUpTo", 0.0f, 0, 100);
 	read.cloth = number("Cloth", 1, 0, 3);
 	read.log = get("Log", 0) != 0;
 	read.testWind = get("TestWind", -1);
@@ -512,8 +512,7 @@ void Wind::Reset()
 	const bool cloth = switches.cloth > 0 && !loading;
 	DovakarnClothWind::Publish(data, switches.cloth, cloth ? FindWearers(seconds, camera, data) : std::span<const DovakarnWind::Wearer>{}, switches.log);  // cloaks, where Faster HDT-SMP moves them
 	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it
-	// again). Up to a wind of 0.35 (a clear day has 0.31) the push is no more than the game's own rustle, 5 or 6 units at
-	// the tips, which that map leaves out for its seconds already
+	// again). Any wind at all counts, unless KeptShadowsUpTo says otherwise (only asked with [Perf] FarCascadeCacheTrees=1)
 	const bool swing = switches.trees && switches.keptShadowsUpTo < 1 && (field.Wind() > switches.keptShadowsUpTo || field.Used() > 0);
 	stillFor = swing ? 0 : stillFor + seconds;
 	DovakarnShadows::treesMove = stillFor < 2;

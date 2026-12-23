@@ -27,6 +27,11 @@ FAULTS = {
     'a full table takes more': ('if (fill >= kMost)\n\t\t\t\t\t\treturn false;', ''),
     'an old verdict stays': ('(e->marks & ~kVerdict) | a_verdict', 'e->marks | a_verdict'),
     'the table is not emptied': ('if (++stamp >= (1u << 26))', 'if (stamp >= (1u << 26))'),
+    'the room is taken away instead': ('a_planes[p * 4 + 3] -= a_room;', 'a_planes[p * 4 + 3] += a_room;'),
+    'no room': ('a_planes[p * 4 + 3] -= a_room;', 'a_planes[p * 4 + 3] -= a_room * 0;'),
+    'a plane that is off gets room': ('if (a_mask & (1u << p))\n\t\t\t\ta_planes', 'if (a_mask)\n\t\t\t\ta_planes'),
+    'how far beyond, without its size': ('- pl[3]) - a_ball[3];', '- pl[3]) - a_ball[3] * 0;'),
+    'how far beyond a plane that is off': ('if (!(a_mask & (1u << p)))\n\t\t\t\tcontinue;\n\t\t\tconst float behind', 'if (!a_mask)\n\t\t\t\tcontinue;\n\t\t\tconst float behind'),
     'the depth is forgotten': ('a_out, a_tally, a_depth + 1);', 'a_out, a_tally, a_depth);'),
 }
 
