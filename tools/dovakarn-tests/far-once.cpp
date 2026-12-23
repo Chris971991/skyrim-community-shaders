@@ -97,7 +97,14 @@ namespace
 		const bool late = (a_s.flags & kBlendsLate) != 0;  // Terrain Blending draws it later, with "equal"
 		const bool writes = m == 6 && !late;               // group 0: "test and write"
 		const bool equal = late || (m != 6 && m != 9 && m != 4 && m != 3 && m != 2);
-		const bool cuts = !(a_s.alphaFlags & kAlphaTest) || (a_kept.number - kLitBase & kCutsHoles) || (equal && pre);
+		// The switch for the holes: up for the lists by shader; the plain list (group 0) finds it as the list before left it, here down
+		bool up = !writes;
+		uint32_t changed = 0;
+		if (writes && a_mode != Mode::Off)
+			CutHoles(up, changed);
+		if (writes && a_mode != Mode::Off)
+			Check(up && changed == 0x100, "the engine is told that the switch for the holes has moved");
+		const bool cuts = !(a_s.alphaFlags & kAlphaTest) || ((a_kept.number - kLitBase & kCutsHoles) && up) || (equal && pre);
 		return { equal ? pre : true, cuts, pre || writes, pre && writes, pre };
 	}
 

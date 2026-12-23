@@ -449,7 +449,7 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
   shader that cuts the holes, which Skyrim asks for only while a far tree fades in. Whole ones get it now too, also while they are drawn twice.
 - FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
-  shader on Windows' software card, and plants 27 faults that it has to find.
+  shader on Windows' software card, and plants 29 faults that it has to find.
 
 DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
 it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.

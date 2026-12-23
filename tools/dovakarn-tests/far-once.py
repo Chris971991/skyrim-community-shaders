@@ -27,6 +27,8 @@ FAULTS = {
     'the list keeps its old end': ('		a_last = static_cast<Pass*>(a_places.back().pass);\n		a_last->passGroupNext = nullptr;', '		(void)a_last;\n		static_cast<Pass*>(a_places.back().pass)->passGroupNext = nullptr;'),
     'the list goes round for ever': ('		a_last->passGroupNext = nullptr;\n', ''),
     'one pass is lost': ('for (size_t i = 0; i + 1 < a_places.size(); ++i)\n', 'for (size_t i = 0; i + 2 < a_places.size(); ++i)\n'),
+    'the switch for the holes stays down (far trees are solid cards)': ('			a_switch = true;\n', ''),
+    'the engine is not told of the switch': ('			a_changed |= kSwitchChanged;', '			a_changed |= 0 * kSwitchChanged;'),
     'the depth of what was left out never gets in': ('if (now < Blended[at.xy]) {', 'if (now < 0) {'),
     'the farther depth wins': ('if (now < Blended[at.xy]) {', 'if (now > Blended[at.xy]) {'),
     'the small picture is forgotten': ('\t\tBlended16[at.xy] = now;\n', ''),

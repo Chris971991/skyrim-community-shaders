@@ -115,6 +115,18 @@ namespace DovakarnFarOnce
 		return !a_look && a_number == kLitBase + (kPlainLit | kCutsHoles) && ForLook(a_mode, a_shape);
 	}
 
+	// The threshold for the holes reaches the shaders only while the engine's switch for it is up (AE 77386: else it hands out 0, and nothing is
+	// cut). The lists by shader raise it for their cut-out passes (AE 107642's step); the plain list these passes stand in never does, because
+	// nothing in it needed it: far trees came out as solid cards. The engine raises it itself right after that list, so it can stay up.
+	inline void CutHoles(bool& a_switch, uint32_t& a_changed)
+	{
+		constexpr uint32_t kSwitchChanged = 0x100;  // what the engine itself notes for it (AE 106583 + 0x1ED; 0x200 is the threshold's, CommonLib has the two names swapped)
+		if (!a_switch) {
+			a_switch = true;
+			a_changed |= kSwitchChanged;
+		}
+	}
+
 	// Near ones first: what is drawn once has no depth pass before it, so a far tree behind a hill would be lit for nothing when it comes first.
 	// The engine's list goes by the scene's tree. Rings of a quarter farther each; within a ring the same shader together, as few changes as can be.
 	inline uint32_t Ring(float a_nearest)

@@ -14,6 +14,7 @@
 //     lit pass goes without. Chosen shapes get the lit shader that cuts them, with the same threshold: the engine sets that by the alpha
 //     property, whatever the shader (AE 107630). Those shaders are Skyrim's own, already in everybody's shader cache.
 //   - What is drawn that way stands in one plain list (group 0 of the accumulator, drawn at AE 106583 + 0x1B7) in the order of the scene's tree.
+//     The engine's switch for cutting holes is down while it is drawn (nothing in it needed it), so it is raised first (CutHoles).
 //     [Perf] FarOnceNearFirst=1 puts the near ones first, so the card throws away what lies behind them before it is lit.
 //   - Right after those, before the sky (AE 106583 + 0x237), what was added to the scene's depth goes into the copies made after the depth
 //     pass, which everything later reads (the composite takes depth 1.0 for sky): Skyrim's own copy, or Terrain Blending's two pictures and its
@@ -212,6 +213,12 @@ namespace DovakarnFarOnce
 		{
 			static void thunk(RE::BSBatchRenderer::GeometryGroup* a_group, uint32_t a_flags)
 			{
+				if (mode != Mode::Off) {
+					uint32_t changed = 0;
+					CutHoles(globals::game::shadowState->GetRuntimeData().alphaTestEnabled, changed);
+					if (changed)
+						globals::game::stateUpdateFlags->set(static_cast<RE::BSGraphics::ShaderFlags>(changed));
+				}
 				if (mode != Mode::Off && nearFirst) {
 					const auto eye = Util::GetEyePosition();
 					NearFirst(a_group->passList.head, a_group->passList.tail, places, [&](const RE::BSRenderPass& a_pass) {

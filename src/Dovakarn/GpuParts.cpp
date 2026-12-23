@@ -86,7 +86,8 @@ namespace DovakarnShadows::Gpu
 			return part;
 		}
 
-		// A full-screen step of Skyrim's, by its shader's own name (ISHDR..., ISTemporalAA ...)
+		// A full-screen step of Skyrim's, by its shader's own name (ISHDR..., ISTemporalAA ...). Only what every BSShader has may be read here: the
+		// sun's lens flare counts as ImageSpace too, and it is no BSImagespaceShader (crash of 23/12/2026, 19:00:28, on originalShaderName).
 		uint32_t ScreenPart()
 		{
 			const auto* shader = globals::state->currentShader;
@@ -94,9 +95,7 @@ namespace DovakarnShadows::Gpu
 				return Fixed(Groups::current, Kind::FullScreen);
 			if (const auto it = byShader.find(shader); it != byShader.end())
 				return it->second;
-			const char* name = static_cast<const RE::BSImagespaceShader*>(shader)->originalShaderName;
-			if (!name || !*name)
-				name = shader->fxpFilename;
+			const char* name = shader->fxpFilename;
 			const uint32_t part = name && *name ? Named(name, true) : Fixed(Groups::current, Kind::FullScreen);
 			byShader.emplace(shader, part);
 			return part;
