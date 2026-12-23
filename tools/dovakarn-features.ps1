@@ -53,10 +53,13 @@ foreach ($feature in 'Wind', 'Look', 'Join', 'Ground') {
     "Shaders\$name$feature.hlsl"
   }
 }
-foreach ($folder in 'FarShade', 'GrassJoin', 'Ground') {
+foreach ($folder in 'FarShade', 'GrassJoin') {
   New-Item -ItemType Directory -Force (Join-Path $Out "Shaders\$folder") | Out-Null
   foreach ($file in Get-ChildItem (Join-Path $root "package\Shaders\$folder") -File) {
     Copy-Item $file.FullName (Join-Path $Out "Shaders\$folder\$($file.Name)") -Force
     "Shaders\$folder\$($file.Name)"
   }
 }
+New-Item -ItemType Directory -Force (Join-Path $Out 'Shaders\Ground') | Out-Null
+Copy-Item (Join-Path $root 'package\Shaders\Ground\Ground.hlsli') (Join-Path $Out 'Shaders\Ground\Ground.hlsli') -Force
+'Shaders\Ground\Ground.hlsli'

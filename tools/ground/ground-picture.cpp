@@ -27,7 +27,7 @@ int main(int argc, char** argv)
 	std::vector<Texture> files;
 	for (int i = 6; i < 12; ++i)
 		files.push_back(std::string(argv[i]) == "-" ? Flat(0.5f, 0.5f, 1, 1) : LoadDds(argv[i]));
-	look.layers = (std::string(argv[8]) == "-" ? 0 : 1) | (std::string(argv[11]) == "-" ? 0 : 2);
+	look.layers = uint32_t(get("layers", float((std::string(argv[8]) == "-" ? 0 : 1) | (std::string(argv[11]) == "-" ? 0 : 2))));
 	const Pictures pictures{ { &files[0], &files[3] }, { &files[1], &files[4] }, { &files[2], &files[5] } };
 	const auto pixel = Pixel("scene.hlsl", {});
 	const auto out = DrawGround(pixel.Get(), look, pictures, width, height, std::atoi(argv[5]));
