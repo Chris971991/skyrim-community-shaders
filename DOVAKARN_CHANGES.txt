@@ -512,10 +512,18 @@ What the card really pays (2026-12-23, branch dovakarn/card on top of dovakarn/o
   The load is left out of the table's rows and total. A test aid only: never served, and no frames a second are read while it is on.
 - Skyrim's own compute passes stand in the table by their names (ISVolumetricLightingGenerateCS and so on). "everything else: people and creatures"
   with five draws was the light shafts' volume under the name of what the shadow maps drew last.
-- src/Dovakarn/CardCuts.h: work left out because nothing reads its result, each behind a key in [Perf], read while the game runs.
+- src/Dovakarn/CardCuts.h: work that nobody sees, left out, each behind a key in [Perf], read while the game runs.
+  SsgiLess=1 (0: as Community Shaders): Screen Space GI's light pass is our own, features/Screen Space GI/Shaders/ScreenSpaceGI/giDovakarn.cs.hlsl
+  beside the official gi.cs.hlsl, which stays as it is. The same sum with less work a sample (what was worked out twice, once; what lies under
+  the surface's own plane or too far off to cover anything, not at all): about a quarter less time, the same picture to the last step of its
+  textures. It fits Epic's settings (denoiser and light on, every dot, one radius); with others, or without the file, the official pass runs.
+  SsgiFarSlices=4 (0: as near by) and SsgiFarFrom=12000: far off half as many directions, reached at one and a half times that distance. The mean
+  stays, the noise is that of half as far. Fewer steps would have made the hollows lighter.
   IblOnlyWhenOn=1 (0: as Community Shaders): the image based light's two passes run only while something uses them, which is its own switch
   or Effects 11's light shafts.
 - tools/dovakarn-tests/keep-busy.py (needs a graphics card) and card-cuts.py: both with a planted fault for every check.
+- tools/card: the real compute shaders on this PC's graphics card without the game (bench.cpp, bench.py). ssgi-test.py holds our light pass against the
+  official one over a tundra, a town and a far land, with planted faults; ssgi.py and shafts.py say what each pass costs.
 
 Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
 faint reflections in the lens. Off until a file says so: [Look] SunRays and SunFlare (0 to 2, 1 as built) in CommunityShaders_DovakarnServer.ini,

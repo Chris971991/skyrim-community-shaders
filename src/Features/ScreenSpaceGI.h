@@ -189,6 +189,8 @@ public:
 	winrt::com_ptr<ID3D11ComputeShader> prefilterNormalCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> radianceDisoccCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giCompute = nullptr;
+	winrt::com_ptr<ID3D11ComputeShader> giLessCompute = nullptr;  // Dovakarn: the same light and hollows with less work (Dovakarn/CardCuts.h)
+	ID3D11ComputeShader* GiCompute() const;                       // the one of the two that runs now
 	winrt::com_ptr<ID3D11ComputeShader> blurCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
 };

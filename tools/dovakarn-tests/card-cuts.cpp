@@ -61,6 +61,27 @@ int main()
 	Check(Tick() && on.iblOnlyWhenOn, "read again when it changed");
 	++DovakarnShadows::rereads;
 	Check(!Tick(), "and quiet when nothing of ours did");
+
+	const auto say = [&](const char* a_key, const char* a_value) { WritePrivateProfileStringA("Perf", a_key, a_value, own.c_str()); };
+	auto now = Read(own.c_str(), server.c_str());
+	Check(now.ssgiLess && now.ssgiFarSlices == 4 && now.ssgiFarFrom == 12000, "Screen Space GI: our pass, 4 directions from 12,000 units on");
+	say("SsgiLess", "0"), say("SsgiFarSlices", "6"), say("SsgiFarFrom", "20000");
+	now = Read(own.c_str(), server.c_str());
+	Check(!now.ssgiLess && now.ssgiFarSlices == 6 && now.ssgiFarFrom == 20000, "each of the three is read");
+	say("SsgiFarSlices", "-3"), say("SsgiFarFrom", "0");
+	now = Read(own.c_str(), server.c_str());
+	Check(now.ssgiFarSlices == 0 && now.ssgiFarFrom == 1000, "nonsense is put right");
+
+	Check(SsgiFits(true, true, false, 0, 512, 512, 0), "Epic's settings: our pass fits");
+	Check(!SsgiFits(false, true, false, 0, 512, 512, 0) && !SsgiFits(true, false, false, 0, 512, 512, 0) && !SsgiFits(true, true, true, 0, 512, 512, 0), "without the denoiser or the light, or with mirrors: not");
+	Check(!SsgiFits(true, true, false, 1, 512, 512, 0) && !SsgiFits(true, true, false, 2, 512, 512, 0), "at half and quarter size: not");
+	Check(!SsgiFits(true, true, false, 0, 256, 512, 0) && !SsgiFits(true, true, false, 0, 512, 512, 0.5f), "with two radii, or more light from afar: not");
+
+	on.ssgiFarSlices = 4, on.ssgiFarFrom = 12000;
+	Check(SsgiFar(8).slices == 4 && SsgiFar(8).from == 12000, "far off half of them");
+	Check(SsgiFar(3).slices == 3, "never more than near by");
+	on.ssgiFarSlices = 0;
+	Check(SsgiFar(8).slices == 8, "0: as near by");
 	std::printf("%d checked, %d failed\n", checked, failed);
 	return failed ? 1 : 0;
 }
