@@ -515,17 +515,19 @@ namespace DovakarnShadows::Schedule
 
 		// The sun's cameras and cull planes for this frame (AE 108496, vtable 0x10, from 107132 just before the jobs of 108492 list the objects the sun can
 		// see). Each job's culler gets some room behind its planes: each cascade's gather asks every listed object again with planes of its own,
-		// so nothing more is drawn, but an image can be gathered with room of its own (FarCascadeCache::ImagePlanes).
+		// so nothing more is drawn, but an image can be gathered with room of its own (FarCascadeCache::ImagePlanes). While the sun's light is hidden 108496
+		// writes no planes.
 		struct Sun_UpdateCamera
 		{
 			static bool thunk(RE::BSShadowDirectionalLight* a_light, const RE::NiCamera* a_view)
 			{
 				const bool result = func(a_light, a_view);
 				if (settings.farCascadeCache && settings.farCascadeRoom > 0) {
+					static Gather::RoomOnce given[64];
 					auto** cullers = At<void**>(a_light, 0x580);
-					for (uint32_t i = 0, count = cullers ? std::min(At<uint32_t>(a_light, 0x590), 64u) : 0; i < count; ++i)
+					for (uint32_t i = 0, count = cullers ? std::min<uint32_t>(At<uint32_t>(a_light, 0x590), static_cast<uint32_t>(std::size(given))) : 0; i < count; ++i)
 						if (cullers[i] && At<uint8_t>(cullers[i], kOwnPlanes))
-							Gather::GiveRoom(&At<float>(cullers[i], kPlanes), At<uint32_t>(cullers[i], kPlaneMask), 2.0f * settings.farCascadeRoom);
+							given[i].Give(&At<float>(cullers[i], kPlanes), At<uint32_t>(cullers[i], kPlaneMask), 2.0f * settings.farCascadeRoom);
 				}
 				return result;
 			}

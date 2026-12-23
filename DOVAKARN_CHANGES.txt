@@ -346,7 +346,8 @@ standing in the woods: 2 of 100 covered dots differed, all of them trees in a li
   the map is drawn the engine's way (ShadowRules.h Worth). 0: everywhere.
 - [Perf] FarCascadeRoom=64 (of the set): the engine's own jobs drop an object at the edge of what the sun can see in one frame and hand it over in the
   next. A kept map is now gathered with 64 units of room round those limits, and the jobs' lists with 128 (ShadowSchedule.cpp Sun_UpdateCamera,
-  the light's vtable slot 0x10), so such an object is in every image. What is drawn every frame keeps the engine's limits. 0: as before.
+  the light's vtable slot 0x10), so such an object is in every image. What is drawn every frame keeps the engine's limits. While the sun's light is
+  hidden the engine writes no limits, and none get room twice (ShadowGather.h RoomOnce). 0: as before.
 - FarCascadeEvery is 1 in the set (it was 2): the far map is drawn every frame.
 - ShadowVerify asks for its fresh map with the limits of the kept one, and names the still casters only one of the two has: shape, reference, base,
   place, size, how far outside the limits, and whether its 3D is there, shown and faded in.

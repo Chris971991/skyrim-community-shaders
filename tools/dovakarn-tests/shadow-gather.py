@@ -28,6 +28,8 @@ FAULTS = {
     'an old verdict stays': ('(e->marks & ~kVerdict) | a_verdict', 'e->marks | a_verdict'),
     'the table is not emptied': ('if (++stamp >= (1u << 26))', 'if (stamp >= (1u << 26))'),
     'the room is taken away instead': ('a_planes[p * 4 + 3] -= a_room;', 'a_planes[p * 4 + 3] += a_room;'),
+    'room on top of room': ('if (!std::memcmp(a_planes, left, sizeof(left)))\n\t\t\t\treturn;', ''),
+    'what was written is remembered, not what was left': ('std::memcpy(left, a_planes, sizeof(left));', 'std::memcpy(left, a_planes, sizeof(left)), GiveRoom(left, a_mask, -a_room);'),
     'no room': ('a_planes[p * 4 + 3] -= a_room;', 'a_planes[p * 4 + 3] -= a_room * 0;'),
     'a plane that is off gets room': ('if (a_mask & (1u << p))\n\t\t\t\ta_planes', 'if (a_mask)\n\t\t\t\ta_planes'),
     'how far beyond, without its size': ('- pl[3]) - a_ball[3];', '- pl[3]) - a_ball[3] * 0;'),

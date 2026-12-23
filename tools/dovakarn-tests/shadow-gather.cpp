@@ -567,6 +567,20 @@ namespace
 			GiveRoom(list.planes, list.mask, 2 * kRoom);
 			GiveRoom(none.planes, none.mask, 0);
 			Check(!std::memcmp(none.planes, frame.planes, sizeof(none.planes)), "no room: the planes as they were");
+			// the engine writes the planes in one frame, in the next two it does not, then the same ones again, then others
+			RoomOnce once;
+			float planes[24];
+			std::memcpy(planes, frame.planes, sizeof(planes));
+			for (int f = 0; f < 3; ++f) {
+				once.Give(planes, frame.mask, 2 * kRoom);
+				Check(!std::memcmp(planes, list.planes, sizeof(planes)), "room given once, frame " + std::to_string(f));
+			}
+			std::memcpy(planes, frame.planes, sizeof(planes));
+			once.Give(planes, frame.mask, 2 * kRoom);
+			Check(!std::memcmp(planes, list.planes, sizeof(planes)), "the same planes written again: room again");
+			std::memcpy(planes, image.planes, sizeof(planes));
+			once.Give(planes, frame.mask, kRoom);
+			Check(std::memcmp(planes, image.planes, sizeof(planes)) != 0, "others: room for those");
 			for (int p = 0; p < 6; ++p)
 				if (!(frame.mask & (1u << p)))
 					Check(!std::memcmp(image.planes + p * 4, frame.planes + p * 4, 16), "a plane that is off is left alone");

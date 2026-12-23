@@ -205,6 +205,21 @@ namespace DovakarnShadows::Gather
 			if (a_mask & (1u << p))
 				a_planes[p * 4 + 3] -= a_room;
 	}
+	// For planes the engine writes most frames, not all (none while the sun is hidden): room once for each time they were written, never on top of room
+	class RoomOnce
+	{
+	public:
+		void Give(float* a_planes, uint32_t a_mask, float a_room)
+		{
+			if (!std::memcmp(a_planes, left, sizeof(left)))
+				return;  // as we left them: nobody has written them since
+			GiveRoom(a_planes, a_mask, a_room);
+			std::memcpy(left, a_planes, sizeof(left));
+		}
+
+	private:
+		float left[24]{};
+	};
 	// How far a ball lies behind the plane it is furthest behind: above 0 the engine drops it
 	inline float Beyond(const float* a_planes, uint32_t a_mask, const float* a_ball)
 	{
