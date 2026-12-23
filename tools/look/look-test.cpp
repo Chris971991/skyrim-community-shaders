@@ -953,9 +953,11 @@ static std::string FieldWrong(const Fault& fault = {})
 		for (int c = 0; c < 3; ++c)
 			if (std::abs(green[c] - today.second[c]) > 0.01f)
 				return "green grass is touched";
-	if (!(wheat.first[2] > 2 * today.first[2]))
+	if (!(wheat.first[2] > 2.3f * today.first[2]))
 		return "wheat is as orange as the straw was";
-	if (!(olive.first[1] > wheat.first[1] + 0.05f && rust.first[1] < wheat.first[1] - 0.1f && rust.first[0] < wheat.first[0]))
+	if (!(rust.first[2] > 2.3f * today.first[2]))
+		return "rust is orange: whoever stands in it has an orange field";
+	if (!(olive.first[1] > wheat.first[1] + 0.05f && rust.first[1] < wheat.first[1] - 0.05f && rust.first[0] < 0.85f * wheat.first[0]))
 		return "every place has the same colour";
 	return "";
 }
@@ -996,7 +998,7 @@ static std::string FlatGrassWrong(const Fault& fault = {})
 		least = std::min(least, flat[1] / flat[0]), most = std::max(most, flat[1] / flat[0]);
 	}
 	std::printf("     40 places 900 units apart: flat grass's green as a share of its red goes from %.2f to %.2f\n", least, most);
-	return most - least > 0.15f ? "" : "every place has the same colour";
+	return most - least > 0.1f ? "" : "every place has the same colour";
 }
 
 static std::string FlowerWrong(const Fault& fault = {})
@@ -1256,8 +1258,9 @@ int main(int count, char** words)
 	good("grass: shade at its foot, calm plumes, the hue it had, off is today's", GrassWrong());
 	caught("orange grass", GrassWrong({ "lit *= Straw(blade);", "lit *= Straw(blade) * float3(1, 0.85, 0.6);" }));
 	caught("shade that is not there", GrassWrong({ "diffuseColor = Look::Grass(diffuseColor * shade, albedo);", "diffuseColor = Look::Grass(diffuseColor, albedo);" }));
-	good("a field is not one colour: wheat, olive and rust by place, none as orange as today's straw, green grass untouched, off is off", FieldWrong());
+	good("a field is not one colour: wheat, olive and rust by place, none of them orange, green grass untouched, off is off", FieldWrong());
 	caught("light coloured twice", FieldWrong({ "through = lerp(albedo, FieldLight(albedo), FIELD_THROUGH * dry);", "through = albedo;" }));
+	caught("rust as red as it was at first", FieldWrong({ "albedo = FieldColour(", "albedo = lerp(1, float3(1.2, 1, 0.8), input.Field.y * dry) * FieldColour(" }));
 	caught("one colour everywhere", FieldWrong({ "float3(input.Field.xy, 1)", "float3(0, 0, 1)" }));
 	caught("green grass painted", FieldWrong({ "albedo = FieldColour(", "albedo = 1.1 * FieldColour(" }));
 	good("rosy seed heads, flowers, white tufts and green leaves keep their colour in every place, straw does not", FlowerWrong());

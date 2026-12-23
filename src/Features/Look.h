@@ -43,7 +43,7 @@ class ConstantBuffer;
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 7;
+	static constexpr int kShaderRevision = 8;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }

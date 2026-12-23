@@ -541,6 +541,9 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
 - [Look] in CommunityShaders_DovakarnServer.ini, read while the game runs: Field=1 (0: today's grass), FieldKind=1 (1 autumn steppe, what players
   get; 2 more rust; 3 more green; 4 pale and short), FieldTall=1 (all heights times this),
   FieldSpare=0 (flat far grass brighter by this share, -0.2 is a fifth darker).
+- Read in the game (ref-1, noon, 3440x1440, Epic, median of 20 s): 11.56 and 11.89 ms a frame with the field, 11.97 without; lit grass 0.95 against
+  0.97 ms, its depth pass 0.87 against 0.92.
+- The rust is a brown, not a red: whoever stands in a rust patch had an orange field again with the first numbers. The test holds it.
 - Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 898, the depth pixel none.
 - tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off; rosy, violet and yellow flowers, white
   tufts and green leaves keep their colour in every place; each with planted faults.
