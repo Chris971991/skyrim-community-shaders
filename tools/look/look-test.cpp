@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <random>
+#include <array>
 #include <sstream>
 
 using namespace DovakarnLook;
@@ -760,6 +761,55 @@ static std::string GrassWrong(const Fault& fault = {})
 	return "";
 }
 
+static std::string FieldWrong(const Fault& fault = {})
+{
+	// Straw at the left and a green blade at the right, in a place that is neither damp nor rusty, in a damp one and in a rusty one
+	std::vector<float> blade;
+	for (int y = 0; y < 32; ++y)
+		for (int x = 0; x < 32; ++x)
+			for (const float c : x < 16 ? std::initializer_list<float>{ 0.40f, 0.33f, 0.14f, 1 } : std::initializer_list<float>{ 0.18f, 0.27f, 0.08f, 1 })
+				blade.push_back(c);
+	const std::vector<float> ones(32 * 32 * 4, 1.0f);
+	const Texture texture = MakeTexture(32, 32, DXGI_FORMAT_R32G32B32A32_FLOAT, blade.data(), 16), white = MakeTexture(32, 32, DXGI_FORMAT_R32G32B32A32_FLOAT, ones.data(), 16);
+	const std::vector<D3D_SHADER_MACRO> defines{ { "GRASS_LIGHTING", nullptr }, { "LOOK", nullptr } };
+	const auto ours = Pixel("RunGrass.hlsl", defines, fault);
+	float frame[45][4]{}, shared[64][4]{}, features[64][4]{};
+	for (int i = 0; i < 4; ++i)
+		frame[i][i] = frame[4 + i][i] = frame[8 + i][i] = frame[43][i] = frame[44][i] = 1;
+	frame[42][0] = 1;
+	shared[25][0] = -0.95f, shared[25][2] = 0.3f;  // a low sun behind the blade
+	shared[26][0] = shared[26][1] = shared[26][2] = 0.75f;
+	for (int row : { 38, 39, 40 })
+		shared[row][3] = 0.35f;
+	features[0][0] = 20, features[0][1] = 0.5f, features[0][2] = 1, features[1][0] = 1, features[1][1] = 0.03f;
+	const float zeros[64][4]{};
+	// the middle of a blade, straw's and the green one's, as shares of its red
+	const auto run = [&](const char* place, float amount) {
+		const auto before = Before("RunGrass.hlsl", defines, "o.HPosition = clip; o.Color = float4(1, 1, 1, 1); o.TexCoord = float3(at, 1); o.VertexNormal = float4(0.2, 0.3, 0.93, 0.4 * (1 - at.y)); "
+			"o.WorldPosition = float4(at * 100 + 200, -60, 1); o.PreviousWorldPosition = o.WorldPosition; o.ViewSpacePosition = float3(at, 200); o.Field = " + std::string(place) + ";");
+		GpuLook look;
+		look.field[0] = amount, look.field[1] = 1, look.field[2] = 1;
+		const auto b12 = Constants(frame, sizeof(frame)), b5 = Constants(shared, sizeof(shared)), b6 = Constants(features, sizeof(features)), none = Constants(zeros, sizeof(zeros)), b13 = Constants(&look, sizeof(look));
+		const auto p = ReadBack(Draw(ours.Get(), 32, 32, { { 0, &texture }, { 1, &white } }, { { 0, none.Get() }, { 4, none.Get() }, { 5, b5.Get() }, { 6, b6.Get() }, { 11, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } }, before.Get()));
+		const auto dot = [&](int x) { const float* d = &p[(16 * 32 + x) * 4]; return std::array<float, 3>{ d[0], d[1] / d[0], d[2] / d[0] }; };
+		return std::pair{ dot(4), dot(28) };
+	};
+	const char *dry = "float3(0, 0, 0.5)", *damp = "float3(1, 0, 0.5)", *rusty = "float3(0, 1, 0.5)";
+	const auto today = run(dry, 0), elsewhere = run(rusty, 0), wheat = run(dry, 1), olive = run(damp, 1), rust = run(rusty, 1);
+	std::printf("     straw's green and blue as shares of its red: today %.2f %.2f; wheat %.2f %.2f, olive %.2f %.2f, rust %.2f %.2f\n", today.first[1], today.first[2], wheat.first[1], wheat.first[2], olive.first[1], olive.first[2], rust.first[1], rust.first[2]);
+	if (today != elsewhere)
+		return "off is not off";
+	for (const auto& [straw, green] : { wheat, olive, rust })
+		for (int c = 0; c < 3; ++c)
+			if (std::abs(green[c] - today.second[c]) > 0.01f)
+				return "green grass is touched";
+	if (!(wheat.first[2] > 2 * today.first[2]))
+		return "wheat is as orange as the straw was";
+	if (!(olive.first[1] > wheat.first[1] + 0.05f && rust.first[1] < wheat.first[1] - 0.1f && rust.first[0] < wheat.first[0]))
+		return "every place has the same colour";
+	return "";
+}
+
 static std::string LeafWrong(const Fault& fault = {})
 {
 	// A leaf, dry grass, bark and rock at every distance, the sun behind and in front: the functions themselves
@@ -935,6 +985,10 @@ int main(int count, char** words)
 	good("grass: shade at its foot, calm plumes, the hue it had, off is today's", GrassWrong());
 	caught("orange grass", GrassWrong({ "lit *= Straw(blade);", "lit *= Straw(blade) * float3(1, 0.85, 0.6);" }));
 	caught("shade that is not there", GrassWrong({ "diffuseColor = Look::Grass(diffuseColor * shade, albedo);", "diffuseColor = Look::Grass(diffuseColor, albedo);" }));
+	good("a field is not one colour: wheat, olive and rust by place, none as orange as today's straw, green grass untouched, off is off", FieldWrong());
+	caught("light coloured twice", FieldWrong({ "through = lerp(albedo, FieldLight(albedo), FIELD_THROUGH * dry);", "through = albedo;" }));
+	caught("one colour everywhere", FieldWrong({ "float3(input.Field.xy, 1)", "float3(0, 0, 1)" }));
+	caught("green grass painted", FieldWrong({ "albedo = FieldColour(", "albedo = 1.1 * FieldColour(" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());
 	caught("near leaves lit twice", LeafWrong({ "smoothstep(7000, 12000, length(fromCamera))", "1" }));
 	caught("flat grass pale at the edge of the real one", LeafWrong({ "smoothstep(6000, 8192, length(fromCamera))", "FarAway(fromCamera)" }));

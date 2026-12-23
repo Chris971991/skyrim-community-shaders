@@ -52,7 +52,7 @@ namespace RE
 namespace DovakarnGrassJoin
 {
 	// Raise when RunGrass.hlsl's vertex shader or GrassJoin.hlsli changes: it is in the name of the compiled shaders' files
-	inline constexpr int kShaderRevision = 1;
+	inline constexpr int kShaderRevision = 2;
 
 	// Beside the game's own descriptor bits of a grass vertex shader: the one that draws joined grass
 	inline constexpr uint32_t kJoined = 1u << 30;

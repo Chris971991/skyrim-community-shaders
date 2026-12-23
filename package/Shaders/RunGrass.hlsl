@@ -43,6 +43,9 @@ struct VS_OUTPUT
 	float4 WorldPosition: POSITION1;
 	float4 PreviousWorldPosition: POSITION2;
 	float4 VertexNormal: POSITION4;
+#	if defined(LOOK) && !defined(RENDER_DEPTH)
+	nointerpolation float3 Field: TEXCOORD5;  // damp, rust, the tuft's own number
+#	endif
 };
 #else
 struct VS_OUTPUT
@@ -85,6 +88,10 @@ cbuffer PerGeometry : register(
 	float3 ScaleMask : packoffset(c21);
 	float ShadowClampValue : packoffset(c21.w);
 }
+
+#if defined(LOOK) && defined(GRASS_LIGHTING)
+#	include "Look/GrassField.hlsli"
+#endif
 
 #ifdef VSHADER
 
@@ -191,7 +198,7 @@ void GetWindDisplacement(VS_INPUT input, float height, out GrassLean lean, out f
 #	endif  // WIND
 
 #	ifdef GRASS_LIGHTING
-float4 GetMSPosition(VS_INPUT input, float3x3 world3x3)
+float4 GetMSPosition(VS_INPUT input, float3x3 world3x3, float3 fieldSize = 1)
 #	else
 float4 GetMSPosition(VS_INPUT input)
 #	endif
@@ -199,6 +206,9 @@ float4 GetMSPosition(VS_INPUT input)
 	float3 inputPosition = input.Position.xyz * (input.InstanceData4.yyy * ScaleMask.xyz + float3(1, 1, 1));
 
 #	ifdef GRASS_LIGHTING
+#		if defined(LOOK)
+	inputPosition *= fieldSize;
+#		endif
 	float3 transformedPosition = mul(world3x3, inputPosition);
 	float4 msPosition;
 	msPosition.xyz = input.InstanceData1.xyz + transformedPosition;
@@ -241,7 +251,18 @@ VS_OUTPUT main(VS_INPUT input)
 
 	float3x3 world3x3 = float3x3(input.InstanceData2.xyz, input.InstanceData3.xyz, float3(input.InstanceData4.x, input.InstanceData2.w, input.InstanceData3.w));
 
-	float4 msPosition = GetMSPosition(input, world3x3);
+#		if defined(LOOK)
+	// Where the tuft stands decides its colour and its height: the depth pass and the lit one must get the same number
+	precise float3 field = float3(0, 0, 1);
+	[branch] if (LookField.x > 0)
+	{
+		field = FieldOf(mul(World, float4(input.InstanceData1.xyz, 1)).xyz + FrameBuffer::CameraPosAdjust.xyz);
+	}
+	const float3 fieldSize = float3(1, 1, field.z);
+#		else
+	const float3 fieldSize = 1;
+#		endif
+	float4 msPosition = GetMSPosition(input, world3x3, fieldSize);
 
 #		ifdef WIND
 	GrassLean lean;
@@ -282,7 +303,7 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.ViewSpacePosition = mul(WorldView, msPosition).xyz;
 	vsout.WorldPosition = mul(World, msPosition);
 
-	float4 previousMsPosition = GetMSPosition(input, world3x3);
+	float4 previousMsPosition = GetMSPosition(input, world3x3, fieldSize);
 
 #		ifdef GRASS_COLLISION
 	previousMsPosition.xyz += previousDisplacement;
@@ -298,6 +319,9 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.VertexNormal.xyz = LeanGrassNormal(lean, vsout.VertexNormal.xyz, Wind::Give(input.Color.w));
 #		endif  // WIND
 	vsout.VertexNormal.w = input.Color.w;
+#		if defined(LOOK) && !defined(RENDER_DEPTH)
+	vsout.Field = float3(field.xy, FieldHash(input.InstanceData1.xy * 0.37));
+#		endif
 
 	return vsout;
 }
@@ -621,6 +645,16 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				endif  // SKYLIGHTING
 
 	float3 albedo = baseColor.xyz * vertexColor;
+	float3 through = albedo;
+#				if defined(LOOK)
+	[branch] if (LookField.x > 0)
+	{
+		const float dry = FieldDry(albedo);
+		albedo = FieldColour(albedo, float3(input.Field.xy, 1), input.Field.z, saturate(1 - input.TexCoord.y));
+		// Light that comes through a dry blade has been through its colour once, not twice: twice is what made straw orange
+		through = lerp(albedo, FieldLight(albedo), FIELD_THROUGH * dry);
+	}
+#				endif
 
 	float dirSoftShadow = dirDetailedShadow;
 #				if defined(SKYLIGHTING_SHADOW_VIS)
@@ -701,7 +735,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				endif
 
 	diffuseColor += directionalAmbientColor;
-	diffuseColor += subsurfaceColor * albedo;
+	diffuseColor += subsurfaceColor * through;
 	diffuseColor *= albedo;
 
 	directionalAmbientColor *= albedo;

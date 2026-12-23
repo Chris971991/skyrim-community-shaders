@@ -451,3 +451,18 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 - FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
   shader on Windows' software card, and plants 17 faults that it has to find.
+
+A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dovakarn/grassjoin). Part of the look: on where the look is on.
+- Skyrim's tundra is six nearly alike yellow pictures of grass in one height, and light that came through a blade was multiplied with the
+  blade's colour twice, which turned straw into orange. Now the place a tuft stands on decides: wheat on most of the ground, olive where it is
+  damp, rust brown in patches, taller and shorter grass, pale heads, a darker and greener foot, and no two tufts beside each other quite alike.
+- Only the place counts (four cheap noises, 430 to 6,100 units wide): every player sees the same field, and nothing in the grass cache, the
+  records or the pictures of grass changes. Only dry grass is touched: green blades, flowers, leaves, moss and stones keep their colour.
+- The tuft's height is one number for both passes and both frames, taken before the wind, so grass moves as it did. Grass is about a tenth
+  shorter on average, so less of it is drawn over each other.
+- features/Look/Shaders/Look/GrassField.hlsli: the noise, the colours and the numbers of up to four kinds of field. It is written by
+  local-tools/looks-distance/grass/put.sh out of the same file the offline pictures are drawn with; do not edit the numbers here.
+- [Look] in CommunityShaders_DovakarnServer.ini, read while the game runs: Field=1 (0: today's grass), FieldKind=1 (1 autumn steppe, what players
+  get; 2 more rust; 3 more green; 4 pale and short), FieldTall=1 (all heights times this).
+- Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 875, the depth pixel none.
+- tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off, with three planted faults.
