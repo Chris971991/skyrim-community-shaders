@@ -17,6 +17,7 @@
 #include "Features/CSEditor.h"
 
 #include "Dovakarn/FarShade.h"
+#include "Dovakarn/GpuParts.h"
 #include "Hooks.h"
 
 struct DepthStates
@@ -206,7 +207,7 @@ void Deferred::ReflectionsPrepasses()
 
 	globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);  // Run OMSetRenderTargets again
 
-	Feature::ForEachLoadedFeature("ReflectionsPrepass", [](Feature* feature) { feature->ReflectionsPrepass(); }, true);
+	Feature::ForEachLoadedFeature("ReflectionsPrepass", [](Feature* feature) { DovakarnShadows::Gpu::NamedScope scope([&] { return feature->GetShortName(); }); feature->ReflectionsPrepass(); }, true);
 }
 
 void Deferred::EarlyPrepasses()
@@ -229,7 +230,7 @@ void Deferred::EarlyPrepasses()
 	// Shadow maps have just been rendered — upload BSShadowDirectionalLight data to t98.
 	CopyShadowLightData();
 
-	Feature::ForEachLoadedFeature("EarlyPrepass", [](Feature* feature) { feature->EarlyPrepass(); }, true);
+	Feature::ForEachLoadedFeature("EarlyPrepass", [](Feature* feature) { DovakarnShadows::Gpu::NamedScope scope([&] { return feature->GetShortName(); }); feature->EarlyPrepass(); }, true);
 }
 
 void Deferred::PrepassPasses()
@@ -245,7 +246,7 @@ void Deferred::PrepassPasses()
 	auto context = globals::d3d::context;
 	context->OMSetRenderTargets(0, nullptr, nullptr);  // Unbind all bound render targets
 
-	Feature::ForEachLoadedFeature("Prepass", [](Feature* feature) { feature->Prepass(); }, true);
+	Feature::ForEachLoadedFeature("Prepass", [](Feature* feature) { DovakarnShadows::Gpu::NamedScope scope([&] { return feature->GetShortName(); }); feature->Prepass(); }, true);
 }
 
 void Deferred::StartDeferred()
@@ -339,8 +340,10 @@ void Deferred::DeferredPasses()
 		sss.DrawSSS();
 
 	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
-	if (dynamicCubemaps.loaded)
+	if (dynamicCubemaps.loaded) {
+		DovakarnShadows::Gpu::NamedScope scope([] { return std::string("DynamicCubemaps::Update"); });
 		dynamicCubemaps.UpdateCubemap();
+	}
 
 	auto& ibl = globals::features::ibl;
 

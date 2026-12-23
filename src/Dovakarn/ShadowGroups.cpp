@@ -1,6 +1,7 @@
 #include "Dovakarn/ShadowGroups.h"
 
 #include "Dovakarn/FarCascadeCache.h"
+#include "Dovakarn/GpuParts.h"
 #include "Dovakarn/ShadowSchedule.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
@@ -220,6 +221,7 @@ namespace DovakarnShadows::Groups
 				(total / f * drawNs + blockSwitches / f * switchNs) / 1e6, total / f, drawNs, blockSwitches / f, switchNs, logMs);
 			if (place == Place::World)
 				LogShadows();
+			Gpu::Log(where, Where());
 			logMs = (Ticks() - began) * toMs;
 		}
 	}
@@ -238,6 +240,7 @@ namespace DovakarnShadows::Groups
 		last = now;
 		current = a_to;
 		++switches;
+		Gpu::Part(a_to);
 	}
 
 	namespace
@@ -261,6 +264,7 @@ namespace DovakarnShadows::Groups
 			worst = Sums{};
 			frames = over33 = over100 = 0;
 			blockSwitches = 0;
+			Gpu::Clear();
 		}
 
 		// What one draw and one change of part cost on this PC, counters warm: said beside the numbers
@@ -329,6 +333,7 @@ namespace DovakarnShadows::Groups
 
 	void Reset()
 	{
+		Gpu::Forget();
 		ClearBlock();
 		ClearFrame();
 		std::fill(std::begin(lights), std::end(lights), LightRow{});
@@ -395,6 +400,8 @@ namespace DovakarnShadows::Groups
 	void PresentDone()
 	{
 		if (!settings.shadowStats) {
+			if (active || Gpu::Going())
+				Gpu::Forget();
 			active = false;
 			return;
 		}
@@ -419,11 +426,13 @@ namespace DovakarnShadows::Groups
 			return;
 		}
 		strangers = 0;
+		Gpu::FrameEnd((ticks[static_cast<size_t>(Group::Present)] + (current == Group::Present ? Ticks() - last : 0)) * toMs);
 		Switch(Group::GameUpdate);
 		if (!partial)
 			EndFrame();
 		partial = false;
 		ClearFrame();
+		Gpu::FrameBegin();
 	}
 
 	void LocalGathered(const void* a_light, int64_t a_ticks, bool a_held)
