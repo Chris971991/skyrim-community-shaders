@@ -8,11 +8,9 @@
 
 #include "Buffer.h"
 #include "Dovakarn/DayFire.h"
-#include "Dovakarn/MainCamera.h"
 #include "Dovakarn/Sunlight.h"
 #include "DovakarnShadows.h"
 #include "Features/ScreenSpaceGI.h"
-#include "Features/Skylighting.h"
 #include "Globals.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -23,13 +21,11 @@ namespace
 	constexpr UINT kSlot = 13;       // of the pixel shaders; the wind's is the vertex shaders'
 	constexpr UINT kVertexSlot = 3;  // for the grass's vertex shader: no vertex shader of the game's or ours has anything there
 	constexpr UINT kDepthSlot = 17;  // SharedData::DepthTexture
-	constexpr UINT kRoofSlot = 102, kRoofSamplerSlot = 13, kRoofNumbersSlot = 10;  // Look/DeepRoof.hlsli; nobody else's in the last pass
-	constexpr uint32_t kSlabs = 8, kRoofGrid[3]{ 128, 128, 64 };                    // one for every second probe of Skylighting
 
 	// The game's folder must hold all of it: a shader compiled without its half would be kept for good
 	constexpr const wchar_t* kFiles[] = { L"Data/Shaders/Look/Look.hlsli", L"Data/Shaders/Look/Clouds.hlsli", L"Data/Shaders/ISHDRLook.hlsl", L"Data/Shaders/ISSAOCompositeLook.hlsl",
 		L"Data/Shaders/ISTemporalAALook.hlsl", L"Data/Shaders/SkyLook.hlsl", L"Data/Shaders/LightingLook.hlsl", L"Data/Shaders/RunGrassLook.hlsl",
-		L"Data/Shaders/EffectLook.hlsl", L"Data/Shaders/Look/SharpenCS.hlsl", L"Data/Shaders/Look/DeepRoof.hlsli", L"Data/Shaders/Look/DeepRoofCS.hlsl" };
+		L"Data/Shaders/EffectLook.hlsl", L"Data/Shaders/Look/SharpenCS.hlsl" };
 
 	// The types with a shader in ChangesShader
 	constexpr RE::BSShader::Type kTypes[] = { RE::BSShader::Type::ImageSpace, RE::BSShader::Type::Sky, RE::BSShader::Type::Lighting, RE::BSShader::Type::Grass,
@@ -149,10 +145,8 @@ void Look::PostPostLoad()
 	loaded = available && switches.enabled;
 }
 
-void Look::CompileOwn()
+void Look::CompileSharpen()
 {
-	deepRoof.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\Look\\DeepRoofCS.hlsl", {}, "cs_5_0")));
-	slabs = 0;
 	sharpen.attach(static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\Look\\SharpenCS.hlsl", {}, "cs_5_0")));
 	if (!sharpenNumbers)
 		sharpenNumbers = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SharpenNumbers>(), "Look::SharpenNumbers");
@@ -162,7 +156,7 @@ void Look::ClearShaderCache()
 {
 	DovakarnSunlight::ClearShaderCache();
 	if (loaded)
-		CompileOwn();
+		CompileSharpen();
 }
 
 void Look::PollSwitches()
@@ -179,7 +173,7 @@ void Look::PollSwitches()
 
 	loaded = switches.enabled;
 	if (loaded) {
-		CompileOwn();
+		CompileSharpen();
 	} else {
 		PutBack(globals::game::sky);
 		ID3D11Buffer* none = nullptr;
@@ -381,10 +375,10 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; shade at noon {:.2f}, light under deep roofs {:.2f}; the Reach {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}, in a white fog's colour {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; shade at noon {:.2f}; the Reach {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}, in a white fog's colour {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
-			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.mist[3], slabs >= kSlabs ? DovakarnLook::RoofLight(m, switches.tuning) : 0.0f, m.kind.reach, now.fire[0], now.fire[3], land.sun, land.sky, land.inFog, game.from, game.to, game.power, game.most, ours.from,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.mist[3], m.kind.reach, now.fire[0], now.fire[3], land.sun, land.sky, land.inFog, game.from, game.to, game.power, game.most, ours.from,
 			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};
@@ -449,7 +443,7 @@ void Look::Bind()
 void Look::BeginPicture()
 {
 	Bind();
-	pictureHasDepth = loaded && (now.fire[0] > 0 || now.airColour[3] > 0 || now.mist[3] > 0 || (slabs >= kSlabs && DovakarnLook::RoofLight(moment, switches.tuning) > 0));
+	pictureHasDepth = loaded && (now.fire[0] > 0 || now.airColour[3] > 0 || now.mist[3] > 0);
 	if (!pictureHasDepth)
 		return;
 	// The engine takes the depth off its targets before it finishes the picture (Main_PostProcessing), so it can be read here; behind an upscaler it is as big as the picture by now.
@@ -467,73 +461,6 @@ void Look::BeginPicture()
 			target->Release();
 	ID3D11ShaderResourceView* depth = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV;
 	context->PSSetShaderResources(kDepthSlot, 1, &depth);
-	BindDeepRoofs();
-}
-
-void Look::FindDeepRoofs()
-{
-	const auto& sky = globals::features::skylighting;
-	if (!loaded || !deepRoof || !sky.loaded || !sky.texProbeArray || DovakarnLook::RoofLight(moment, switches.tuning) <= 0) {
-		slabs = 0;
-		return;
-	}
-	auto* context = globals::d3d::context;
-	if (!deepRoofs) {
-		const D3D11_TEXTURE3D_DESC desc{ kRoofGrid[0], kRoofGrid[1], kRoofGrid[2], 1, DXGI_FORMAT_R8_UNORM, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, 0, 0 };
-		D3D11_SHADER_RESOURCE_VIEW_DESC seen{ .Format = desc.Format, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D };
-		seen.Texture3D = { 0, 1 };
-		D3D11_UNORDERED_ACCESS_VIEW_DESC writes{ .Format = desc.Format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D };
-		writes.Texture3D = { 0, 0, desc.Depth };
-		deepRoofs = std::make_unique<Texture3D>(desc, "Look::DeepRoofs");
-		deepRoofs->CreateSRV(seen);
-		deepRoofs->CreateUAV(writes);
-		slab = std::make_unique<ConstantBuffer>(ConstantBufferDesc<Slab>(), "Look::Slab");
-		roofNumbers = std::make_unique<ConstantBuffer>(ConstantBufferDesc<DovakarnLook::GpuRoof>(), "Look::RoofNumbers");
-		D3D11_SAMPLER_DESC sampler{};
-		sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-		sampler.MaxLOD = D3D11_FLOAT32_MAX;
-		DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&sampler, wraps.put()));
-	}
-
-	globals::profiler->BeginPass("Look::DeepRoofs");
-	slab->Update(Slab{ { 0, 0, slabs % kSlabs * (kRoofGrid[2] / kSlabs), 0 } });
-	ID3D11Buffer* from = slab->CB();
-	ID3D11ShaderResourceView* probes = sky.texProbeArray->srv.get();
-	ID3D11UnorderedAccessView* out = deepRoofs->uav.get();
-	context->CSSetConstantBuffers(0, 1, &from);
-	context->CSSetShaderResources(0, 1, &probes);
-	context->CSSetUnorderedAccessViews(0, 1, &out, nullptr);
-	context->CSSetShader(deepRoof.get(), nullptr, 0);
-	context->Dispatch(kRoofGrid[0] / 8, kRoofGrid[1] / 8, kRoofGrid[2] / kSlabs / 8);
-	from = nullptr, probes = nullptr, out = nullptr;
-	context->CSSetConstantBuffers(0, 1, &from);
-	context->CSSetShaderResources(0, 1, &probes);
-	context->CSSetUnorderedAccessViews(0, 1, &out, nullptr);
-	context->CSSetShader(nullptr, nullptr, 0);
-	globals::profiler->EndPass();
-	slabs = slabs + 1 < 2 * kSlabs ? slabs + 1 : kSlabs;
-}
-
-void Look::BindDeepRoofs()
-{
-	const auto& camera = DovakarnCamera::Now();
-	if (slabs < kSlabs || !camera.known)
-		return;
-	const auto numbers = DovakarnLook::FillRoof(DovakarnLook::RoofLight(moment, switches.tuning), camera.at, camera.right, camera.up, camera.ahead, camera.back);
-	if (numbers.eye[3] <= 0)
-		return;
-	roofNumbers->Update(numbers);
-	auto* context = globals::d3d::context;
-	ID3D11Buffer* camera_ = roofNumbers->CB();
-	ID3D11ShaderResourceView* seen = deepRoofs->srv.get();
-	ID3D11SamplerState* sampler = wraps.get();
-	context->PSSetConstantBuffers(kRoofNumbersSlot, 1, &camera_);
-	context->PSSetShaderResources(kRoofSlot, 1, &seen);
-	theirSampler = nullptr;
-	context->PSGetSamplers(kRoofSamplerSlot, 1, theirSampler.put());  // (the engine remembers what it put in each of the sixteen and does not put it there twice)
-	context->PSSetSamplers(kRoofSamplerSlot, 1, &sampler);
-	roofsBound = true;
 }
 
 void Look::EndPicture()
@@ -542,13 +469,4 @@ void Look::EndPicture()
 		return;
 	ID3D11ShaderResourceView* depth = Util::GetCurrentSceneDepthSRV(true);  // what State::UpdateSharedData puts there
 	globals::d3d::context->PSSetShaderResources(kDepthSlot, 1, &depth);
-	if (std::exchange(roofsBound, false)) {
-		ID3D11Buffer* noBuffer = nullptr;
-		ID3D11ShaderResourceView* noView = nullptr;
-		ID3D11SamplerState* sampler = theirSampler.get();
-		globals::d3d::context->PSSetConstantBuffers(kRoofNumbersSlot, 1, &noBuffer);
-		globals::d3d::context->PSSetShaderResources(kRoofSlot, 1, &noView);
-		globals::d3d::context->PSSetSamplers(kRoofSamplerSlot, 1, &sampler);
-		theirSampler = nullptr;
-	}
 }

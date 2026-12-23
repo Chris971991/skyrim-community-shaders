@@ -38,7 +38,7 @@ namespace DovakarnLook
 		float moon = 1.5f;     // how strong the moon's light is on everything, 1 as the game has it; what lies in its shadow stays as dark
 		float land = 1;        // less sun on everything under a sky that stays as bright
 		float shade = 1;       // shade at noon is dim, not black
-		float deepShade = 1;   // daylight that finds its way in under a deep roof
+		float deepShade = 1;   // and how much of the sky's light finds its way in where none of it is seen
 		float fogLight = 1;    // under a white fog the light comes from everywhere
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
@@ -367,42 +367,10 @@ namespace DovakarnLook
 		return m.grade ? std::clamp(t.shade, 0.0f, 2.0f) * Smooth(0.88f, 1, m.hour.day) : 0;
 	}
 
-	/** @brief The least of the sky's light a place gets that sees nothing of it (Skylighting's own number): by day light finds its way in under every arch. */
-	inline float LeastSkyLight(float asSet, float noonShade)
+	/** @brief The least of the sky's light a place gets that sees nothing of it (Skylighting's own number): by day light finds its way in under every arch and roof. */
+	inline float LeastSkyLight(float asSet, float noonShade, float deepShade)
 	{
-		return Mix(asSet, std::max(asSet, 0.15f), std::min(noonShade, 1.0f));
-	}
-
-	/** @brief The shader's buffer for the light under deep roofs, register b10 (features/Look/Shaders/Look/DeepRoof.hlsli). */
-	struct GpuRoof
-	{
-		float back[4][4]{};  // a dot of the picture to units from the camera, times w
-		float eye[4]{};      // where the camera stands in the grid of probes, in units; w: how much light
-		float dark[4]{};     // 1 / the light that needs no more
-	};
-	static_assert(sizeof(GpuRoof) == 6 * 16);
-
-	/** @brief How much of its light again what is darkest under a deep roof gets: by the hours of the shade at noon, out of doors. Up to three times it, what is darker stays darker. */
-	inline float RoofLight(const Moment& m, const Tuning& t)
-	{
-		return m.grade ? std::min(1.3f * std::max(t.deepShade, 0.0f), 3.0f) * Smooth(0.88f, 1, m.hour.day) : 0;
-	}
-
-	/** @brief Fills it for a camera: `at` where it stands, its three directions, and `lens` from the picture back to its view (row vectors, as Dovakarn/MainCamera.h has them). */
-	inline GpuRoof FillRoof(float much, const float (&at)[3], const float (&right)[3], const float (&up)[3], const float (&ahead)[3], const float (&lens)[4][4])
-	{
-		constexpr double kGrid[3]{ 10000, 10000, 5000 };  // Skylighting's probes, which start over after so many units
-		GpuRoof g;
-		for (int i = 0; i < 4; ++i) {
-			for (int j = 0; j < 3; ++j)
-				g.back[i][j] = lens[i][0] * right[j] + lens[i][1] * up[j] + lens[i][2] * ahead[j];
-			g.back[i][3] = lens[i][3];
-		}
-		for (int j = 0; j < 3; ++j)
-			g.eye[j] = static_cast<float>(at[j] - std::floor(at[j] / kGrid[j]) * kGrid[j]);
-		g.eye[3] = much;
-		g.dark[0] = 1 / 0.3f;  // the wall of an open stable at noon has 0.03, its floor 0.04 to 0.05: about twice as much light for both, so the stones keep their drawing
-		return g;
+		return Mix(asSet, std::max(asSet, 0.15f + 0.2f * std::clamp(deepShade, 0.0f, 2.0f)), std::min(noonShade, 1.0f));
 	}
 
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */

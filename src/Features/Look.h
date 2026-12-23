@@ -8,11 +8,10 @@
 //   Night       by moonlight what is dim turns from grey and straw to blue, as bright as it was, and brown wood to grey, never to violet; lamps,
 //               windows however far, fires and stars keep theirs
 //   Moon        how strong the moon's light is, 1 as the game has it: only what it falls on, its shadows stay as dark
-//   Shade       shade at noon near by is dim, never black: what sees no sky gets 0.15 of the sky's light where Skylighting left 0.04 to 0.1, and what
+//   Shade       shade at noon near by is dim, never black: what sees no sky gets more of the sky's light than Skylighting left it (DeepShade), and what
 //               the game's curve pushes to nothing gets up to twice its light back; nothing brighter than a fifth of white, nothing far, nothing with a low sun
-//   DeepShade   at noon the back of an open stable is dim: daylight comes in from the side and off the ground in front. What is dark under a roof
-//               with next to no sky 200 units to any side, but plenty of it over the roof, gets up to 2.3 times its light; porches, gateways in
-//               rock, woods, what a torch lights, evenings, nights and indoors stay. Goes by Skylighting's probes (nothing without it)
+//   DeepShade   the least of the sky's light by day in a place that sees none of it, in the same hours as Shade: 0.15 with 0, 0.35 with 1, 0.55 with 2
+//               (the back of an open stable, a gateway, the floor of a dense wood). Skylighting's own number, so nothing without it, and nothing indoors
 //   FogLight    under a white fog the sky's light is as strong as the fog is bright (up to three times), as it comes from everywhere, and has the fog's
 //               colour, not a blue sky's; storms and dark fogs stay
 //   Land        a third less of a bright day's sun on everything under the sky, so that the sky is the brightest thing. Shade keeps the sky's
@@ -36,7 +35,7 @@
 //               and indoors. Three numbers with it (Dovakarn/DayFire.h): DayFireGlow, DayFireReach and DayFireShade
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
-// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\DeepRoof.hlsli, Look\DeepRoofCS.hlsl, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
+// It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
 // SkyLook, LightingLook, RunGrassLook and EffectLook.hlsl, which are this fork's package\Shaders files under a name of their own, so that a
 // player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
@@ -51,12 +50,11 @@
 #include "Feature.h"
 
 class ConstantBuffer;
-class Texture3D;
 
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 12;
+	static constexpr int kShaderRevision = 13;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }
@@ -70,11 +68,7 @@ struct Look : Feature
 	/** @brief Between two frames: hands the shaders their numbers. */
 	virtual void Reset() override;
 	virtual void EarlyPrepass() override { Bind(); }
-	virtual void Prepass() override
-	{
-		Bind();
-		FindDeepRoofs();
-	}
+	virtual void Prepass() override { Bind(); }
 
 	// Turning this on or off never throws a player's whole shader cache away: its shaders have files of their own
 	virtual bool ValidateCache(CSimpleIniA&) override { return true; }
@@ -94,13 +88,13 @@ struct Look : Feature
 	const DovakarnLook::LandLight* SkyLight(const void* a_cube) const;
 
 	/** @brief The least of the sky's light a place gets, for the shaders of Skylighting; what they were set to but by day. */
-	float LeastSkyLight(float a_asSet) const { return loaded ? DovakarnLook::LeastSkyLight(a_asSet, now.mist[3]) : a_asSet; }
+	float LeastSkyLight(float a_asSet) const { return loaded ? DovakarnLook::LeastSkyLight(a_asSet, now.mist[3], switches.tuning.deepShade) : a_asSet; }
 
 	/** @brief True for the shaders that hold code of the look, which get cache files of their own: pixel shaders, and both halves of the grass. */
 	bool ChangesShader(const RE::BSShader& a_shader, uint32_t a_descriptor) const;
 
-	/** @brief Compiles the passes of its own: the one that takes the place of the upscaler's sharpening, and the search for deep roofs. */
-	virtual void SetupResources() override { CompileOwn(); }
+	/** @brief Compiles the one pass of its own, which takes the place of the upscaler's sharpening. */
+	virtual void SetupResources() override { CompileSharpen(); }
 	virtual void ClearShaderCache() override;
 
 	/** @brief True while what is far gets less of an upscaler's sharpening: FSR and DLSS then leave that last step to Sharpen(). */
@@ -137,10 +131,7 @@ private:
 	void PutBack(RE::Sky* a_sky);
 	/** @brief What fire's colour depends on, for `moment`: indoors and in any world, with no map, load screen or main menu open. */
 	void SeeFlames(const RE::Sky* a_sky);
-	void CompileOwn();
-	/** @brief An eighth of the grid a frame, by day; what it finds is bound while the picture is finished. */
-	void FindDeepRoofs();
-	void BindDeepRoofs();
+	void CompileSharpen();
 
 	struct SharpenNumbers
 	{
@@ -160,17 +151,6 @@ private:
 	bool pictureHasDepth = false;
 	winrt::com_ptr<ID3D11ComputeShader> sharpen;
 	std::unique_ptr<ConstantBuffer> sharpenNumbers;
-
-	struct Slab
-	{
-		uint32_t from[4]{};
-	};
-	winrt::com_ptr<ID3D11ComputeShader> deepRoof;
-	std::unique_ptr<Texture3D> deepRoofs;
-	std::unique_ptr<ConstantBuffer> slab, roofNumbers;
-	winrt::com_ptr<ID3D11SamplerState> wraps, theirSampler;
-	uint32_t slabs = 0;  // done since it is on; all eight are needed once
-	bool roofsBound = false;
 
 	// The fog we left in the sky, and the game's own that stood there
 	bool written = false;

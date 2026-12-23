@@ -739,16 +739,12 @@ weather, so evenings, nights and storms stay as they were.
 - tools/look/look-test.py: the shade of the real shader (dim, its own colour, in order, nothing far, bright or late), the fog's light in every weather, the
   tip at 30 degrees, the Reach and every other place; ten planted faults. Look revision 11, so its own shaders are compiled once more.
 
-Light under deep roofs, the colour of a white fog's light (2026-12-24, branch dovakarn/dayfire-2). Part of the look.
-- INI [Look] DeepShade=1 (0 to 2, 0 off): the back of an open stable was 9 of 255 at noon and its floor 21; Skylighting gives a place the sky it sees itself,
-  and nobody gave it what comes in from the side and off the sunlit ground in front. A small search over Skylighting's probes (Look/DeepRoofCS.hlsl, one
-  number for every second probe, an eighth of the grid a frame, by day only) finds the places where even 200 units to any side hardly any sky is
-  seen (the third best of eight probes) but 400 units out and 300 up there is plenty: a deep roof with open land round it. ISHDR lifts what is dark
-  there while the picture is still light (Look/DeepRoof.hlsli): up to 2.3 times, nothing of it at a light of 0.3, its own colour, what was darker stays
-  darker. The stable's wall comes out as 26, its floor as 36 to 41. Worked out from the places' own models: Goldenglow's porch, Whiterun's gate and Markarth's
-  gate stay (under a gateway in the rock there is none over it, and what a torch lights is left out by its colour). Same hours as Shade. Needs Skylighting; without it nothing.
-  The camera is the main one (Dovakarn/MainCamera.h), b10, t102 and s13 of that one pass.
+The relief of the ground is really drawn; the least daylight under roofs (2026-12-24, branch dovakarn/one-8).
+- GroundDepth.cpp: no height picture was ever used in the game. It left out pictures under 16 dots, going by BSGraphics::Texture's width and height, and Skyrim
+  leaves both at 0 for pictures loaded this way. The card is asked for the size now, and the log says when the first land with relief is drawn. Cost on an
+  RTX 4090 at 3440x1440 with DLSS Quality: 0.06 ms on bare ground, 0.02 ms in a wood.
 - FogLight also gives the sky's light the fog's colour, as bright as before (LandLight::Sky in src/Dovakarn/LookAir.h, used by the hook in src/Hooks.cpp): it was
   the blue sky's, twice as blue as red, so a white birch in front of a white fog was violet blue.
-- tools/look/look-test.py: both real shaders over a made-up land of probes far from the world's middle, seen from three sides; the fog's light in every weather; nine
-  planted faults. Look revision 12, so its own shaders are compiled once more. Two new files of the look are served: Look/DeepRoof.hlsli and Look/DeepRoofCS.hlsl.
+- INI [Look] DeepShade=1 (0 to 2): the least of the sky's light by day in a place that sees none of it, 0.15 with 0, 0.35 with 1, 0.55 with 2, in the same hours as
+  Shade. It takes the place of a search for deep roofs of the day before (never released), which left Riften's stable as black as it was, because trees stand
+  round it, and lifted the crowns of trees instead. Look revision 13, so its own shaders are compiled once more.

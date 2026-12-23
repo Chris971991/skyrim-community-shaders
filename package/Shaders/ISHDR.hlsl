@@ -98,7 +98,6 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 luminance, bool isHDR = false)
 
 #	if defined(LOOK) && defined(BLEND)
 #		include "Look/Look.hlsli"
-#		include "Look/DeepRoof.hlsli"
 #	endif
 #	if defined(SUNLIGHT) && defined(BLEND)
 #		include "Sunlight/Sunlight.hlsli"
@@ -169,21 +168,6 @@ PS_OUTPUT main(PS_INPUT input)
 		inputColor *= avgValue.y / avgValue.x;
 	inputColor = max(0, inputColor);
 
-#		if defined(LOOK)
-	// Dovakarn: the look goes by how far a thing is, and light under a deep roof is light: it comes before the curve
-	float lookDepth = 0;
-	[branch] if ((LookFire.x > 0 || LookAirColour.w > 0 || LookMist.w > 0 || RoofEye.w > 0) && !isHDR)
-	{
-		uint2 depthSize;
-		SharedData::DepthTexture.GetDimensions(depthSize.x, depthSize.y);
-		lookDepth = SharedData::DepthTexture.Load(int3(uv * depthSize, 0)).x;
-	}
-	[branch] if (RoofEye.w > 0 && !isHDR)
-	{
-		inputColor = Look::UnderRoof(inputColor, input.TexCoord.xy, lookDepth);
-	}
-#		endif
-
 	float3 blendedColor;
 
 	[branch] if (Param.z > 0.5)
@@ -204,7 +188,13 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 
 #		if defined(LOOK)
-	float flame = 0;
+	float flame = 0, lookDepth = 0;
+	[branch] if ((LookFire.x > 0 || LookAirColour.w > 0 || LookMist.w > 0) && !isHDR)
+	{
+		uint2 depthSize;
+		SharedData::DepthTexture.GetDimensions(depthSize.x, depthSize.y);
+		lookDepth = SharedData::DepthTexture.Load(int3(uv * depthSize, 0)).x;
+	}
 	[branch] if (LookFire.x > 0 && !isHDR)
 	{
 		float4 fire = Look::Flame(inputColor, blendedColor, lookDepth);

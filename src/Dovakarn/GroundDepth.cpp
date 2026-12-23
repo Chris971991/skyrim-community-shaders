@@ -28,6 +28,7 @@ namespace DovakarnGroundDepth
 
 		bool on = false;
 		bool logs = false;
+		bool drawn = false;  // any land with heights so far
 		Switches switches;
 		uint32_t seenRereads = 0;
 
@@ -61,6 +62,19 @@ namespace DovakarnGroundDepth
 			return read;
 		}
 
+		/** @brief A picture, not the small neutral one that stands in for a file that would not load. The card is asked: BSGraphics::Texture's own width and height stay 0. */
+		bool IsPicture(const RE::NiSourceTexture& a_texture)
+		{
+			if (!a_texture.rendererTexture || !a_texture.rendererTexture->resourceView)
+				return false;
+			winrt::com_ptr<ID3D11Resource> resource;
+			a_texture.rendererTexture->resourceView->GetResource(resource.put());
+			D3D11_TEXTURE2D_DESC desc{};
+			if (const auto picture = resource.try_as<ID3D11Texture2D>())
+				picture->GetDesc(&desc);
+			return desc.Width >= kLeast && desc.Height >= kLeast;
+		}
+
 		RE::NiSourceTexturePtr Find(const std::string& a_name)
 		{
 			if (a_name.empty() || !RE::BSResourceNiBinaryStream(a_name).good())  // loose, or out of an archive
@@ -69,7 +83,8 @@ namespace DovakarnGroundDepth
 			RE::BSShaderManager::GetTexture(("Data\\" + a_name).c_str(), true, texture, false);
 			if (!texture || texture->GetRTTI() != globals::rtti::NiSourceTextureRTTI.get())
 				return nullptr;
-			return RE::NiSourceTexturePtr(static_cast<RE::NiSourceTexture*>(texture.get()));
+			auto* found = static_cast<RE::NiSourceTexture*>(texture.get());
+			return IsPicture(*found) ? RE::NiSourceTexturePtr(found) : nullptr;
 		}
 
 		/** @brief The height picture that belongs to a picture of the ground, looked for the first time it is seen. */
@@ -146,14 +161,19 @@ namespace DovakarnGroundDepth
 					for (uint32_t layer = 0; layer < 6; ++layer) {
 						const auto* height = HeightOf(Picture(*land, layer));
 						const auto* texture = height ? height->rendererTexture : nullptr;
-						if (texture && texture->resourceView && texture->width >= kLeast && texture->height >= kLeast) {
+						if (texture && texture->resourceView) {
 							views[layer] = texture->resourceView;
 							layers |= 1u << layer;
 						}
 					}
 				}
-				if (layers)
+				if (layers) {
 					globals::d3d::context->PSSetShaderResources(kFirstSlot, 6, views);
+					if (!drawn) {
+						drawn = true;
+						logger::info("[Dovakarn ground] the first land with relief is drawn");  // a check of the game run looks for it
+					}
+				}
 				auto& flags = globals::state->permutationData.ExtraFeatureDescriptor;
 				flags = (flags & ~kMine) | Pack(switches, layers);
 			}
