@@ -60,6 +60,7 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	DovakarnPerf::Load();
 	logger::info("[Dovakarn] {}", DovakarnPerf::Describe(DovakarnPerf::settings));
 	DovakarnUpscale::Load();
+	logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={:.0f}", DovakarnUpscale::settings.settle, DovakarnUpscale::settings.settleSeconds);
 	logger::info("[Dovakarn] Upscale: DynamicResolution={} TargetFps={} MinScale={:.2f} MaxScale={:.2f} Log={}",
 		DovakarnUpscale::settings.dynamicResolution, DovakarnUpscale::settings.targetFps, DovakarnUpscale::settings.minScale,
 		DovakarnUpscale::settings.maxScale, DovakarnUpscale::settings.log);

@@ -2,6 +2,7 @@
 
 #include "../I18n/I18n.h"
 #include "Deferred.h"
+#include "Dovakarn/CardWatch.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "HDRDisplay.h"
@@ -588,9 +589,11 @@ void Upscaling::PostPostLoad()
 
 Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod() const
 {
-	if (streamline.featureDLSS)
-		return (UpscaleMethod)settings.upscaleMethod;
-	return (UpscaleMethod)settings.upscaleMethodNoDLSS;
+	const auto method = (UpscaleMethod)(streamline.featureDLSS ? settings.upscaleMethod : settings.upscaleMethodNoDLSS);
+	// Dovakarn: not in the main menu, in a loading screen, or before the game has settled after one (Dovakarn/Settle.h)
+	if (DovakarnUpscale::HeldBack(method == UpscaleMethod::kDLSS, method == UpscaleMethod::kFSR))
+		return UpscaleMethod::kTAA;
+	return method;
 }
 
 void Upscaling::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
@@ -733,13 +736,17 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 
 			// Only destroy SDK resources if the previous method was actually performing upscaling
 			if (previousUpscalingWasActive) {
-				if (previousUpscaleMode == UpscaleMethod::kDLSS)
+				if (previousUpscaleMode == UpscaleMethod::kDLSS && DovakarnUpscale::Waiting())
+					remakeDLSS = true;
+				else if (previousUpscaleMode == UpscaleMethod::kDLSS)
 					streamline.DestroyDLSSResources();
 				else if (previousUpscaleMode == UpscaleMethod::kFSR)
 					fidelityFX.DestroyFSRResources();
 			}
 			if (a_upscalemethod == UpscaleMethod::kFSR)
 				fidelityFX.CreateFSRResources();
+			if (a_upscalemethod == UpscaleMethod::kDLSS && std::exchange(remakeDLSS, false))
+				streamline.DestroyDLSSResources();
 		}
 
 		// Create new upscaling method resources
@@ -750,7 +757,9 @@ void Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 		// Update tracking for next call
 		previousUpscaleMode = a_upscalemethod;
 		previousFrameGenMode = (settings.frameGenerationMode && d3d12SwapChainActive);
-		previousUpscalingWasActive = IsUpscalingActive();
+		// (upstream #2873: asked by method. IsUpscalingActive still has the size of the frame before here, so a switch from full
+		// size said "not active", and that upscaler's memory was never given back)
+		previousUpscalingWasActive = a_upscalemethod == UpscaleMethod::kDLSS || a_upscalemethod == UpscaleMethod::kFSR;
 	}
 }
 
@@ -1443,6 +1452,8 @@ void Upscaling::Upscale()
 		state->BeginPerfEvent("Upscaling");
 		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling Dispatch");
 
+		resetHistory = TakeHistoryReset();
+
 		if (upscaleMethod == UpscaleMethod::kDLSS) {
 			streamline.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
 		} else if (upscaleMethod == UpscaleMethod::kFSR) {
@@ -1454,12 +1465,28 @@ void Upscaling::Upscale()
 	}
 }
 
+bool Upscaling::TakeHistoryReset()
+{
+	// Farther than this in one frame is no movement: a dragon at full speed covers about 200 units in a frame of 100 ms
+	constexpr float kCut = 1000.0f;
+	static DirectX::SimpleMath::Vector3 last{};
+
+	const auto& adjust = globals::game::frameBufferCached.GetCameraPosAdjust();
+	const DirectX::SimpleMath::Vector3 now{ adjust.x, adjust.y, adjust.z };
+	const bool jumped = DirectX::SimpleMath::Vector3::DistanceSquared(now, last) > kCut * kCut;
+	last = now;
+
+	const bool pending = pendingHistoryReset.exchange(false);
+	return DovakarnUpscale::settings.settle != 0 && (pending || jumped);
+}
+
 void Upscaling::PerformUpscaling()
 {
 	ZoneScoped;
 	TracyD3D11Zone(globals::state->tracyCtx, "Upscaling");
 	Upscale();
 	UpscaleDepth();
+	DovakarnCard::Mark(DovakarnCard::Part::Upscaler);
 
 	auto& runtimeData = globals::game::graphicsState->GetRuntimeData();
 
@@ -1673,7 +1700,8 @@ static void ApplyDovakarnOverride(Upscaling::Settings& a_settings)
 	static bool saved = false;
 	static Upscaling::Settings original{};
 	const int o = DovakarnUpscaleOverride;
-	const bool known = o == 0 || (o >= 1 && o <= 4) || o == 10;
+	const bool dlss = o >= 5 && o <= 7;
+	const bool known = o == 0 || (o >= 1 && o <= 4) || dlss || o == 8 || o == 10;
 	if (!known) {
 		if (saved) {
 			a_settings.upscaleMethod = original.upscaleMethod;
@@ -1687,15 +1715,25 @@ static void ApplyDovakarnOverride(Upscaling::Settings& a_settings)
 		original = a_settings;
 		saved = true;
 	}
-	const auto method = (uint)(o == 0 ? Upscaling::UpscaleMethod::kTAA : Upscaling::UpscaleMethod::kFSR);
+	// (without NVIDIA's files or an RTX card the DLSS modes draw with FSR at the same size)
+	const auto method = (uint)(o == 0 ? Upscaling::UpscaleMethod::kTAA : dlss ? Upscaling::UpscaleMethod::kDLSS :
+																				Upscaling::UpscaleMethod::kFSR);
 	a_settings.upscaleMethod = method;
-	a_settings.upscaleMethodNoDLSS = method;
-	a_settings.qualityMode = (o >= 1 && o <= 4) ? (uint)o : original.qualityMode;
+	a_settings.upscaleMethodNoDLSS = dlss ? (uint)Upscaling::UpscaleMethod::kFSR : method;
+	a_settings.qualityMode = (o >= 1 && o <= 4) ? (uint)o : dlss ? (uint)(o == 7 ? 0 : o - 4) : o == 8 ? 0u : original.qualityMode;
 }
 
 void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 {
-	ApplyDovakarnOverride(globals::features::upscaling.settings);
+	auto& upscaling = globals::features::upscaling;
+	ApplyDovakarnOverride(upscaling.settings);
+
+	// Dovakarn: asked of the menus themselves: a move's whole load happens inside one frame, before the state's own flag is set
+	auto* ui = globals::game::ui;
+	const bool menu = globals::state->IsMainOrLoadingMenuOpen() || (ui && (ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME) || ui->IsMenuOpen(RE::MainMenu::MENU_NAME)));
+	if (DovakarnUpscale::BeginFrame(menu) || menu)
+		upscaling.pendingHistoryReset = true;
+
 	globals::features::upscaling.ConfigureTAA();
 	func(a_state);
 	globals::features::upscaling.ConfigureUpscaling(a_state);
@@ -1724,6 +1762,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 {
 	auto& upscaling = globals::features::upscaling;
 	auto upscaleMethod = upscaling.GetUpscaleMethod();
+	DovakarnCard::Mark(DovakarnCard::Part::WaterSky);
 
 	if (upscaling.ShouldUseFrameGenerationThisFrame())
 		upscaling.CopySharedD3D12Resources();
@@ -1749,6 +1788,7 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 		globals::features::hdrDisplay.RestoreFramebuffer();
 
 	Util::SetTemporal(false);
+	DovakarnCard::Mark(DovakarnCard::Part::PostEffects);
 }
 
 void Upscaling::SetScissorRect::thunk(RE::BSGraphics::Renderer* This, int a_left, int a_top, int a_right, int a_bottom)

@@ -98,10 +98,16 @@ void Streamline::LoadInterposer()
 
 	sl::Preferences pref;
 
+	// Dovakarn: Reflex and PCL are asked for only where their files are. Dovakarn serves DLSS alone, and asking for what is
+	// not there only filled the log with warnings
+	std::error_code fileError;
+	reflexFilesPresent = std::filesystem::exists(pluginDir / L"sl.reflex.dll", fileError) && std::filesystem::exists(pluginDir / L"sl.pcl.dll", fileError);
 	sl::Feature featuresToLoad[] = { sl::kFeatureDLSS, sl::kFeatureReflex, sl::kFeaturePCL };
 
 	pref.featuresToLoad = featuresToLoad;
-	pref.numFeaturesToLoad = _countof(featuresToLoad);
+	pref.numFeaturesToLoad = reflexFilesPresent ? _countof(featuresToLoad) : 1;
+	if (!reflexFilesPresent)
+		logger::info("[Streamline] DLSS only: no Reflex and PCL files here");
 
 	// Set log level from settings
 	switch (globals::features::upscaling.settings.streamlineLogLevel) {
@@ -175,7 +181,7 @@ void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
 	logger::info("[Streamline] Checking features");
 	DXGI_ADAPTER_DESC adapterDesc;
 	a_adapter->GetDesc(&adapterDesc);
-	reflexSupportedOnCurrentAdapter = adapterDesc.VendorId == NVIDIA_VENDOR_ID;
+	reflexSupportedOnCurrentAdapter = adapterDesc.VendorId == NVIDIA_VENDOR_ID && reflexFilesPresent;
 
 	sl::AdapterInfo adapterInfo;
 	adapterInfo.deviceLUID = (uint8_t*)&adapterDesc.AdapterLuid;
@@ -225,7 +231,7 @@ void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
 		logger::info("[Streamline] Reflex {} available", featureReflex ? "is" : "is not");
 		logger::info("[Streamline] PCL {} available", featurePCL ? "is" : "is not");
 	} else {
-		logger::info("[Streamline] Reflex/PCL disabled on non-NVIDIA adapter");
+		logger::info("[Streamline] Reflex/PCL off: no files for them, or no NVIDIA card");
 	}
 	reflexOptionsCache = {};
 	lastReflexSleepFrame = UINT32_MAX;
@@ -290,7 +296,7 @@ void Streamline::PostDevice()
 			logger::info("[Streamline] PCL marker interface is available");
 		}
 	} else if (!reflexSupportedOnCurrentAdapter) {
-		logger::info("[Streamline] Skipping Reflex/PCL binding on non-NVIDIA adapter");
+		logger::info("[Streamline] Skipping Reflex/PCL binding");
 	}
 
 	reflexOptionsCache = {};
@@ -352,7 +358,7 @@ bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport)
 	auto& upscaling = globals::features::upscaling;
 	auto jitter = upscaling.jitter;
 	slConstants.jitterOffset = { -jitter.x, -jitter.y };
-	slConstants.reset = sl::Boolean::eFalse;
+	slConstants.reset = upscaling.resetHistory ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 
 	slConstants.mvecScale = { 1.0f, 1.0f };
 	slConstants.motionVectors3D = sl::Boolean::eFalse;
@@ -483,6 +489,10 @@ void Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	ID3D11Resource* mvec, ID3D11Resource* reactiveMask, ID3D11Resource* transparencyMask,
 	const sl::Extent& extentIn, const sl::Extent& extentOut, uint32_t outputWidth)
 {
+	// Minimizing the window shrinks the engine's targets to 8x8, which NGX rejects (upstream #3370)
+	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16)
+		return;
+
 	auto context = globals::d3d::context;
 
 	sl::Resource colorInRes = { sl::ResourceType::eTex2d, colorIn, 0 };

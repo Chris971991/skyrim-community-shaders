@@ -2,6 +2,8 @@
 // Modified by the Dovakarn team, 2026-12-19.
 
 #include "DovakarnUpscale.h"
+#include "Dovakarn/CardWatch.h"
+#include "Dovakarn/Settle.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -44,6 +46,8 @@ namespace DovakarnUpscale
 			return std::max(0.0f, ReadFloat("Render", "FramerateLimit", 0.0f, ".\\Data\\SKSE\\Plugins\\SSEDisplayTweaks.ini"));
 		}
 
+		DovakarnSettle::Settle settling;
+
 		winrt::com_ptr<ID3D11Query> queries[kQueries];
 		bool issued[kQueries]{};
 		uint64_t frame = 0;
@@ -79,9 +83,34 @@ namespace DovakarnUpscale
 		settings.minScale = std::clamp(ReadFloat("Upscale", "MinScale", 0.5f, kIni), 0.33f, 1.0f);
 		settings.maxScale = std::clamp(ReadFloat("Upscale", "MaxScale", 1.0f, kIni), settings.minScale, 1.0f);
 		settings.log = GetPrivateProfileIntA("Upscale", "Log", 0, kIni) != 0;
+		settings.settle = std::clamp(int(GetPrivateProfileIntA("Upscale", "Settle", 1, kIni)), 0, 2);
+		settings.settleSeconds = std::clamp(ReadFloat("Upscale", "SettleSeconds", 5.0f, kIni), 0.0f, 60.0f);
 		scale = settings.maxScale;
 		DovakarnUpscaleScale = scale;
 		QueryPerformanceFrequency(&qpf);
+	}
+
+	bool BeginFrame(bool a_menu)
+	{
+		LARGE_INTEGER t;
+		QueryPerformanceCounter(&t);
+		const double now = qpf.QuadPart ? double(t.QuadPart) / double(qpf.QuadPart) : 0.0;
+		const bool before = settling.Waiting(), waits = settling.Frame(now, a_menu, settings.settleSeconds);
+		if (before && !waits)
+			logger::info("[Dovakarn] Upscale: the game has settled, {:.1f} s after the arrival. The card's memory: {}", settling.SinceArrival(now), DovakarnCard::Memory());
+		else if (!before && waits)
+			logger::info("[Dovakarn] Upscale: an arrival, {}", settings.settle ? "so DLSS waits until the game has settled" : "and Settle=0: the upscaler goes on");
+		return waits;
+	}
+
+	bool Waiting()
+	{
+		return settings.settle != 0 && settling.Waiting();
+	}
+
+	bool HeldBack(bool a_dlss, bool a_fsr)
+	{
+		return Waiting() && (a_dlss || (a_fsr && settings.settle == 2));
 	}
 
 	bool SizeForDynamic()

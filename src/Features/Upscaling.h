@@ -177,11 +177,22 @@ public:
 	bool depthUpscaleUseWideKernel = false;
 
 	/**
-	 * Set by MenuOpenCloseEventHandler when LoadingMenu closes (cell/worldspace transitions,
-	 * initial load). Consumed at the start of Upscale() to force a one-frame DLSS feature
-	 * rebuild.
+	 * Dovakarn: set while a loading screen or the main menu is up, and read by the next picture DLSS or FSR draws, which
+	 * then starts anew: nothing of the place before is mixed into the new one. (Upstream meant this flag for DLSS and never
+	 * set or read it.)
 	 */
-	std::atomic<bool> pendingDLSSReset{ false };
+	std::atomic<bool> pendingHistoryReset{ false };
+
+	// Dovakarn: whether this picture has nothing to do with the last one: a loading screen has just closed, or the camera is
+	// somewhere else altogether (a teleport, a camera of a photo or a scene). Asked once a picture, by Upscale()
+	bool TakeHistoryReset();
+
+	// What TakeHistoryReset said for the picture being drawn: Streamline and FidelityFX pass it on
+	bool resetHistory = false;
+
+	// Dovakarn: DLSS was put aside for a loading screen; what it holds is given back when it is made anew, long after the card
+	// has finished with it
+	bool remakeDLSS = false;
 
 	void CopySharedD3D12Resources();
 	void PostDisplay();
