@@ -4,6 +4,7 @@
 #include "DovakarnUpscale.h"
 #include "Dovakarn/ClothWindFsmp.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/ReflectionPace.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -102,6 +103,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				EngineFix::InstallOnPostPostLoadFixes();
 				DovakarnShadows::InstallGroupSiteHook();
 				DovakarnGrassJoin::Load();
+				DovakarnReflections::Install();  // after Deferred: ours decides, its hook runs inside
 				FrameAnnotations::OnPostPostLoad();
 
 				auto shaderCache = globals::shaderCache;

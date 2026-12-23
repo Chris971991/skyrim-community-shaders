@@ -1,5 +1,7 @@
 #include "Profiler.h"
 
+#include "Dovakarn/GpuParts.h"
+
 #include <algorithm>
 #include <unordered_map>
 
@@ -96,6 +98,8 @@ void Profiler::BeginFrame()
 
 void Profiler::BeginPass(const std::string& name)
 {
+	if (DovakarnShadows::Groups::active)  // Dovakarn: [Perf] ShadowStats, the card's time by part
+		DovakarnShadows::Gpu::Begin(name);
 	if (!active || !initialized || !context)
 		return;
 
@@ -117,6 +121,8 @@ void Profiler::BeginPass(const std::string& name)
 
 void Profiler::EndPass()
 {
+	if (DovakarnShadows::Groups::active)
+		DovakarnShadows::Gpu::End();
 	if (!initialized || !context || !frameActive)
 		return;
 

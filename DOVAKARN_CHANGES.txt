@@ -391,3 +391,28 @@ the main thread and the graphics card. Off until a file says so: [GrassJoin] Ena
 - tools/grassjoin/join-test.py: the real shaders and the store on this PC, on tufts of the real grass cache: every corner of every
   triangle to the last bit, pictures dot by dot, a planted fault for each check. field.py: the real field at a spot, with the grass models
   and textures of a game folder: its cost on this PC's card pass by pass, how much ground the grass hides by distance, pictures.
+
+The reflection picture at a steady pace (2026-12-23, branch dovakarn/reflect-pace on top of dovakarn/farshade). Off until a file says so.
+- Outdoors Skyrim draws two of the six sides of the picture that water reflects in every frame, water in view or not. With
+  [Perf] ReflectionSides=N in CommunityShaders_DovakarnServer.ini (or the player's CommunityShaders_Dovakarn.ini, which wins) it is
+  N sides a second instead, never more than Skyrim's two a frame. 0 (default) is Skyrim's own way. Not served to a player whose launcher
+  has "Faster rendering" off. Both files are read again when they change.
+- After indoors, a loading screen or a teleport all six sides are drawn within three frames; while a menu of Skyrim's asks for six at once
+  it gets six.
+- src/Dovakarn/ReflectionPace.cpp calls the picture's camera in every frame, with no side to draw when none is due. Skyrim's own
+  fCubeMapRefreshRate does not call it, so State::activeReflections stays false and DynamicCubemaps goes over to made-up reflections.
+- ReflectionPlant=1 (test aid) brings that fault back on purpose, for the check that has to see it.
+- No shader is changed. python tools/dovakarn-tests/reflection-pace.py tries the rules (src/Dovakarn/ReflectionPace.h) without the game and
+  plants 12 faults that it has to find.
+
+The graphics card's own time by part (2026-12-23, branch dovakarn/gpu-parts on top of dovakarn/reflect-pace). A test aid: only with [Perf]
+ShadowStats=1, never served; without it there is no query and no hook, only one test of a flag in each place below.
+- A block "[Dovakarn card]" in CommunityShaders.log beside the main thread's "[Dovakarn shadows] frame parts": what the card spent on each part
+  of the frame, split by what was drawn (grass, far land, far objects solid and see-through, flat far trees, ground, trees and plants, people,
+  things, effects, water, sky), Community Shaders' passes and Skyrim's full-screen steps by their names. The parts lie end to end and add up to
+  the frame. Nothing waits for the card: a frame is read a few frames later. CardCounts=1 adds triangles and shaded dots (dearer).
+- Only frames in which the main thread waited at least 1 ms in Present count as the card's own, when they are half of the block or more. In the
+  others the card waited for its work and that wait lies in the numbers: the line says so.
+- src/Dovakarn/GpuTimeline.h (time stamps, Direct3D only), src/Dovakarn/GpuParts.* (what is what); calls in Dovakarn/ShadowGroups.*, Profiler.cpp
+  (BeginPass, EndPass) and Deferred.cpp (each feature's prepass, the reflections' update).
+- python tools/dovakarn-tests/gpu-timeline.py tries the time stamps on this PC's graphics card and plants 11 faults that it has to find.
