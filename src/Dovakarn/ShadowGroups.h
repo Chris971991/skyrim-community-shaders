@@ -13,6 +13,11 @@
 #include <cstdint>
 #include <intrin.h>
 
+namespace DovakarnShadows::Gpu
+{
+	void Draw(uint32_t a_type);  // GpuParts.h: the same parts on the graphics card
+}
+
 namespace DovakarnShadows::Groups
 {
 	enum class Group : uint8_t
@@ -87,6 +92,7 @@ namespace DovakarnShadows::Groups
 			typeTsc[type] += now - lastDraw;  // (the frame's first draw is charged nothing, as in the overlay)
 		lastDraw = now;
 		typeDraws[type]++;
+		Gpu::Draw(type);
 	}
 
 	// Start of the frame's world render work (AE 107132).

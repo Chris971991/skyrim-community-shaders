@@ -1,4 +1,5 @@
 #include "DovakarnPerf.h"
+#include "Dovakarn/GrassJoin.h"
 #include "ShaderCache.h"
 #include "Globals.h"
 #include "ShaderFileWatcher.h"
@@ -294,6 +295,9 @@ namespace SIE
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::AlphaTest)) {
 				defines[lastIndex++] = { "DO_ALPHA_TEST", nullptr };
+			}
+			if (descriptor & DovakarnGrassJoin::kJoined) {  // Dovakarn: the twin that draws all of a grass type at once
+				defines[lastIndex++] = { "GRASS_JOIN", nullptr };
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
@@ -1321,7 +1325,7 @@ namespace SIE
 			       !globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed);
 		}
 
-		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false, bool a_look = false, bool a_sunlight = false)
+		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass, bool a_withoutO3 = false, bool a_wind = false, bool a_look = false, bool a_join = false, bool a_sunlight = false)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(globals::state->shaderDefinesString);
 			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
@@ -1333,7 +1337,9 @@ namespace SIE
 				suffix += std::format(L"-wind{}", Wind::kShaderRevision);
 			if (a_look)  // the shaders of the look, likewise
 				suffix += std::format(L"-look{}", Look::kShaderRevision);
-			if (a_sunlight)
+			if (a_join)  // the vertex shaders of joined grass
+				suffix += std::format(L"-join{}", DovakarnGrassJoin::kShaderRevision);
+			if (a_sunlight)  // the light round the sun, in the game's last pass
 				suffix += std::format(L"-sun{}", DovakarnSunlight::kShaderRevision);
 
 			const auto wname = std::wstring(name.begin(), name.end());
@@ -1410,9 +1416,10 @@ namespace SIE
 			// check diskcache
 			const bool withWind = globals::features::wind.ChangesShader(type, shaderClass == ShaderClass::Vertex, descriptor);
 			const bool withLook = (shaderClass == ShaderClass::Pixel || type == RE::BSShader::Type::Grass) && globals::features::look.ChangesShader(shader, descriptor);
-			// (the look's grass file holds the wind as well, and both halves of the grass have to come from one file)
-			const wchar_t* ours = withLook ? L"Look" : withWind ? L"Wind" : L"";
-			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook, withLook && DovakarnSunlight::InShader(shader));
+			const bool joined = type == RE::BSShader::Type::Grass && shaderClass == ShaderClass::Vertex && (descriptor & DovakarnGrassJoin::kJoined);
+			// (the look's grass file holds the wind as well, and both halves of the grass have to come from one file; joined grass is that same file)
+			const wchar_t* ours = joined ? L"Join" : withLook ? L"Look" : withWind ? L"Wind" : L"";
+			auto diskPath = GetDiskPath(shader.fxpFilename, descriptor, shaderClass, withoutO3, withWind, withLook, joined, withLook && DovakarnSunlight::InShader(shader));
 			ID3DBlob* shaderBlob = nullptr;
 
 			if (useDiskCache && std::filesystem::exists(diskPath)) {

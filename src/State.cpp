@@ -29,7 +29,9 @@
 #include "Features/VolumetricShadows.h"
 #include "Features/Look.h"
 #include "Features/Wind.h"
+#include "Dovakarn/FarOnce.h"
 #include "Dovakarn/FarShade.h"
+#include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/Sunlight.h"
 #include "Menu.h"
 #include "SceneSettingsManager.h"
@@ -255,6 +257,7 @@ void State::Reset()
 	globals::features::wind.PollSwitches();
 	globals::features::look.PollSwitches();
 	DovakarnFarShade::Tick();
+	DovakarnGrassJoin::Tick();
 	DovakarnSunlight::Tick();
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
@@ -283,6 +286,7 @@ void State::Reset()
 		isMapMenuOpen = false;
 		isStatsMenuOpen = false;
 	}
+	DovakarnFarOnce::Tick();  // (needs to know whether the map is open)
 
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;

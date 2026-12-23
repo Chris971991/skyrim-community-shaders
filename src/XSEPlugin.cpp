@@ -3,6 +3,9 @@
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "Dovakarn/ClothWindFsmp.h"
+#include "Dovakarn/FarOnce.h"
+#include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/ReflectionPace.h"
 #include "Dovakarn/ShadowStats.h"
 #include "Features/Upscaling.h"
 #include "FrameAnnotations.h"
@@ -60,6 +63,7 @@ extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* a_s
 	DovakarnPerf::Load();
 	logger::info("[Dovakarn] {}", DovakarnPerf::Describe(DovakarnPerf::settings));
 	DovakarnUpscale::Load();
+	logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={:.0f}", DovakarnUpscale::settings.settle, DovakarnUpscale::settings.settleSeconds);
 	logger::info("[Dovakarn] Upscale: DynamicResolution={} TargetFps={} MinScale={:.2f} MaxScale={:.2f} Log={}",
 		DovakarnUpscale::settings.dynamicResolution, DovakarnUpscale::settings.targetFps, DovakarnUpscale::settings.minScale,
 		DovakarnUpscale::settings.maxScale, DovakarnUpscale::settings.log);
@@ -100,6 +104,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Hooks::Install();
 				EngineFix::InstallOnPostPostLoadFixes();
 				DovakarnShadows::InstallGroupSiteHook();
+				DovakarnGrassJoin::Load();
+				DovakarnReflections::Install();  // after Deferred: ours decides, its hook runs inside
+				DovakarnFarOnce::Install();      // after TruePBR and the engine fixes: they hand out passes too
 				FrameAnnotations::OnPostPostLoad();
 
 				auto shaderCache = globals::shaderCache;

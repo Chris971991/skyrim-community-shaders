@@ -99,12 +99,27 @@ cbuffer PerGeometry : register(
 
 cbuffer cb7 : register(b7)
 {
+#	ifdef GRASS_JOIN
+	float4 cb7[2];
+#	else
 	float4 cb7[1];
+#	endif  // GRASS_JOIN
 }
 
 cbuffer cb8 : register(b8)
 {
 	float4 cb8[240];
+}
+
+// Dovakarn: all groups of a grass type in one draw, src/Dovakarn/GrassJoin.h. cb7 then holds the draw's numbers, not its group
+#	ifdef GRASS_JOIN
+#		include "GrassJoin/GrassJoin.hlsli"
+#	endif  // GRASS_JOIN
+
+// How far the tuft's group has faded in since it was loaded
+float GetGroupFade(uint group)
+{
+	return dot(cb8[group >> 2].xyzw, Math::IdentityMatrix[group & 3].xyzw);
 }
 
 // Calculate wind displacement for a grass vertex
@@ -203,9 +218,26 @@ float4 GetMSPosition(VS_INPUT input)
 }
 
 #	ifdef GRASS_LIGHTING
+#		ifdef GRASS_JOIN
+VS_OUTPUT main(VS_INPUT input, uint instance : SV_InstanceID, uint corner : SV_VertexID)
+{
+	VS_OUTPUT vsout;
+
+	bool empty;
+	const uint group = GrassJoin::Take(input, GrassJoin::Place(instance, corner), empty);
+	[branch] if (empty)
+	{
+		vsout = (VS_OUTPUT)0;
+		vsout.HPosition = float4(2, 2, 2, 1);
+		return vsout;
+	}
+#		else
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
+
+	const uint group = asuint(cb7[0].x);
+#		endif  // GRASS_JOIN
 
 	float3x3 world3x3 = float3x3(input.InstanceData2.xyz, input.InstanceData3.xyz, float3(input.InstanceData4.x, input.InstanceData2.w, input.InstanceData3.w));
 
@@ -235,7 +267,7 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.Depth = projSpacePosition.zw;
 #		endif  // RENDER_DEPTH
 
-	float perInstanceFade = dot(cb8[(asuint(cb7[0].x) >> 2)].xyzw, Math::IdentityMatrix[(asint(cb7[0].x) & 3)].xyzw);
+	float perInstanceFade = GetGroupFade(group);
 
 	float distanceFade = 1 - saturate((length(projSpacePosition.xyz) - AlphaParam1) / AlphaParam2);
 
@@ -270,9 +302,26 @@ VS_OUTPUT main(VS_INPUT input)
 	return vsout;
 }
 #	else
+#		ifdef GRASS_JOIN
+VS_OUTPUT main(VS_INPUT input, uint instance : SV_InstanceID, uint corner : SV_VertexID)
+{
+	VS_OUTPUT vsout;
+
+	bool empty;
+	const uint group = GrassJoin::Take(input, GrassJoin::Place(instance, corner), empty);
+	[branch] if (empty)
+	{
+		vsout = (VS_OUTPUT)0;
+		vsout.HPosition = float4(2, 2, 2, 1);
+		return vsout;
+	}
+#		else
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
+
+	const uint group = asuint(cb7[0].x);
+#		endif  // GRASS_JOIN
 
 	float4 msPosition = GetMSPosition(input);
 
@@ -304,7 +353,7 @@ VS_OUTPUT main(VS_INPUT input)
 	float dirLightAngle = dot(DirLightDirection.xyz, instanceNormal);
 	float3 diffuseMultiplier = input.InstanceData1.www * input.Color.xyz;
 
-	float perInstanceFade = dot(cb8[(asuint(cb7[0].x) >> 2)].xyzw, Math::IdentityMatrix[(asint(cb7[0].x) & 3)].xyzw);
+	float perInstanceFade = GetGroupFade(group);
 
 	float distanceFade = 1 - saturate((length(projSpacePosition.xyz) - AlphaParam1) / AlphaParam2);
 

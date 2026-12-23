@@ -1,0 +1,121 @@
+#pragma once
+
+// Dovakarn (GPL-3.0, 2026-12-23): the far world drawn once instead of twice. The rules only, nothing of the game in them
+// (tools/dovakarn-tests/far-once.cpp tries them without it). What it is for and how it goes in: FarOnce.cpp.
+
+#include <cstdint>
+
+namespace RE
+{
+	class BSGeometry;
+}
+
+namespace DovakarnFarOnce
+{
+	enum class Mode : uint8_t
+	{
+		Off,      // as Skyrim does: depth first, then the lit scene, both with everything
+		Land,     // far land only in the lit scene
+		Objects,  // and far rocks and buildings
+		All,      // and the far blocks' trees, flat grass and everything else in them
+		Count
+	};
+
+	// What a shape is, as the engine's own two functions look at it (BSLightingShaderProperty 0x2A and 0x2B, AE 106516 and 106517)
+	struct Shape
+	{
+		uint64_t flags = 0;       // BSShaderProperty::flags
+		uint16_t alphaFlags = 0;  // NiAlphaProperty's, 0 without one
+		bool overlay = false;     // it has an effect of its own on top (effectData)
+		float alpha = 1.0f;       // fade x material alpha: under 1 it is drawn through
+		bool block = false;       // out of a far block (.bto): the generator's trees and grass have no far flag, only this
+	};
+
+	inline constexpr uint64_t kLand = 1ull << 33;                          // kLODLandscape
+	inline constexpr uint64_t kObjects = (1ull << 34) | (1ull << 63);      // kLODObjects, kHDLODObjects
+	inline constexpr uint64_t kDecals = (1ull << 26) | (1ull << 27);       // kDecal, kDynamicDecal
+	inline constexpr uint64_t kRefracts = (1ull << 2) | (1ull << 15);      // kTempRefraction, kRefraction: never in the depth pass
+	inline constexpr uint64_t kBlendsLate = 1ull << 54;                    // kNoTransparencyMultiSample: Terrain Blending draws those later, with "depth equal"
+	inline constexpr uint64_t kTrees = 1ull << 61;                         // kTreeAnim: the engine has another group for those
+	inline constexpr uint64_t kReceivesShadows = 1ull << 8;                // reads the shadow mask, which is made from the depth pass
+	inline constexpr uint16_t kAlphaBlend = 1u << 0;
+	inline constexpr uint16_t kAlphaTest = 1u << 9;
+	// The alpha property the engine gives EVERY shape of a far block once it is loaded, solid rocks too (AE 0x1404fdcf0; threshold 128)
+	inline constexpr uint16_t kBlockAlpha = 0x12EC;
+
+	// The engine's marks on a lit pass (BSRenderPass::accumulationHint)
+	inline constexpr uint8_t kMarkNone = 0;         // by its shader's number: drawn with "equal"
+	inline constexpr uint8_t kMarkOwnDepth = 6;     // drawn last, with "test and write": needs no depth pass (Skyrim's far land)
+	inline constexpr uint8_t kMarkEqualDepth = 7;   // drawn with "equal": shows only where the depth pass drew it (Skyrim's far objects)
+	inline constexpr uint8_t kMarkPlain = 15;       // the same, for things without a far flag
+
+	// A lit pass's number (BSRenderPass::passEnum) is this plus its shader's flags; the flag that has the lit shader cut the holes itself
+	inline constexpr uint32_t kLitBase = 0x4800002D;
+	inline constexpr uint32_t kCutsHoles = 1u << 20;
+
+	// A shape of the far world that this mode draws once. Nothing that can change within a frame is asked here.
+	inline bool Chosen(Mode a_mode, const Shape& a_shape)
+	{
+		if (a_mode == Mode::Off || (a_shape.flags & (kDecals | kRefracts | kBlendsLate | kTrees)) || (a_shape.alphaFlags & kAlphaBlend) || a_shape.overlay)
+			return false;
+		if (a_shape.flags & kLand)
+			return true;
+		if (a_shape.flags & kObjects)
+			return a_mode >= Mode::Objects;
+		return a_shape.block && !(a_shape.flags & kReceivesShadows) && a_mode >= Mode::All;
+	}
+
+	// Leave it out of the depth pass. Only while it is whole: a fading shape goes another way through the lit scene.
+	inline bool LeaveOut(Mode a_mode, const Shape& a_shape)
+	{
+		return Chosen(a_mode, a_shape) && a_shape.alpha >= 1.0f;
+	}
+
+	// The mark a lit pass of this shape gets. Asked for every chosen shape, left out or not: "test and write" is right for both, "equal" would
+	// lose one that was left out. Marks that test depth for themselves stay, and far land has the right one from the engine.
+	inline uint8_t Mark(Mode a_mode, const Shape& a_shape, uint8_t a_mark)
+	{
+		const bool equal = a_mark == kMarkEqualDepth || a_mark == kMarkPlain || a_mark == kMarkNone;
+		return equal && !(a_shape.flags & kLand) && Chosen(a_mode, a_shape) ? kMarkOwnDepth : a_mark;
+	}
+
+	// Its number: with an alpha test it was the depth pass that cut the holes (or found none), so the lit shader has to do it now. Far land
+	// has none of that in the engine's own way without a depth pass, and no such shader.
+	inline uint32_t Number(Mode a_mode, const Shape& a_shape, uint32_t a_number)
+	{
+		if ((a_shape.flags & kLand) || !(a_shape.alphaFlags & kAlphaTest) || !Chosen(a_mode, a_shape))
+			return a_number;
+		return ((a_number - kLitBase) | kCutsHoles) + kLitBase;
+	}
+
+	// The engine keeps passes from frame to frame. Is this one still ours though the shape is not chosen any more: it has to be made anew.
+	inline bool Stale(Mode a_mode, const Shape& a_shape, uint8_t a_mark)
+	{
+		return a_mark == kMarkOwnDepth && !(a_shape.flags & kLand) && !Chosen(a_mode, a_shape);
+	}
+
+	// A frame begins (State::Reset)
+	void Tick();
+	// The two hand-outs of passes and the place before the sky. After every other hook on them, so ours looks at what they decided.
+	void Install();
+	// For any other feature that draws something in the lit scene only (test and write) before the sky: call it in that frame, and the
+	// copies of the scene's depth get what it added. The thread that renders.
+	void AddedDepth();
+	// Is this shape out of a far block (.bto)
+	bool OfFarBlock(const RE::BSGeometry* a_geometry);
+
+	// Terrain Blending keeps the scene's depth in two pictures of its own, made after the depth pass. What the lit scene added goes in the
+	// way Terrain Blending would have put it there: the nearer of the two (its DepthBlend.hlsl).
+	inline constexpr const char kFillDepth[] = R"(
+RWTexture2D<float> Blended : register(u0);
+RWTexture2D<unorm float> Blended16 : register(u1);
+Texture2D<unorm float> Main : register(t0);
+[numthreads(8, 8, 1)] void main(uint3 at : SV_DispatchThreadID)
+{
+	const float now = Main[at.xy];
+	if (now < Blended[at.xy]) {
+		Blended[at.xy] = now;
+		Blended16[at.xy] = now;
+	}
+})";
+}
