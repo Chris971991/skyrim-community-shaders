@@ -16,7 +16,7 @@
 cbuffer LookPerFrame : register(LOOK_SLOT)
 {
 	float4 LookGrade : packoffset(c0);      // how much of the day grade (0: today's picture), colour, where the soft top starts, 1 / the square of the light that comes out white
-	float4 LookMist : packoffset(c1);       // how much of ours the mist round far mountains has, its share of the haze, its light on top
+	float4 LookMist : packoffset(c1);       // how much of ours the mist round far mountains has, its share of the haze, its light on top; w: how much light shade gets at noon
 	float4 LookAirRate : packoffset(c2);    // thickness a unit for red, green, blue; the distance where our air starts
 	float4 LookAirShape : packoffset(c3);   // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the glow
 	float4 LookAirDeep : packoffset(c4);    // its colour while there is little of it; the units over which it gathers
@@ -49,6 +49,15 @@ namespace Look
 		colour = max(0, lerp(Color::RGBToLuminance(colour), colour, LookGrade.y));
 		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
 		return lerp(colour * (Bend(strongest).x / strongest), Bend(colour), smoothstep(1.6, 4, strongest));
+	}
+
+	// Shade at noon is dim, never black: what the game's curve pushes to nothing near by (a wall that sees little sky, the inside of a gate) gets up to
+	// twice its light back, and what is brighter than a fifth of white, or 14,000 units away, stays to the bit. Its own colour, only brighter; what
+	// was darker stays darker. No depth at all (0) counts as far, as with fire
+	float3 Shade(float3 colour, float depth)
+	{
+		float dark = saturate(1 - Color::RGBToLuminance(colour) / 0.22), near = depth > 0 ? 1 - saturate((depth - LookFire.y) * LookFire.z) : 0;
+		return colour * (1 + LookMist.w * near * dark * dark);
 	}
 
 	// By moonlight an eye sees next to no red: what is dim turns blue, as bright as it was. What a lamp lights has less green than red and no more
@@ -149,13 +158,13 @@ namespace Look
 
 #if defined(PSHADER)
 	// A fog that hides every mountain hides the foot of the sky as well, or they stand as pale cut-outs before dark storm clouds. It lies low: the
-	// higher one looks, the less of it is in the way. In any weather that hides 8 tenths or less of what is 60,000 units away the sky stays to the
+	// higher one looks, the less of it is in the way, but as high as the highest peak near by stands (30 degrees) all of it is. In any weather that hides 8 tenths or less of what is 60,000 units away the sky stays to the
 	// bit. For the dome and each layer of clouds alike, so that together they are the sky behind that much fog
 	float3 Closed(float3 sky, float3 ray)
 	{
 		static const float kEngine = 1.0 / 1.2;  // what the game multiplies the weather's colours with, in the sky and over the land
 		float closed = AirIsOn() ? smoothstep(0.8, 1, GameFog(60000)) : 0;
-		float hidden = GameFog(3000 / pow(max(normalize(ray).z, 0.02), 1.5));  // straight above 3,000 units of it, at a high peak's top 15,000
+		float hidden = GameFog(3000 / pow(max(normalize(ray).z, 0.02), 2.5));  // straight above 3,000 units of it, at a high peak's top 17,000
 		return closed > 0 ? lerp(sky, kEngine * Color::Fog(lerp(LookFogNear.xyz, LookFogFar.xyz, hidden)), closed * hidden) : sky;
 	}
 #endif

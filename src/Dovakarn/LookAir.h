@@ -37,9 +37,12 @@ namespace DovakarnLook
 		float night = 1;       // moonlit things blue
 		float moon = 1.5f;     // how strong the moon's light is on everything, 1 as the game has it; what lies in its shadow stays as dark
 		float land = 1;        // less sun on everything under a sky that stays as bright
+		float shade = 1;       // shade at noon is dim, not black
+		float fogLight = 1;    // under a white fog the light comes from everywhere
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
 		float airHeight = 1;   // how far up it reaches
+		float airReach = 1;    // how far the haze of the Reach stays down in its valleys
 		float sunGlow = 1;     // the light of a low sun in it
 		float farLeaves = 1;   // light through far leaves
 		float farSharpen = 1;  // 0: far things sharpened as near ones
@@ -79,7 +82,14 @@ namespace DovakarnLook
 	struct Kind
 	{
 		float cloudy = 0, rain = 0, snow = 0;
+		float reach = 0;  // clear or cloudy over the Reach, which has weathers of its own (ReachWeather)
 	};
+
+	/** @brief The dry weathers of Skyrim.esm that only the Reach has: SkyrimClearRE and SkyrimCloudyRE, each with its second one. */
+	inline constexpr bool ReachWeather(std::uint32_t number)
+	{
+		return number == 0x10A237 || number == 0x10A23A || number == 0x10E1EA || number == 0x10E1E9;
+	}
 
 	/** @brief What the time of day is, each 0 to 1 and all four together 1. */
 	struct Hour
@@ -113,7 +123,7 @@ namespace DovakarnLook
 		bool grade = false;  // outdoors in Skyrim, on Solstheim or in the Forgotten Vale, with no map, load screen or main menu open
 		bool air = false;    // the same, and the sky is drawn
 		Fog fog;             // the game's own, before we change it
-		Rgb horizon{}, skyLower{}, sunlight{};
+		Rgb horizon{}, skyLower{}, sunlight{}, ambient{};
 		Rgb sun{ 0, 0, 1 };  // where it is, a unit long
 		Kind kind;
 		Hour hour;
@@ -128,7 +138,7 @@ namespace DovakarnLook
 	struct GpuLook
 	{
 		float grade[4]{ 0, 1, 1, 1 };       // how much (0: today's picture), colour, where the soft top starts, 1 / the square of the light that comes out white
-		float mist[4]{ 0, 1, 0, 0 };        // how much of ours the mist round far mountains has, its share of the haze, its light on top
+		float mist[4]{ 0, 1, 0, 0 };        // how much of ours the mist round far mountains has, its share of the haze, its light on top; w: how much light shade gets at noon
 		float airRate[4]{ 0, 0, 0, kStart };  // thickness a unit for red, green, blue at the camera's height; where it starts
 		float airShape[4]{};                // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the sun's glow
 		float airDeep[4]{ 0, 0, 0, 1 };     // the air's colour while there is little of it; the units over which it gathers
@@ -174,6 +184,14 @@ namespace DovakarnLook
 	{
 		constexpr float kPlains = 10000;  // up to here it is the same for everyone, whatever hill they stand on
 		return std::max(cameraHeight - kPlains, 0.0f) / scale;
+	}
+
+	/** @brief The same over the Reach: its haze lies in the valleys, 4,000 units and more under the plains' own height, and whoever stands on its heights looks
+	 * over it at mountains still dark with rock and trees. The other high holds are plains themselves and keep theirs. */
+	inline float ThinnerOverTheReach(float cameraHeight, float scale)
+	{
+		constexpr float kValleys = -4000;  // half of the land within 40,000 units lies lower
+		return std::max(cameraHeight - kValleys, 0.0f) / scale;
 	}
 
 	/** @brief What the air ends in: the sky just above the horizon, which is mostly the horizon's own colour. Under a closed sky of rain or snow
@@ -239,7 +257,8 @@ namespace DovakarnLook
 	{
 		if (!m.air || t.air <= 0 || m.fog.to == m.fog.from)
 			return;
-		const float scale = HeightScale(m, t), thinner = Thinner(m.cameraHeight, scale);
+		const float scale = HeightScale(m, t), plains = Thinner(m.cameraHeight, scale);
+		const float thinner = Mix(plains, ThinnerOverTheReach(m.cameraHeight, scale), std::clamp(t.airReach, 0.0f, 1.0f) * m.kind.reach);
 		const Rgb rate = Rate(m, t), colour = AirColour(m);
 		// A thin veil of air is lit from all round and is deeper than the horizon, which is air without end: a far slope goes dark and blue
 		// before it goes pale. With the sun low the air close by lies in shadow and has the blue of the sky above, which the weather's own near
@@ -293,6 +312,18 @@ namespace DovakarnLook
 	};
 
 	/**
+	 * @brief A fog that hides everything close by and is white is lit through and through, and lights what stands in it from every side.
+	 *
+	 * The game's fog weathers have the light of a storm (a quarter of white) under a fog of nearly three: the land lay black in it. A thick dark fog,
+	 * a storm's, has the light it should have, and so has one whose own light is bright already.
+	 */
+	inline float FogLight(const Moment& m, const Tuning& t)
+	{
+		const float bright = Light(m.fog.farColour), needs = std::clamp(0.68f * bright / std::max(Light(m.ambient), 0.05f), 1.0f, 2.0f);
+		return Mix(1, needs, std::clamp(t.fogLight, 0.0f, 1.5f) * Smooth(0.42f, 0.65f, bright) * Smooth(0.5f, 0.9f, m.fog.Hidden(15000)) * (1 - m.hour.night));
+	}
+
+	/**
 	 * @brief The land stands darker under its sky where the sun is on it, and what stands against the light keeps its drawing.
 	 *
 	 * The game lights both so that a meadow is as bright as the clouds over it. This is a share of the game's own two lights (the shaders know
@@ -306,7 +337,19 @@ namespace DovakarnLook
 			return {};
 		const float bright = Smooth(0.35f, 0.8f, Light(m.sunlight)), low = m.hour.dawn + m.hour.dusk, much = std::clamp(t.land, 0.0f, 1.5f);
 		return { (1 - much * (0.33f * m.hour.day * Mix(0.3f, 1, bright) + 0.10f * low)) * Mix(1, std::clamp(t.moon, 0.0f, 3.0f), m.hour.night),
-			1 - much * (0.10f * low + 0.15f * m.hour.night) };
+			(1 - much * (0.10f * low + 0.15f * m.hour.night)) * FogLight(m, t) };
+	}
+
+	/** @brief How much of noon there is for the shade: all of it for most of the day, nothing left when the sun gets low, whose own shade is right. */
+	inline float NoonShade(const Moment& m, const Tuning& t)
+	{
+		return m.grade ? std::clamp(t.shade, 0.0f, 2.0f) * Smooth(0.88f, 1, m.hour.day) : 0;
+	}
+
+	/** @brief The least of the sky's light a place gets that sees nothing of it (Skylighting's own number): by day light finds its way in under every arch. */
+	inline float LeastSkyLight(float asSet, float noonShade)
+	{
+		return Mix(asSet, std::max(asSet, 0.15f), std::min(noonShade, 1.0f));
 	}
 
 	/** @brief How much of the day grade there is now: all of it on a bright day, less under rain clouds, none at dawn, dusk and night. */
@@ -346,7 +389,14 @@ namespace DovakarnLook
 
 	inline void FillFire(GpuLook& g, const Moment& m, const Tuning& t)
 	{
-		if (!m.flames || t.flame <= 0 || m.cameraFar <= m.cameraNear)
+		if (!m.flames || m.cameraFar <= m.cameraNear)
+			return;
+		// A town square and the houses round it, for the light in the shade at noon too; the far land at dusk has the sky's colour in front of it
+		const auto depth = [&](float units) { return m.cameraFar / (m.cameraFar - m.cameraNear) * (1 - m.cameraNear / units); };
+		const float from = depth(9000), to = depth(14000);
+		g.fire[1] = from;
+		g.fire[2] = 1 / (to - from);
+		if (t.flame <= 0)
 			return;
 		// The sun goes down half way through the sunset, when nothing is left of day. A low one is as orange as a fire: what stands in its light, snow
 		// before all, must not change, so nothing does until it is down. By day it is white, and a fire can be told from it
@@ -354,11 +404,6 @@ namespace DovakarnLook
 		const float low = 1 - Smooth(0.72f, 0.82f, m.sunlight[1] / std::max(m.sunlight[0], 1e-4f));
 		g.fire[0] = std::min(t.flame, 1.0f) * (1 - sun * low);
 		g.fire[3] = sun;
-		// A town square and the houses round it; the far land at dusk has the sky's colour in front of it
-		const auto depth = [&](float units) { return m.cameraFar / (m.cameraFar - m.cameraNear) * (1 - m.cameraNear / units); };
-		const float from = depth(9000), to = depth(14000);
-		g.fire[1] = from;
-		g.fire[2] = 1 / (to - from);
 	}
 
 	/**
@@ -416,6 +461,7 @@ namespace DovakarnLook
 			g.parts[1] = std::clamp(t.farSnow, 0.0f, 1.0f);
 			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.8f * m.hour.night + 0.5f * (m.hour.dawn + m.hour.dusk));
 			g.airColour[3] = std::clamp(t.night, 0.0f, 1.0f) * m.hour.night;
+			g.mist[3] = NoonShade(m, t);
 		}
 		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
 		g.field[0] = std::clamp(t.field, 0.0f, 1.0f), g.field[1] = t.fieldKind, g.field[2] = t.fieldTall, g.field[3] = t.fieldSpare;

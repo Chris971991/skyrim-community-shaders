@@ -33,7 +33,7 @@ struct Case
 	Moment m;
 };
 
-// name cloudy rain snow, then for dawn, day, dusk, night: fog from, to, power, most, near colour, far colour, horizon, sky lower, sunlight
+// name cloudy rain snow, then for dawn, day, dusk, night: fog from, to, power, most, near colour, far colour, horizon, sky lower, sunlight, ambient
 static std::vector<Case> Weathers(const char* path)
 {
 	std::vector<Case> cases;
@@ -48,7 +48,7 @@ static std::vector<Case> Weathers(const char* path)
 			Moment m;
 			m.grade = m.air = true;
 			words >> m.fog.from >> m.fog.to >> m.fog.power >> m.fog.most;
-			for (Rgb* c : { &m.fog.nearColour, &m.fog.farColour, &m.horizon, &m.skyLower, &m.sunlight })
+			for (Rgb* c : { &m.fog.nearColour, &m.fog.farColour, &m.horizon, &m.skyLower, &m.sunlight, &m.ambient })
 				for (float& e : *c)
 					words >> e;
 			m.kind = kind;
@@ -75,7 +75,7 @@ static std::vector<Case> Invented(int count)
 		m.fog.to = m.fog.from + 3000 + 300000 * one(dice) * one(dice);
 		m.fog.power = 0.15f + 1.6f * one(dice);
 		m.fog.most = 0.4f + 0.6f * one(dice);
-		m.fog.nearColour = colour(), m.fog.farColour = colour(), m.horizon = colour(), m.skyLower = colour(), m.sunlight = colour();
+		m.fog.nearColour = colour(), m.fog.farColour = colour(), m.horizon = colour(), m.skyLower = colour(), m.sunlight = colour(), m.ambient = colour();
 		m.kind = { one(dice), one(dice) > 0.7f ? one(dice) : 0, one(dice) > 0.7f ? one(dice) : 0 };
 		m.hour = HourOf(24 * one(dice), 5, 9, 17, 21);
 		const float a = 6.283f * one(dice), z = 2 * one(dice) - 1;
@@ -539,15 +539,24 @@ static std::string FireWrong(const std::vector<Case>& cases, const Fault& fault 
 static void Lights(const std::vector<Case>& cases)
 {
 	float least = 1, most = 0, step = 0;
-	bool sun = true, moon = true;
+	bool sun = true, moon = true, others = true;
+	float white = 0, storm = 1;
 	for (const auto& [name, m] : cases) {
-		const auto left = Land(m, {});
+		auto left = Land(m, {});
+		// The light of a white fog is a rule of its own
+		const float fog = FogLight(m, {});
+		left.sky /= fog;
+		others &= fog >= 1 && fog <= 2 && (m.hour.night < 1 || fog == 1) && (m.fog.Hidden(15000) > 0.5f || fog == 1);
+		if (name == "SkyrimFog day" || name == "RiftenOvercastFog day")
+			white = white == 0 ? fog : std::min(white, fog);
+		if (name.starts_with("SkyrimStorm"))
+			storm = std::max(storm, fog);
 		least = std::min({ least, left.sun, left.sky }), most = std::max({ most, m.hour.night > 0 ? 0 : left.sun, left.sky });
 		sun &= (m.hour.night > 0 || left.sun <= 1) && (m.hour.day < 1 || left.sky >= left.sun);
 		if (m.hour.night == 1)
 			moon &= left.sun == Tuning{}.moon;
 		Tuning off;
-		off.land = 0, off.moon = 1;
+		off.land = 0, off.moon = 1, off.fogLight = 0;
 		const auto none = Land(m, off);
 		if (none.sun != 1 || none.sky != 1)
 			least = -1;
@@ -559,8 +568,9 @@ static void Lights(const std::vector<Case>& cases)
 		step = std::max({ step, std::abs(a.sun - b.sun), std::abs(a.sky - b.sky) });
 	}
 	const auto indoors = Land(Moment{}, {});
-	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0 with Moon=1 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
+	Check(least >= 0.5f && most <= 1.25f, "the land keeps at least half of each light and gets a quarter more at most, and Land=0, Moon=1, FogLight=0 changes nothing" + Text(" (%.2f", least) + Text(" to %.2f)", most));
 	Check(sun && moon, "the sun is only ever taken down, by day never less than the sky's light, and the moon's light is what Moon says");
+	Check(others && (white == 0 || (white > 1.8f && storm < 1.01f)), Text("a white fog lights the land up to %.2f times as strong, a storm %.2f, one sees through and any night none", white, storm));
 	Check(step < 0.01f, "it comes and goes with the sun" + Text(": at most %.1f%% a minute of the game", step * 100));
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
@@ -736,6 +746,107 @@ static std::string NightWrong(const Fault& fault = {}, bool talk = false)
 			if (std::abs(own[i * 4 + c] - kOwn[i][c]) > 0.02f)
 				return Text(i < 2 ? "a spell's violet %.0f changed" : "the sky's violet %.0f changed", float(i));
 	return "";
+}
+
+/** Shade at noon through the real last shader: grey, brown and green from nothing to bright, near, far and with no depth. */
+static std::string ShadeWrong(const Fault& fault = {}, bool talk = false)
+{
+	constexpr UINT w = 1024;
+	constexpr Rgb kThings[]{ { 1, 1, 1 }, { 1, 0.75f, 0.55f }, { 0.7f, 1, 0.45f } };
+	std::vector<float> scene, away;
+	const auto depthAt = [](float units) { return 353840.0f / (353840.0f - 15) * (1 - 15 / units); };
+	for (const float depth : { depthAt(800), depthAt(20000), 0.0f })
+		for (const Rgb& thing : kThings)
+			for (UINT x = 0; x < w; ++x) {
+				const float light = 0.4f * x / (w - 1);
+				scene.insert(scene.end(), { thing[0] * light, thing[1] * light, thing[2] * light, 1 });
+				away.push_back(depth);
+			}
+	const UINT rows = 9;
+	const Texture texture = MakeTexture(w, rows, DXGI_FORMAT_R32G32B32A32_FLOAT, scene.data(), 16), depth = MakeTexture(w, rows, DXGI_FORMAT_R32_FLOAT, away.data(), 4);
+	Tone tone(true, false, fault);
+	tone.depth = &depth, tone.filmic = true, tone.saturation = 0.8f, tone.brightness = 1.4f;
+	Moment noon;
+	noon.grade = noon.flames = true, noon.sunUp = 1, noon.sunlight = { 1, 0.85f, 0.72f };
+	Tuning plain, without;
+	plain.curve = without.curve = 0, without.shade = 0;  // (the day's own colours come after it)
+	const float noFade[4]{};
+	const auto was = tone.Draw(texture, Fill(noon, without), noFade), is = tone.Draw(texture, Fill(noon, plain), noFade), none = tone.Draw(texture, {}, noFade);
+	Moment five = noon;
+	five.hour = HourOf(17.9f, 5, 9, 17, 21);
+	if (Fill(five, {}).mist[3] != 0 || Fill(five, {}).grade[0] == 0)
+		return "it is still there when the sun gets low";
+	const auto light = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+	float dark = 0, more = 0;
+	for (UINT y = 0; y < rows; ++y)
+		for (UINT x = 0; x < w; ++x) {
+			const float *a = &was[(y * w + x) * 4], *p = &is[(y * w + x) * 4], *q = &none[(y * w + x) * 4];
+			const float before = light(a) * 255, after = light(p) * 255;
+			for (int c = 0; c < 3; ++c) {
+				if (std::abs(a[c] - q[c]) * 255 > 0.02f)
+					return "off is not off";
+				if ((y > 2 || before > 57) && std::abs(a[c] - p[c]) * 255 > 0.02f)
+					return Text(y > 2 ? "what is far, or how far nobody says, changed at %.0f" : "what is not dark changed at %.0f", before);
+			}
+			if (y > 2)
+				continue;
+			if (x && p[1] < p[-3] - 1e-5f)
+				return Text("what was darker is lighter now, at %.0f", before);
+			if (before > 1 && (std::abs(p[0] / p[1] - a[0] / a[1]) > 0.01f || std::abs(p[2] / p[1] - a[2] / a[1]) > 0.01f))
+				return Text("another colour at %.0f", before);
+			if (before < 16)
+				dark = after;
+			more = std::max(more, after - before);
+		}
+	if (talk)
+		std::printf("     what is 16 of 255 in the shade at noon comes out as %.0f; the most anything gains is %.0f\n", dark, more);
+	if (dark < 22)
+		return Text("16 of 255 comes out as %.0f: still black", dark);
+	if (more > 13)
+		return Text("up to %.0f steps lighter: a grey veil", more);
+	// The least light of the sky: by day only, and never less than what somebody set
+	if (LeastSkyLight(0.04f, 0) != 0.04f || std::abs(LeastSkyLight(0.04f, 1) - 0.15f) > 1e-6f || LeastSkyLight(0.3f, 1) != 0.3f)
+		return "the least light of the sky is not what it should be";
+	return "";
+}
+
+/** The Reach's haze stays in its valleys; every other place, the Reach's low land and AirReach=0 to the bit as before. */
+static std::string ReachWrong(const std::function<GpuLook(const Moment&, const Tuning&)>& fill = Fill, bool talk = false)
+{
+	Moment m;
+	m.grade = m.air = true;
+	m.fog = { 15000, 300000, 0.65f, 1, { 0.61f, 0.77f, 1 }, { 0.48f, 0.56f, 0.63f } };
+	m.horizon = { 0.70f, 0.76f, 0.86f }, m.skyLower = { 0.13f, 0.24f, 0.39f }, m.sunlight = { 0.93f, 0.78f, 0.69f };
+	const auto same = [](const GpuLook& a, const GpuLook& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; };
+	Tuning off;
+	off.airReach = 0;
+	for (float z = -14000; z < 40000; z += 500) {
+		m.cameraHeight = z, m.kind.reach = 0;
+		const GpuLook today = Fill(m, off);
+		if (!same(fill(m, {}), today))
+			return Text("somewhere else changed, at %.0f", z);
+		m.kind.reach = 1;
+		if (!same(fill(m, off), today))
+			return "off is not off";
+		if (z <= -4000 && !same(fill(m, {}), today))
+			return Text("the Reach's own valleys changed, at %.0f", z);
+	}
+	m.cameraHeight = 2500;
+	const GpuLook ours = fill(m, {}), was = Fill(m, off);
+	const auto hides = [](const GpuLook& g, float d, float up) { return 1 - Through(g, d, up)[1]; };
+	if (talk)
+		std::printf("     from the Reach's heights the air hides %.0f%% at 45,000 units instead of %.0f%%, looking into the valley %.0f%% instead of %.0f%%\n", hides(ours, 45000, 0) * 100, hides(was, 45000, 0) * 100,
+			hides(ours, 45000, -0.15f) * 100, hides(was, 45000, -0.15f) * 100);
+	if (hides(ours, 45000, 0) > 0.75f * hides(was, 45000, 0))
+		return Text("still %.0f%% hidden at 45,000", hides(ours, 45000, 0) * 100);
+	if (hides(ours, 45000, -0.15f) < 1.2f * hides(ours, 45000, 0) || hides(ours, 90000, 0) < 0.4f)
+		return "no haze left in the valleys or behind";
+	float step = 0;
+	for (int i = 0; i < 200; ++i) {
+		const auto at = [&](int n) { m.kind.reach = n / 200.0f; return hides(fill(m, {}), 45000, 0); };
+		step = std::max(step, std::abs(at(i + 1) - at(i)));
+	}
+	return step > 0.01f ? Text("a jump of %.1f%% as the weather comes in", step * 100) : "";
 }
 
 static std::string SkyWrong(const Fault& fault = {}, float amount = 1)
@@ -914,6 +1025,10 @@ static std::string ClosedWrong(const std::vector<Case>& cases, const Fault& faul
 				const float land = m.fog.Colour(1)[i] / 1.2f;
 				if (peak > 0.95f && std::abs(is[low + i] - land) > 0.2f * std::abs(own[i] - land) + 0.016f)
 					wrong = name + Text(": fogged land stands %.0f steps off the sky", std::abs(is[low + i] - land) * 255);
+				// ... and thirty degrees up, where a high mountain close by ends, there is no telling the two apart
+				const std::size_t tip = std::size_t(w * 0.366f) * 4;
+				if (hides == 1 && m.fog.Hidden(16500) > 0.995f && std::abs(is[tip + i] - land) > 1.5f / 255)
+					wrong = name + Text(": a mountain's tip hangs in the fog, %.0f steps off the sky", std::abs(is[tip + i] - land) * 255);
 				if (m.fog.Hidden(3000) < 0.75f && std::abs(is[top + i] - was[top + i]) > 0.8f * std::abs(m.fog.Colour(m.fog.Hidden(3000))[i] / 1.2f - was[top + i]) + 0.004f)
 					wrong = name + ": no sky left above";
 			}
@@ -1370,11 +1485,21 @@ int main(int count, char** words)
 	caught("wood as blue as stone", NightWrong({ "lerp(1, 0.35 * land, brown)", "1" }));
 	caught("a spell and the night sky gone grey", NightWrong({ "depth < 1 ? smoothstep(0.4, 0.65, c.y / min(c.x, c.z)) : 0", "1" }));
 	caught("the sky taken for land", NightWrong({ "depth < 1 ?", "true ?" }));
+	good("shade at noon near by: dim instead of black, its own colour, what was darker stays darker; what is not dark, what is far and any low sun to the bit", ShadeWrong({}, true));
+	caught("black shade as it was", ShadeWrong({ "return colour * (1 + LookMist.w * near", "return colour * (1 + 0.2 * LookMist.w * near" }));
+	caught("everything lighter", ShadeWrong({ "saturate(1 - Color::RGBToLuminance(colour) / 0.22)", "saturate(1 - Color::RGBToLuminance(colour) / 0.6)" }));
+	caught("far mountains paler", ShadeWrong({ "return colour * (1 + LookMist.w * near", "return colour * (1 + LookMist.w" }));
+	caught("a place without a depth lifted too", ShadeWrong({ ", near = depth > 0 ? 1", ", near = depth >= 0 ? 1" }));
+	caught("a grey veil in place of light", ShadeWrong({ "return colour * (1 + LookMist.w * near * dark * dark);", "return colour + 0.04 * LookMist.w * near * dark * dark;" }));
+	good("over the Reach the haze lies in the valleys; its low land and every other place as before, off is off, no jump", ReachWrong(Fill, true));
+	caught("every height as clear as the Reach's", ReachWrong([](const Moment& m, const Tuning& t) { Moment other = m; other.kind.reach = 1; return Fill(other, t); }));
+	caught("the Reach as it was", ReachWrong([](const Moment& m, const Tuning& t) { Moment other = m; other.kind.reach = 0; return Fill(other, t); }));
+	caught("the valleys emptied too", ReachWrong([](const Moment& m, Tuning t) { t.airThick = Mix(1, 0.6f, m.kind.reach * t.airReach); return Fill(m, t); }));
 	good("fire: planks, walls and faces by a brazier are orange when bright, a flame's body too, its heart burns white; snow, cloth, blood, cream light and every weather's sky to the bit as before; nothing in a low sun", FireWrong(real.empty() ? cases : real, {}, true));
 	caught("snow and a cream lamp made deeper too", FireWrong(few, { "smoothstep(0.64, 0.82, green)", "0" }));
 	caught("an evening sky gone orange", FireWrong(few, { "lerp(max(near, burns), near * smoothstep(1.5, 2.2, red), LookFire.w)", "1" }));
 	caught("pale wood orange in the noon sun", FireWrong(few, { "smoothstep(1.5, 2.2, red)", "burns" }));
-	caught("no depth taken for near by", FireWrong(few, { "depth > 0 ? 1", "depth >= 0 ? 1" }));
+	caught("no depth taken for near by", FireWrong(few, { "float near = depth > 0 ? 1", "float near = depth >= 0 ? 1" }));
 	caught("a fire with no white heart", FireWrong(few, { "* (1 - smoothstep(2, 6, red));", ";" }));
 	caught("a face as red as a beetroot", FireWrong(few, { "max(light / red, kEmber)", "light / red" }));
 	caught("red cut off at white", FireWrong(few, { "outputColor = Look::FlameTop(outputColor, flame);", "" }));
@@ -1395,6 +1520,7 @@ int main(int count, char** words)
 	caught("the sun taken from the wrong side", CloudsWrong({ "float3(ray.y, -ray.x, 0)", "float3(-ray.y, ray.x, 0)" }));
 	good("in a fog that hides every mountain the foot of the sky goes with them; in any other weather the sky is as it was", ClosedWrong(cases));
 	caught("a veil over every sky", ClosedWrong(cases, { "smoothstep(0.8, 1, GameFog(60000))", "1.0" }));
+	caught("a mountain's tip hanging in the fog", ClosedWrong(cases, { "0.02), 2.5)", "0.02), 1.5)" }));
 	caught("mountains cut out of a storm's sky", ClosedWrong(cases, { "smoothstep(0.8, 1, GameFog(60000))", "0.0" }));
 	good("the mist round far mountains: nothing new inside 12,000 units, lighter and less blue beyond, hides as much as before, off is off", MistWrong());
 	caught("mist changed up close", MistWrong({ "if (!AirIsOn() || beyond <= 0)", "if (!AirIsOn())" }));

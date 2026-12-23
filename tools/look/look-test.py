@@ -2,7 +2,7 @@
 # DLL has been built once, fsr-test.cpp (AMD's FSR 3 as the DLL holds it, with our last step in place of its own).
 #   python tools/look/look-test.py [--weathers <weathers.json>]
 # The weathers are a list of what each WTHR record says (name, flags, fogNear, fogFar, fogPower, fogMax for day and night, and the colours near,
-# far, horizon, skyLower, sunlight for sunrise, day, sunset, night). Without the file the test runs on the skies it invents.
+# far, horizon, skyLower, sunlight, ambient for sunrise, day, sunset, night). Without the file the test runs on the skies it invents.
 import argparse, json, pathlib, subprocess, sys, tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for h in range(4):
                 night = int(h == 3)
                 line += [w["fogNear"][night], w["fogFar"][night], w["fogPower"][night], w["fogMax"][night]]
-                for colour in ("near", "far", "horizon", "skyLower", "sunlight"):
+                for colour in ("near", "far", "horizon", "skyLower", "sunlight", "ambient"):
                     line += [f"{c / 255:.6f}" for c in w[colour][h]]
             lines.append(" ".join(map(str, line)))
     (tmp / "weathers.txt").write_text("\n".join(lines))

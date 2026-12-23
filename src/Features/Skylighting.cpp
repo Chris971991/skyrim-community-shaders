@@ -3,6 +3,7 @@
 #include "Deferred.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowSchedule.h"
+#include "Features/Look.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -217,7 +218,7 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 			((int)cellID.y - probeArrayDims[1] / 2) % probeArrayDims[1],
 			((int)cellID.z - probeArrayDims[2] / 2) % probeArrayDims[2] },
 		.ValidMargin = { (int)cellIDDiff.x, (int)cellIDDiff.y, (int)cellIDDiff.z },
-		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
+		.MinDiffuseVisibility = globals::features::look.LeastSkyLight(settings.MinDiffuseVisibility),  // Dovakarn: by day no arch is black
 		.MinSpecularVisibility = settings.MinSpecularVisibility
 	};
 }

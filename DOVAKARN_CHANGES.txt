@@ -571,3 +571,19 @@ fire's light, and took a dim warm dot for moonlit straw.
   moonlight was half as bright as in the picture we go by (ref-6), our darks the same.
 - tools/look/look-test.py: lamplight fading into moonlight on stone, planks, shingles, bark and clay, no violet, no step; the far windows' own colours; six
   planted faults. Look revision 9, so its 39 own shaders are compiled once more.
+
+Shade at noon, white fog, the foot of the sky and the Reach's haze (2026-12-23, branch dovakarn/dayfire). Part of the look; all by the hour or by the
+weather, so evenings, nights and storms stay as they were.
+- INI [Look] Shade=1 (0 to 2): the inside of Whiterun's gate and a wall facing north were black at noon. Two steps take them down: a place that sees no sky
+  is left 0.04 of the sky's light (Skylighting's own number), and what is left then falls into the foot of the game's curve, where a light of 0.02 shows as
+  3 of 255 and one of 0.05 as 16. By day such a place now gets 0.15 (LeastSkyLight in src/Dovakarn/LookAir.h, one line in src/Features/Skylighting.cpp), and
+  what is dark and near gets up to twice its light back before the curve (Look::Shade in Look.hlsli, called by ISHDR.hlsl): nothing above a fifth of white,
+  nothing past 14,000 units, nothing with a low sun. Its own colour, and what was darker stays darker.
+- FogLight=1 (0 to 1.5): the game's fog weathers have the light of a storm under a white fog, so the ground lay black in it. Where the fog hides what is
+  15,000 units away and is bright, the sky's light on the land is up to twice as strong. Storms and dark fogs stay.
+- The foot of the sky (Closed in Look.hlsli): where the weather hides every mountain, the sky is all fog up to 30 degrees (it was thinner from 10 on), so no
+  mountain's tip stands in it lighter than the sky behind.
+- AirReach=1 (0 to 1): in the Reach's own four dry weathers the haze lies in the valleys. From its heights the air hides 23 in 100 at 45,000 units instead
+  of 48, looking down into a valley 39 instead of 53.
+- tools/look/look-test.py: the shade of the real shader (dim, its own colour, in order, nothing far, bright or late), the fog's light in every weather, the
+  tip at 30 degrees, the Reach and every other place; ten planted faults. Look revision 11, so its own shaders are compiled once more.
