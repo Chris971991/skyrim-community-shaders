@@ -51,6 +51,44 @@ namespace DovakarnShadows::Rules
 		       Inside(a_now.front, a_now.back, a_frozen.front, a_frozen.back, std::fabs(along) + turn);
 	}
 
+	// An image of the far map is worth making only when a later frame shows it. Epic's far map reaches 50,000 units out, so a view
+	// that turns quickly is off its ground by the next frame: every frame would make an image, copy it, and throw it away. After an
+	// image no frame has shown, the map is drawn the plain way for 2 frames, then 4, 8 and 16, before the next try.
+	class Patience
+	{
+	public:
+		static constexpr uint32_t kLongest = 16;
+
+		// An image was drawn / a frame showed it
+		void Made() { shown = 0; }
+		void Shown()
+		{
+			++shown;
+			wait = 0;
+		}
+		// The view has left the image's ground: whether to draw plainly for a while
+		bool Left()
+		{
+			if (shown)
+				return false;
+			wait = wait ? (wait * 2 < kLongest ? wait * 2 : kLongest) : 2;
+			left = wait;
+			return true;
+		}
+		// Once a frame while there is no image: this frame is one of the plain ones
+		bool Plain()
+		{
+			if (!left)
+				return false;
+			--left;
+			return true;
+		}
+		void Forget() { shown = wait = left = 0; }
+
+	private:
+		uint32_t shown = 0, wait = 0, left = 0;
+	};
+
 	// How fast the quickest far caster goes, told by where each stood at the last two draws of the far map. A map may be
 	// kept (FarCascadeEvery) only while nothing in it can have moved more than kMaxLag since it was drawn: further, and a body
 	// would wear its own old shadow on its lit side (the far cascade's depth bias, 100 steps of a 16 bit depth, is about 23

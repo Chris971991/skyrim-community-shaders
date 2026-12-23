@@ -278,6 +278,27 @@ picture until the server's file says so.
 - ShadowStats counts a frame limiter's wait as "present": BSGraphics::Renderer::End is hooked the first time it is on.
 - tools/dovakarn-tests/shadow-rules.cpp tries the rules above without the game.
 
+The sun's gathers without the long walk (2026-12-23, branch dovakarn/sunshade; AE 1.6.1170 only). Skyrim goes through everything the sun
+sees once for each shadow map, on the main thread, object by object and shape by shape, whatever is then done with a shape; the
+cache above saved the drawing and the passes, not that walk. Now the list of objects is looked through first (src/Dovakarn/
+SunGather.cpp; the part that needs no game in src/Dovakarn/ShadowGather.h), several objects ahead in memory.
+- [Perf] FarCascadeSkipObjects=1 (with FarCascadeCache=1, and one of the set that KeptShadows=1 turns on): an object that is in the
+  kept far map with everything it is made of, and has not moved by a bit, is not walked at all. Each object is gone through once
+  after every redraw of the map to find out, and again every 64 frames. Whatever moves, is animated, skinned, half
+  faded, new, or draws into the shadow pre-pass stays with the engine, part by part. Its shapes get their light bit where the
+  main scene registers them (MarkKept), only those that were in the gather the map was made from.
+- [Perf] FarCascadeTurnWait=1 (of the same set): while the view turns so fast that the kept map is off its ground before any frame could
+  show it, none is made: the far map is drawn Skyrim's way for 2, 4, 8, then 16 frames between tries (ShadowRules.h, Patience).
+- [Perf] SunGatherFirst=1, by itself, for both maps, cached or not: an object wholly outside a map's own planes (with a unit to spare)
+  is taken out of the list before the engine walks it. The same casters, the same picture. Read from the player's own file, else
+  from the server's unless "Faster rendering" is off (PrefetchNextPass=0).
+- The cache's table now also holds what was gathered (65,536 places for 32,768), and is emptied when the redraw is decided, not when it is drawn.
+- With ShadowStats=1 the log says for each map how many objects were outside, in the kept map, opened and left to the engine, what the
+  look cost, why objects were not kept, and when the main scene's own cull jobs begin and end: the main thread waits for
+  those after its gathers, so that is as much as faster gathers can win.
+- tools/dovakarn-tests/shadow-gather.py: a made up scene that moves, opens, fades, comes and goes, beside Skyrim's own walk written down, 200 frames
+  a round: nothing missing, nothing drawn that Skyrim would not; with planted faults. --cost on the program: what the look costs offline.
+
 Wind on grass and leaves (2026-12-23, branch dovakarn/wind on top of dovakarn/shadows-grass). Served, and switched in the
 launcher's Graphics settings ("Wind in grass and trees"); the server's file can switch it off for everyone. This one changes the
 picture, on purpose, when it is on.

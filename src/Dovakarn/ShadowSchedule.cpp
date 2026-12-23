@@ -3,6 +3,7 @@
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowStats.h"
+#include "Dovakarn/SunGather.h"
 #include "DovakarnShadows.h"
 
 // Dovakarn (GPL-3.0, 2026-12-22): shadow maps drawn every Nth frame, and still casters skipped before the engine builds
@@ -43,6 +44,9 @@
 // [Perf] FarCascadeSkipEarly=1: a still caster in the cache gets its bit and nothing else (no passes built, none drawn).
 // Known limit: should the cache find at the draw that it cannot use its image after all (its texture has to be made
 // again, a self-check switches it off), the casters left out here are missing from the far shadows for that one frame.
+// [Perf] FarCascadeSkipObjects=1: an object that is in the cache with all it is made of is not even looked into (SunGather.cpp);
+// its shapes get their bit when the main scene registers them, as with a kept cascade.
+// [Perf] SunGatherFirst=1: objects outside a cascade are taken out of its list before the engine walks it (SunGather.cpp).
 // [Perf] FarCascadeMinTexels=T: casters under T texels across are left out of the far cascade.
 
 namespace DovakarnShadows::Schedule
@@ -157,6 +161,7 @@ namespace DovakarnShadows::Schedule
 			uint32_t lights = 0;
 			KeptLight light[kSlots]{};
 			uint32_t farBit = 0;
+			bool farGathered = false;  // only the shapes of the gather the kept map was made from; else all inside the planes
 			uint32_t farPlaneMask = 0;
 			float farPlanes[24]{};
 		};
@@ -166,6 +171,7 @@ namespace DovakarnShadows::Schedule
 		// The far cascade's accumulator while it is gathered and something may be left out of it.
 		std::atomic<void*> farAccumulator{ nullptr };
 		float farMinRadius = 0;
+		bool farNoting = false;  // the kept map is about to be made anew: what is gathered for it is written down
 		// FarCascadeMinTexels never leaves out a caster of a larger radius than this, in units: a head, a shield or a hand is a
 		// shape of its own, and a coarse map (a small one, or a far shadow distance) must not take them off a body's shadow.
 		constexpr float kFarMinRadius = 8.0f;
@@ -400,7 +406,7 @@ namespace DovakarnShadows::Schedule
 					const float* pl = kept.farPlanes + p * 4;
 					inside = pl[0] * bound.center.x + pl[1] * bound.center.y + pl[2] * bound.center.z - pl[3] > -bound.radius;
 				}
-				if (inside)
+				if (inside && (!kept.farGathered || FarCascadeCache::GatheredForKept(a_geometry)))
 					bits |= kept.farBit;
 			}
 			At<uint32_t>(data, 0x1C) |= bits;
@@ -432,8 +438,12 @@ namespace DovakarnShadows::Schedule
 					if (a_geometry && At<uint32_t>(a_accumulator, 0x160) == 0xFFFF)
 						MarkKept(a_geometry);
 				}
-				if (a_accumulator == farAccumulator.load(std::memory_order_relaxed) && a_accumulator && a_geometry && SkipInFar(a_accumulator, a_geometry))
-					return 1;
+				if (a_accumulator == farAccumulator.load(std::memory_order_relaxed) && a_accumulator && a_geometry) {
+					if (farNoting)
+						FarCascadeCache::NoteGathered(a_geometry);
+					if (SkipInFar(a_accumulator, a_geometry))
+						return 1;
+				}
 				if (auto* set = gatherSet.load(std::memory_order_acquire); set && a_geometry && a_accumulator &&
 					(a_accumulator == gatherAccumulators[0] || a_accumulator == gatherAccumulators[1])) {
 					if (GetCurrentThreadId() != gatherThread || !set->Add(a_geometry))
@@ -459,6 +469,20 @@ namespace DovakarnShadows::Schedule
 			return std::fabs(frustum.fRight - frustum.fLeft) / resolution;
 		}
 
+		// The main scene's shapes get the far cascade's bit from us (MarkKept) as far as its gather does not come to them.
+		void GiveFarBit(RE::BSShadowLight::ShadowmapDescriptor& a_descriptor, uint32_t a_bit, bool a_onlyGathered)
+		{
+			auto* culler = a_descriptor.cullingProcess;
+			kept.farPlaneMask = 0;  // no planes: every shape gets the bit
+			if (culler && At<uint8_t>(culler, 0x11F)) {  // the cascade's own planes are what its gather culls with
+				std::memcpy(kept.farPlanes, &At<float>(culler, 0xAC), sizeof(kept.farPlanes));
+				kept.farPlaneMask = At<uint32_t>(culler, 0x10C);
+			}
+			kept.farGathered = a_onlyGathered;
+			kept.farBit = a_bit;
+			anyKept.store(true, std::memory_order_release);
+		}
+
 		// One sun cascade is gathered (AE 107602 from 108488 +0xA8).
 		struct Sun_GatherCascade
 		{
@@ -468,7 +492,10 @@ namespace DovakarnShadows::Schedule
 				const uint32_t cascade = CascadeIndexOf(a_light, a_descriptor, UINT32_MAX);
 				const bool far_ = cascades >= 2 && cascade == cascades - 1;
 				Groups::Scope scope(far_ ? Groups::Group::GatherFar : Groups::Group::GatherNear);
+				std::optional<SunGather::Lists> lists;
 				if (!far_) {
+					if (settings.sunGatherFirst)
+						lists.emplace(*a_descriptor, a_cullers, false);
 					func(a_light, a_descriptor, a_count, a_cullers, a_cullKind);
 					return;
 				}
@@ -477,14 +504,7 @@ namespace DovakarnShadows::Schedule
 					statFarTurned++;
 				const auto decision = FarCascadeCache::Decide(a_light, cascade, frame, viewCamera, viewHeld);
 				if (decision == FarCascadeCache::Decision::Keep) {
-					auto* culler = a_descriptor->cullingProcess;
-					kept.farPlaneMask = 0;  // no planes: every shape gets the bit
-					if (culler && At<uint8_t>(culler, 0x11F)) {  // the cascade's own planes are what its gather culls with
-						std::memcpy(kept.farPlanes, &At<float>(culler, 0xAC), sizeof(kept.farPlanes));
-						kept.farPlaneMask = At<uint32_t>(culler, 0x10C);
-					}
-					kept.farBit = 1u << *a_count;
-					anyKept.store(true, std::memory_order_release);
+					GiveFarBit(*a_descriptor, 1u << *a_count, false);
 					++*a_count;
 					statFarKept++;
 					return;
@@ -495,10 +515,18 @@ namespace DovakarnShadows::Schedule
 				}
 				farGathered = viewCamera != nullptr;
 				farMinRadius = (settings.farCascadeMinTexels > 0 && a_descriptor->camera) ? std::min(kFarMinRadius, settings.farCascadeMinTexels * FarTexel(*a_descriptor) * 0.5f) : 0.0f;
-				if (farMinRadius > 0 || (settings.farCascadeSkipEarly && decision == FarCascadeCache::Decision::Reuse))
+				farNoting = settings.farCascadeSkipObjects && decision == FarCascadeCache::Decision::Refresh;
+				if (auto* map = FarCascadeCache::Kept()) {
+					GiveFarBit(*a_descriptor, At<uint32_t>(a_descriptor->shaderAccumulator.get(), 0x164), true);
+					lists.emplace(*a_descriptor, a_cullers, true, map, farMinRadius);
+				} else if (settings.sunGatherFirst) {
+					lists.emplace(*a_descriptor, a_cullers, true);
+				}
+				if (farMinRadius > 0 || farNoting || (settings.farCascadeSkipEarly && decision == FarCascadeCache::Decision::Reuse))
 					farAccumulator.store(a_descriptor->shaderAccumulator.get(), std::memory_order_relaxed);
 				func(a_light, a_descriptor, a_count, a_cullers, a_cullKind);
 				farAccumulator.store(nullptr, std::memory_order_relaxed);
+				farNoting = false;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -599,6 +627,7 @@ namespace DovakarnShadows::Schedule
 					frame = 1;
 				PollSettings();
 				Groups::FrameStart();
+				SunGather::FrameStart();
 				if (Groups::active)
 					statFrames++;
 				kept.lights = 0;
@@ -758,6 +787,7 @@ namespace DovakarnShadows::Schedule
 					 "local maps drawn {}, kept {} (drawn because: new or other place {}, moved {}, radius changed {}, due {}, someone came in {}, not keepable {}); skylighting drawn {}, kept {}",
 			statFrames, statFarKept, statFarTurned, statFarEarly / f, statFarSmall / f, statLocalDrawn, statLocalKept, statRedraw[0], statRedraw[1], statRedraw[2], statRedraw[3], statRedraw[5], statRedraw[4],
 			statSkyDrawn, statSkyKept);
+		SunGather::LogStats();
 		ResetStats();
 	}
 
@@ -765,6 +795,7 @@ namespace DovakarnShadows::Schedule
 	{
 		statFrames = statFarKept = statFarTurned = statFarEarly = statFarSmall = statLocalKept = statLocalDrawn = statSkyDrawn = statSkyKept = 0;
 		std::fill(std::begin(statRedraw), std::end(statRedraw), 0ull);
+		SunGather::ResetStats();
 	}
 
 	void Install()
@@ -800,6 +831,7 @@ namespace DovakarnShadows::Schedule
 		stl::write_vfunc<0x0A, Local_Render<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
 		stl::write_vfunc<0x0C, Local_ReturnShadowmaps<1>>(RE::VTABLE_BSShadowFrustumLight[0]);
 		stl::detour_thunk<Accumulator_RegisterObject>(REL::RelocationID(0, 106567));
+		SunGather::Install();
 		installed = true;
 		logger::info("[Dovakarn shadows] frame parts and kept maps hooked");
 	}

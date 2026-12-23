@@ -9,8 +9,8 @@
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 // Kept shadow maps as one thing (2026-12-23): KeptShadows=1 in the SERVER's file turns the set below on for everyone,
 // each switch at the value the server's file gives it, or without one at the set's own value (in brackets):
-//   FarCascadeCache (1), FarCascadeSkipEarly (1), FarCascadeMinTexels (2), FarCascadeEvery (2), LocalShadowStillEvery (8),
-//   SkylightingEvery (4)
+//   FarCascadeCache (1), FarCascadeSkipEarly (1), FarCascadeSkipObjects (1), FarCascadeTurnWait (1),
+//   FarCascadeMinTexels (2), FarCascadeEvery (2), LocalShadowStillEvery (8), SkylightingEvery (4)
 // Not for a player whose own file says KeptShadows=0, or, with no KeptShadows there, PrefetchNextPass=0 (the launcher's
 // "Faster rendering" is off). A switch named in the player's own file is always what that file says.
 // Without KeptShadows=1 in the server's file, all is as below: a switch is off unless the player's own file names it.
@@ -26,6 +26,11 @@
 //                          ; them its shadow map stays as it is, but never while something in it moves more than 8 units
 //                          ; between two draws (Dovakarn/ShadowRules.h, MoverWatch)
 //   FarCascadeSkipEarly=0  ; with FarCascadeCache=1: a still caster already in the cache costs a lookup, no passes at all
+//   FarCascadeSkipObjects=0 ; with FarCascadeCache=1: a whole object (a house with all its parts) that is in the cache costs one look
+//                          ; from outside; what is under it is looked through once after each redraw and about once a second
+//                          ; (Dovakarn/SunGather.cpp)
+//   FarCascadeTurnWait=0   ; with FarCascadeCache=1: while the view turns so fast that no frame can show a cache, none is made: the
+//                          ; far cascade is drawn the engine's way for 2 to 16 frames, then tried again
 //   FarCascadeMinTexels=0  ; leave casters smaller than this many shadow map texels across out of the far cascade (0 = off;
 //                          ; never one of more than 8 units' radius, however coarse the map)
 //   LocalShadowEvery=1     ; draw each shadow-casting light's map only every Nth frame (1-4), one light after the other
@@ -38,6 +43,10 @@
 //   FarCascadeCacheTrees=1 ; trees count as still casters (their far shadows then hold their wind sway between redraws)
 //   ShadowVerify=0         ; test aid, N: every Nth frame the far cascade's still casters are drawn again through the kept
 //                          ; camera and compared with the kept image, one log line each (stalls the frame; never on in a reading)
+// Not one of the set, and off without it too: SunGatherFirst, in the player's own file, else in the server's unless the player has
+// "Faster rendering" off (PrefetchNextPass=0):
+//   SunGatherFirst=0       ; 1: what lies outside a sun cascade is taken out of its list before the engine walks it object by object;
+//                          ; the same casters, the same picture (Dovakarn/SunGather.cpp)
 // A missing file or key means the default shown. Both files are re-read when either changes (checked every 30 frames),
 // so a switch can be flipped while the game runs for an A/B in one run.
 
@@ -62,7 +71,10 @@ namespace DovakarnShadows
 		bool farCascadeCacheTrees = true;
 		int farCascadeEvery = 1;
 		bool farCascadeSkipEarly = false;
+		bool farCascadeSkipObjects = false;
+		bool farCascadeTurnWait = false;
 		float farCascadeMinTexels = 0.0f;
+		bool sunGatherFirst = false;
 		int localShadowEvery = 1;
 		int localShadowStillEvery = 1;
 		float localShadowMaxMove = 8.0f;
@@ -97,6 +109,13 @@ namespace DovakarnShadows
 		{
 			char v[32]{};
 			return Named(a_path, a_key, v) ? std::atoi(v) : a_missing;
+		}
+
+		// For what changes nothing in the picture and stands by itself: the player's own file, else the server's, unless
+		// "Faster rendering" is off for this player.
+		static int Fast(const char* a_key, int a_missing)
+		{
+			return Whole(kIniPath, a_key, Whole(kIniPath, "PrefetchNextPass", 1) != 0 ? Whole(kServerIniPath, a_key, a_missing) : a_missing);
 		}
 
 		Reader()
@@ -141,11 +160,14 @@ namespace DovakarnShadows
 		s.farCascadeCacheTrees = r.On("FarCascadeCacheTrees", true, true);
 		s.farCascadeEvery = r.Count("FarCascadeEvery", 2, 4);
 		s.farCascadeSkipEarly = r.On("FarCascadeSkipEarly", false, true);
+		s.farCascadeSkipObjects = r.On("FarCascadeSkipObjects", false, true);
+		s.farCascadeTurnWait = r.On("FarCascadeTurnWait", false, true);
 		s.farCascadeMinTexels = r.Number("FarCascadeMinTexels", 0.0f, 2.0f, 0.0f, 16.0f);
 		s.localShadowEvery = r.Count("LocalShadowEvery", 1, 4);
 		s.localShadowStillEvery = r.Count("LocalShadowStillEvery", 8, 30);
 		s.localShadowMaxMove = r.Number("LocalShadowMaxMove", 8.0f, 0.0f, 256.0f);
 		s.skylightingEvery = r.Count("SkylightingEvery", 4, 8);
+		s.sunGatherFirst = Reader::Fast("SunGatherFirst", 0) != 0;
 		settings = s;
 	}
 
