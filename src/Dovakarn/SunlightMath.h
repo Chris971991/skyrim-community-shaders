@@ -101,7 +101,7 @@ namespace DovakarnSunlight
 		float at[4]{};       // where the light is in the picture (0 to 1; may lie outside); how much of all is left there; how much a new look at it counts
 		float view[4]{};     // the picture's edges as tangents; 1: the clouds' cube is there; 1: beams are wanted
 		float to[4]{};       // the way to the light as the camera sees it: right, up, ahead; 1: the moon
-		float size[4]{};     // of the tiny picture, and 1 over it
+		float size[4]{};     // of the small picture, and 1 over it
 		float full[4]{};     // of the whole picture, and 1 over it
 		float rays[4]{};     // the light of the beams; how much the shade between them takes away
 		float glow[4]{};     // the light of the glare; how much of the reflections
@@ -112,7 +112,7 @@ namespace DovakarnSunlight
 	};
 	static_assert(sizeof(GpuSun) == 13 * 16);
 
-	inline constexpr uint32_t kShare = 4;    // one dot of the tiny picture for so many of the whole one, each way
+	inline constexpr uint32_t kShare = 4;    // one dot of the small picture for so many of the whole one, each way
 	inline constexpr int kTaps = 8;          // of the blur, in each of its three passes
 	inline constexpr float kReach = 1.9f;    // the blur looks from a dot up to 1 - 1 / e^this of the way to the sun
 
@@ -150,10 +150,10 @@ namespace DovakarnSunlight
 			g.full[i] = full[i], g.full[i + 2] = 1 / full[i], g.size[i] = tiny[i], g.size[i + 2] = 1 / tiny[i];
 		// Light through air goes white where there is much of it: the beams keep the sun's colour, the glare half of it
 		for (int i = 0; i < 3; ++i) {
-			g.rays[i] = s.colour[i] * s.rays * left * 1.5f;
+			g.rays[i] = s.colour[i] * s.rays * left * 2.0f;
 			g.glow[i] = s.colour[i] * s.glow * left;
 		}
-		g.rays[3] = std::min(0.55f * s.rays * left, 0.8f);
+		g.rays[3] = std::min(0.7f * s.rays * left, 0.8f);
 		g.glow[3] = s.glow > 0 ? s.ghosts / s.glow : 0.0f;
 		for (int i = 0; i < 3; ++i)
 			g.right[i] = v.right[i], g.up[i] = v.up[i], g.ahead[i] = v.ahead[i];

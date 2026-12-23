@@ -485,7 +485,7 @@ or in the player's own CommunityShaders_Dovakarn.ini, which wins. Read again whi
   result on with one look (features/Look/Shaders/Sunlight/Sunlight.hlsli, its own define SUNLIGHT, before the look's grade; the compiled file has
   "-sun1" in its name). src/Dovakarn/SunlightMath.h: how strong, by the sun's height, the hour and the weather, with no game code in it.
 - Beams: how open the way to the sun is, by depth and by Community Shaders' own cloud shadows, smeared away from the sun in three passes of eight
-  looks. Only what differs from the mean over 24 degrees to both sides counts, more as light and less as shade, so that an open sky lays no haze
+  looks. Only what differs from the mean over 21 degrees to both sides counts, more as light and less as shade, so that an open sky lays no haze
   over the picture. Strongest with the sun low, a third at noon, faint for a bright moon, none in rain, snow, fog and storm.
 - Glare: 48 looks at the sun's own disc say how much of it is seen; it goes out bit by bit behind twigs, hills and clouds. While it is on,
   Skyrim's own glare picture is turned down to a quarter (a flat blob) and its lens flare is not drawn; the player's own setting for that is
