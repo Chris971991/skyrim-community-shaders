@@ -136,7 +136,7 @@ namespace DovakarnLook
 	inline Rgb Rate(const Moment& m, const Tuning& t)
 	{
 		// A clear noon. Blue goes first, red last: that is what makes each range of hills bluer than the one before it
-		constexpr float kClear = 4.0e-5f;
+		constexpr float kClear = 3.5e-5f;
 		constexpr Rgb kColours{ 0.84f, 1.0f, 1.12f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
 		const float hour = 1.15f * m.hour.dawn + 1.0f * m.hour.day + 1.1f * m.hour.dusk + 1.0f * m.hour.night;
@@ -205,7 +205,7 @@ namespace DovakarnLook
 	{
 		const Rgb ours = Clear(g, distance, up);
 		const float game = GameLeaves(g, distance), hidden = GameHidden(g, distance);
-		const float full = (1 - ours[1]) * (1 - ours[1]), open = Smooth(0, 0.4f, game);
+		const float full = (1 - ours[1]) * (1 - ours[1]) * (1 - ours[1]), open = Smooth(0, 0.4f, game);
 		Rgb out{};
 		for (int i = 0; i < 3; ++i) {
 			const float theirs = Mix(g.fogNear[i], g.fogFar[i], hidden + g.fogNear[3] - hidden * g.fogNear[3]);
@@ -223,7 +223,7 @@ namespace DovakarnLook
 		// A thin veil of air is lit from all round and is deeper than the horizon, which is air without end: a far slope goes dark and blue
 		// before it goes pale. With the sun low the air close by lies in shadow and has the blue of the sky above, which the weather's own near
 		// fog colour says best; only behind it all comes the glow of the horizon. Rain and snow have less of either
-		constexpr Rgb kDeep{ 0.56f, 0.74f, 0.83f };
+		constexpr Rgb kDeep{ 0.40f, 0.58f, 0.72f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
 		const float deep = (m.hour.day + 0.5f * m.hour.night) * Mix(1, 0.35f, wet), shadowed = (m.hour.dawn + m.hour.dusk) * Mix(1, 0.35f, wet);
 		const float asBright = std::clamp(0.6f * Light(colour) / std::max(Light(m.fog.nearColour), 1e-3f), 0.2f, 3.0f);
@@ -234,7 +234,7 @@ namespace DovakarnLook
 		}
 		g.airDeep[3] = Mix(13000, 8000, wet);
 		g.airShape[0] = 1 / scale;
-		g.airShape[1] = 1.2f + thinner;  // from a peak the valleys lie in all of the air there is
+		g.airShape[1] = 0.2f + thinner;  // from a peak the valleys lie in all of the air there is, a little more than on the plains
 		g.airShape[2] = 1;
 		g.airShape[3] = 0.72f;
 

@@ -84,7 +84,7 @@ namespace Look
 		// The sun lights the air in front of a thing, most where there is some air and still something to see: full air is the sky's colour
 		float g = LookAirShape.w;
 		float glow = pow((1 - g) * (1 - g) / (1 + g * g - 2 * g * dot(look, LookSun.xyz)), 1.5);
-		float full = (1 - ours.y) * (1 - ours.y);
+		float full = (1 - ours.y) * (1 - ours.y) * (1 - ours.y);
 		float3 theirs = lerp(LookFogNear.xyz, LookFogFar.xyz, here + atStart - here * atStart);
 		// Where the game's fog lets nothing through nothing shows, neither a mountain's shape in the colour of the air before it
 		float3 air = lerp(theirs, lerp(LookAirDeep.xyz, LookAirColour.xyz, full) + LookGlow.xyz * glow * through, smoothstep(0, 0.4, game));
@@ -143,6 +143,12 @@ namespace Look
 	float FarAway(float3 fromCamera)
 	{
 		return smoothstep(7000, 12000, length(fromCamera));
+	}
+
+	// Where the flat grass of the distant views can begin: at the edge of the loaded cells, 8,192 units away at the nearest
+	float FlatGrass(float3 fromCamera)
+	{
+		return smoothstep(6000, 8192, length(fromCamera));
 	}
 
 	// 1 on a green leaf far away, 0 on bark, rock and everything near: near trees have a shader of their own for this
