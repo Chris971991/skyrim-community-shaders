@@ -44,11 +44,14 @@ namespace DovakarnFarOnce
 		Mode wanted = Mode::Off;
 		Mode mode = Mode::Off;  // for the whole frame going on: both hooks have to go by the same
 		bool plant = false;
+		bool wantedLook = false;
+		bool look = false;  // FarTreesLook, for the whole frame too
 		bool installed = false;
 		uint32_t seenRereads = UINT32_MAX;
 		winrt::com_ptr<ID3D11ComputeShader> fill;
 
 		bool ever = false;     // passes with our mark may be about, so the lit side has to look
+		bool everLook = false; // the same for passes with the look's shader
 		uint32_t added = 0;    // AddedDepth() since the last fill
 
 		// Shapes are asked for by whichever thread gathers them
@@ -67,6 +70,11 @@ namespace DovakarnFarOnce
 				asked = std::atoi(value);
 			const Mode now = asked > 0 && asked < static_cast<int>(Mode::Count) ? static_cast<Mode>(asked) : Mode::Off;
 			const bool nowPlant = Reader::Whole(DovakarnShadows::kIniPath, "FarOncePlant", 0) != 0;
+			// No matter of speed, so it does not go by "Faster rendering": the player's own file, the server's, else on
+			const bool nowLook = Reader::Whole(DovakarnShadows::kIniPath, "FarTreesLook", Reader::Whole(DovakarnShadows::kServerIniPath, "FarTreesLook", 1)) != 0;
+			if (nowLook != wantedLook || seenRereads == UINT32_MAX)
+				logger::info("[Dovakarn far once] FarTreesLook={}: whole far trees and flat grass {}", nowLook ? 1 : 0, nowLook ? "have the look's light through leaves and shade" : "are lit as Skyrim does");
+			wantedLook = nowLook;
 			if (now != wanted || nowPlant != plant || seenRereads == UINT32_MAX)
 				logger::info("[Dovakarn far once] FarOnce={} ({}){}", static_cast<int>(now), now == Mode::Off ? "off: the far world is drawn twice, as Skyrim does" : now == Mode::Land ? "far land once" : now == Mode::Objects ? "far land, rocks and buildings once" : "the whole far world once",
 					nowPlant ? " FarOncePlant=1: a fault planted for a test" : "");
@@ -105,6 +113,13 @@ namespace DovakarnFarOnce
 			return s;
 		}
 
+		// Quick no for nearly everything that is near
+		bool HasBlockAlpha(const RE::BSGeometry* a_geometry)
+		{
+			const auto* alpha = static_cast<const RE::NiAlphaProperty*>(a_geometry->GetGeometryRuntimeData().alphaProperty.get());
+			return alpha && alpha->alphaFlags == kBlockAlpha;
+		}
+
 		struct BSLightingShaderProperty_GetDepthPasses
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry, uint32_t a_mode, RE::BSShaderAccumulator* a_accumulator)
@@ -124,12 +139,12 @@ namespace DovakarnFarOnce
 		{
 			static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry, uint32_t a_mode, RE::BSShaderAccumulator* a_accumulator)
 			{
-				if (!ever || !a_geometry)
+				if (!a_geometry || (!ever && !(everLook && HasBlockAlpha(a_geometry))))
 					return func(a_property, a_geometry, a_mode, a_accumulator);
 				const Shape shape = ShapeOf(a_property, a_geometry);
 				// Switched off, or a mode down: the engine makes the passes anew when this is not what it last made them for
 				for (const auto* pass = a_property->renderPassList.head; pass; pass = pass->next)
-					if (Stale(mode, shape, pass->accumulationHint)) {
+					if (Stale(mode, shape, pass->accumulationHint) || LookStale(look, mode, shape, pass->passEnum)) {
 						a_property->lastRenderPassState = INT32_MAX;
 						break;
 					}
@@ -141,6 +156,10 @@ namespace DovakarnFarOnce
 							if (pass->accumulationHint == kMarkOwnDepth)
 								pass->passEnum = Number(mode, shape, pass->passEnum);
 						}
+				if (passes && look && ForLook(mode, shape))
+					for (auto* pass = passes->head; pass; pass = pass->next)
+						if (pass->shader && pass->shader->shaderType.get() == RE::BSShader::Type::Lighting)
+							pass->passEnum = LookNumber(look, mode, shape, pass->passEnum);
 				return passes;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -220,6 +239,8 @@ namespace DovakarnFarOnce
 		const bool world = !state->isMapMenuOpen && !state->IsMainOrLoadingMenuOpen();
 		mode = wanted != Mode::Off && world && Ready() ? wanted : Mode::Off;
 		ever |= mode != Mode::Off;
+		look = wantedLook && world;
+		everLook |= look;
 		if (DovakarnShadows::settings.shadowStats && mode != Mode::Off && ++loggedFrames >= 600) {
 			const double n = loggedFrames;
 			logger::info("[Dovakarn far once] {} frames with FarOnce={}; left out of the depth pass a frame: {:.0f} shapes of far land, {:.0f} of far rocks and buildings, {:.0f} of far trees and flat grass", loggedFrames,

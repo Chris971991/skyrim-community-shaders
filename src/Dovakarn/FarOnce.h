@@ -94,6 +94,24 @@ namespace DovakarnFarOnce
 		return a_mark == kMarkOwnDepth && !(a_shape.flags & kLand) && !Chosen(a_mode, a_shape);
 	}
 
+	// [Perf] FarTreesLook: the light through far leaves and the shade on flat far grass (the Look feature) are in the lit shader that cuts the
+	// holes itself, and with a depth pass the engine asks for the other one: whole far trees never had them. This asks for that shader for the
+	// far blocks' trees and flat grass while they are drawn twice as well; nothing else about their passes changes.
+	inline constexpr uint32_t kPlainLit = 1;  // the only flags they have: other lit shaders have no such part in the look
+	inline bool ForLook(Mode a_mode, const Shape& a_shape)
+	{
+		return !(a_shape.flags & (kLand | kObjects)) && (a_shape.alphaFlags & kAlphaTest) && a_shape.alpha >= 1.0f && Chosen(Mode::All, a_shape) && !Chosen(a_mode, a_shape);
+	}
+	inline uint32_t LookNumber(bool a_look, Mode a_mode, const Shape& a_shape, uint32_t a_number)
+	{
+		return a_look && a_number == kLitBase + kPlainLit && ForLook(a_mode, a_shape) ? kLitBase + (kPlainLit | kCutsHoles) : a_number;
+	}
+	// Switched off again: a kept pass that still has it is made anew
+	inline bool LookStale(bool a_look, Mode a_mode, const Shape& a_shape, uint32_t a_number)
+	{
+		return !a_look && a_number == kLitBase + (kPlainLit | kCutsHoles) && ForLook(a_mode, a_shape);
+	}
+
 	// A frame begins (State::Reset)
 	void Tick();
 	// The two hand-outs of passes and the place before the sky. After every other hook on them, so ours looks at what they decided.

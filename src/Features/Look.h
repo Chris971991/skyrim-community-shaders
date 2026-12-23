@@ -67,6 +67,9 @@ struct Look : Feature
 	/** @brief After the sky worked out its colours and fog: reads them, and leaves fog there that follows our air (for water and effects). */
 	void OnSkyUpdateColors(RE::Sky* a_sky);
 
+	/** @brief The hour, weather, sun and fog as the sky was last worked out, for our other parts. */
+	const DovakarnLook::Moment& Now() const { return moment; }
+
 	/** @brief How much of the sky's light the land gets, for the cube of colours the engine is about to use; 1 for any cube but the sky's own. */
 	float SkyLightLeft(const void* a_cube) const;
 

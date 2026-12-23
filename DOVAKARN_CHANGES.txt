@@ -394,11 +394,6 @@ the main thread and the graphics card. Off until a file says so: [GrassJoin] Ena
   land, so a far piece's draw simply ends earlier; each grows out of the ground over some hundreds of units, none comes at once. The same
   spot: about 2.5 ms. ThinFrom=0 gives the game's own picture.
 - Near pieces are drawn first.
-- Measured and left out: pieces wholly behind hills (384 of 2,507 at that spot, 0.4 to 0.5 ms before thinning, less after it), and grass without
-  its depth pass, which then has to cut its holes in the lit one (all of it 4.7 ms instead of 2.6; only what is past 6,000 units 2.3, but then
-  nothing that reads the depth between the two passes would know of that grass).
-- Whoever changes how a blade stands (height, lean) does it in GetMSPosition or after it, for both main functions of each kind: the thinning
-  has by then widened the tuft and scaled it out of the ground, and input.InstanceData1 is the tuft's own place in the world, joined or not.
 - src/Dovakarn/GrassJoinStore.h and GrassJoinRules.h: the store, the list of what to draw and the sums, with no game code in them.
 - package/Shaders/RunGrass.hlsl: with GRASS_JOIN the vertex shader looks its tuft up in the store (GrassJoin/GrassJoin.hlsli) and then goes
   on as always, wind, feet and fades included. Without GRASS_JOIN it compiles to the same code as before. In a game's folder it is
@@ -448,11 +443,55 @@ the game runs, off (0) until it is measured: 1 = far land, 2 = far rocks and bui
 - The map, the main menu, loading screens and the picture water reflects keep Skyrim's own way. If the game's code is not the one expected at
   that place, nothing is hooked.
 - DovakarnFarOnce::AddedDepth() is for other features that draw something in the lit scene only: call it in that frame.
+- [Perf] FarTreesLook (1, read again while the game runs): the look's light through far leaves and its shade on flat far grass are in the lit
+  shader that cuts the holes, which Skyrim asks for only while a far tree fades in. Whole ones get it now too, also while they are drawn twice.
 - FarOncePlant=1 (test aid) leaves the depth copies as they are: the far land loses its sky light, which the check has to see.
 - python tools/dovakarn-tests/far-once.py tries the rules (src/Dovakarn/FarOnce.h) over every kind of shape without the game, and the compute
-  shader on Windows' software card, and plants 17 faults that it has to find.
+  shader on Windows' software card, and plants 22 faults that it has to find.
 
-A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dovakarn/grassjoin). Part of the look: on where the look is on.
+DLSS (2026-12-23, branch dovakarn/dlss on dovakarn/farshade). NVIDIA's DLSS files are served beside this plugin now, so on RTX cards
+it draws with DLSS where it drew with FSR. The files are NVIDIA's own, unchanged, under NVIDIA's licences, and no part of this plugin.
+- A picture never starts with the place before in it: DLSS and FSR both keep a history of the last frames, and were never told when to
+  drop it. Now they are, on the first picture after a loading screen or the main menu, and whenever the camera is suddenly more than 1,000
+  units from where it was a frame ago (a teleport, the camera of a scene). src/Features/Upscaling.cpp, TakeHistoryReset; the reset
+  flags of src/Features/Upscaling/Streamline.cpp and FidelityFX.cpp. (Upstream had a flag for it that nothing set or read.)
+- Reflex and PCL are asked for only where their files are (src/Features/Upscaling/Streamline.cpp): Dovakarn serves DLSS alone, and
+  asking for what is not there filled the log with warnings.
+- DovakarnUpscaleOverride (src/DovakarnUpscale.h), the switch of the measuring tools, knows DLSS: 5 Quality, 6 Balanced, 7 full size
+  (DLAA), and 8 for FSR at full size.
+- tools/dovakarn-features.ps1 copies the DLSS files and their licences, and leaves Reflex, PCL and frame generation out.
+- DLSS waits for the game to settle (src/Dovakarn/Settle.h, src/DovakarnUpscale.h): twice on 2026-12-23 Windows reset the graphics card in a
+  game that had DLSS on when it first arrived in the world, two to three seconds after the arrival. What stopped the card is not known. In the
+  main menu, in a loading screen and until the game has settled after one (5 seconds, the last 2 without a hitch, 30 at the most) the picture
+  is drawn at full size with Skyrim's own smoothing, and DLSS is made anew after it. INI [Upscale] Settle=1 (0: as before, and no history
+  is dropped either; 2: FSR waits too), SettleSeconds=5.
+- What DLSS or FSR holds is given back when it is switched off after a start at full size (upstream #2873), and DLSS is not asked for a
+  picture under 16 dots, which a minimised window is (upstream #3370). src/Features/Upscaling.cpp, src/Features/Upscaling/Streamline.cpp.
+- The card watch (src/Dovakarn/CardWatch.h, CardWatchGame.h): when Windows resets the graphics card, for any reason, Skyrim stands still for
+  ever, because its wait for the card (id 77271) never looks at a failed answer. Now the log gets Windows' reason, the part of the frame the
+  card did not finish and what was drawn, a freeze report for the launcher is written, one Windows message says it, and the game ends. It is
+  told by Windows, by Present's answer and by that wait; nothing happens while the card answers. INI [Card] Message=1, Marks=1.
+  DovakarnCardPlant (1 Present, 2 the engine's wait, 3 Windows) is the test tools' planted answer.
+- tools/dovakarn-tests/settle.cpp and card-watch.cpp try both without the game (the second on Windows' software card, really taken away).
+
+Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
+faint reflections in the lens. Off until a file says so: [Look] SunRays and SunFlare (0 to 2, 1 as built) in CommunityShaders_DovakarnServer.ini,
+or in the player's own CommunityShaders_Dovakarn.ini, which wins. Read again while the game runs. At 0 nothing runs and the picture is the same.
+- src/Dovakarn/Sunlight.*: a few compute passes on a sixteenth of the picture's dots, just before the game's own tone; ISHDR.hlsl puts the
+  result on with one look (features/Look/Shaders/Sunlight/Sunlight.hlsli, its own define SUNLIGHT, before the look's grade; the compiled file has
+  "-sun1" in its name). src/Dovakarn/SunlightMath.h: how strong, by the sun's height, the hour and the weather, with no game code in it.
+- Beams: how open the way to the sun is, by depth and by Community Shaders' own cloud shadows, smeared away from the sun in three passes of eight
+  looks. Only what differs from the mean over 24 degrees to both sides counts, more as light and less as shade, so that an open sky lays no haze
+  over the picture. Strongest with the sun low, a third at noon, faint for a bright moon, none in rain, snow, fog and storm.
+- Glare: 48 looks at the sun's own disc say how much of it is seen; it goes out bit by bit behind twigs, hills and clouds. While it is on,
+  Skyrim's own glare picture is turned down to a quarter (a flat blob) and its lens flare is not drawn; the player's own setting for that is
+  put back within the same frame and never changes in a file.
+- Works where the look works, needs it on; not indoors, on the map, in the main menu or under water. Every player's game works it out
+  of the sky, hour and weather that all of them share.
+- tools/sunlight/sunlight-test.py: the real shaders on this PC with a planted fault for each check; --cost: what it costs the card.
+  sunlight-picture.py: pictures with and without it on the real land, trees and clouds, with no game.
+
+A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dovakarn/one). Part of the look: on where the look is on.
 - Skyrim's tundra is six nearly alike yellow pictures of grass in one height, and light that came through a blade was multiplied with the
   blade's colour twice, which turned straw into orange. Now the place a tuft stands on decides: wheat on most of the ground, olive where it is
   damp, rust brown in patches, taller and shorter grass, pale heads, a darker and greener foot, and no two tufts beside each other quite alike.
@@ -460,9 +499,12 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
   records or the pictures of grass changes. Only dry grass is touched: green blades, flowers, leaves, moss and stones keep their colour.
 - The tuft's height is one number for both passes and both frames, taken before the wind, so grass moves as it did. Grass is about a tenth
   shorter on average, so less of it is drawn over each other.
+- The flat grass of the far blocks gets the same field from the same file in package/Shaders/Lighting.hlsl, so no edge shows where real grass ends.
+  It is known by its vertex colour 178,191,191, which the generator (DynDOLOD) gives to every far tuft and to nothing else: keep it to the number.
 - features/Look/Shaders/Look/GrassField.hlsli: the noise, the colours and the numbers of up to four kinds of field. It is written by
   local-tools/looks-distance/grass/put.sh out of the same file the offline pictures are drawn with; do not edit the numbers here.
 - [Look] in CommunityShaders_DovakarnServer.ini, read while the game runs: Field=1 (0: today's grass), FieldKind=1 (1 autumn steppe, what players
-  get; 2 more rust; 3 more green; 4 pale and short), FieldTall=1 (all heights times this).
+  get; 2 more rust; 3 more green; 4 pale and short), FieldTall=1 (all heights times this),
+  FieldSpare=0 (flat far grass brighter by this share, -0.2 is a fifth darker).
 - Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 875, the depth pixel none.
 - tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off, with three planted faults.

@@ -913,6 +913,9 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	if defined(LOOK)
 #		include "Look/Look.hlsli"
+#		if !defined(LOD)
+#			include "Look/GrassField.hlsli"
+#		endif
 #	endif
 
 PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
@@ -1641,6 +1644,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (LookParts.w > 0 && inWorld)
 	{
 		baseColor.xyz *= lerp(1, Look::Straw(rawBaseColor.xyz), Look::FlatGrass(input.WorldPosition.xyz));
+#		if defined(VC)
+		// and of the same field: no edge shows where the real grass ends (Look/GrassField.hlsli)
+		[branch] if (LookField.x > 0 && IsFlatGrass(input.Color.xyz))
+		{
+			baseColor.xyz = FlatGrassColour(baseColor.xyz, input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust.xyz);
+		}
+#		endif
 	}
 #	endif
 

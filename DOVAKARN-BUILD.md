@@ -12,14 +12,14 @@ feature files are the official ones, except Screen-Space Shadows' shaders (its d
 4. Output: `build/Dovakarn/Release/CommunityShaders.dll` (+ `.pdb`).
 
 Switches for each change: `Data/SKSE/Plugins/CommunityShaders_Dovakarn.ini`, see `src/DovakarnPerf.h` ([Perf]) and
-`src/DovakarnUpscale.h` ([Upscale], dynamic resolution).
+`src/DovakarnUpscale.h` ([Upscale], dynamic resolution, when DLSS waits) and `src/Dovakarn/CardWatchGame.h` ([Card], a reset graphics card).
 
 ## Feature files Dovakarn serves (2026-10-24)
 
 Besides the DLL, Dovakarn's server hands its players seven features from this fork's `features` folder, at the same
 commit as the DLL, so the shaders always match the plugin that compiles them: Wetness Effects, Skylighting, Terrain
-Blending, Terrain Variation, Screen Space GI and Upscaling (2026-12-19; FSR only, without the Streamline and FidelityFX
-DLL folders) unchanged, and Screen-Space Shadows with Dovakarn's distance fade
+Blending, Terrain Variation, Screen Space GI and Upscaling (2026-12-19; since 2026-12-23 with NVIDIA's DLSS files, without
+Reflex's and without the FidelityFX folder) unchanged, and Screen-Space Shadows with Dovakarn's distance fade
 (2026-10-25, DOVAKARN_CHANGES.txt; its constant buffer must match this DLL's). `powershell -File tools\dovakarn-features.ps1 -Out <folder>`
 copies each one's `Shaders\Features\<Name>.ini` and shader folder into `<folder>\Shaders`; Dovakarn copies them into
 its server's player-settings folder. Not served: Terrain Helper (needs its own plugin, TerrainHelper.esp) and
@@ -42,6 +42,11 @@ missing the look stays off and the log says which.
 `python tools/look/look-test.py` runs those shaders without the game: nothing changes inside 12,000 units in any weather, off is off, and so on.
 `python tools/look/compile.py --cache <a game's Data/ShaderCache>` compiles every shader it touches and counts what a player has to compile.
 `python tools/look/look-picture.py <plan.json> <folder>` puts a screenshot through the last passes, today's and ours, and saves both.
+
+The light round the sun (2026-12-23) goes with the look: its seven files lie in `features/Look/Shaders/Sunlight` and are copied as `Shaders\Sunlight\*`,
+and `ISHDRLook.hlsl` puts it on. If one of the seven is missing it stays off and the log says so. After a change of `Sunlight.hlsli` or of the
+`SUNLIGHT` block in `ISHDR.hlsl` raise `DovakarnSunlight::kShaderRevision` (`src/Dovakarn/Sunlight.h`); the compute shaders need nothing. Test:
+`python tools/sunlight/sunlight-test.py` (`--cost` for the card's time), pictures: `python tools/sunlight/sunlight-picture.py <folder> <scene>...`.
 
 The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
 outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake

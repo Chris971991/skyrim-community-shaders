@@ -810,6 +810,45 @@ static std::string FieldWrong(const Fault& fault = {})
 	return "";
 }
 
+static std::string FlatGrassWrong(const Fault& fault = {})
+{
+	// Six dots of one place: straw and a green blade under the flat grass's own vertex colour, straw under others; the same straw as the real field paints it
+	std::string file = ReadText(shaders / "Look/GrassField.hlsli");
+	if (!fault.first.empty()) {
+		const auto at = file.find(fault.first);
+		if (at == std::string::npos)
+			return "the planted fault finds nothing";
+		file.replace(at, fault.first.size(), fault.second);
+	}
+	std::filesystem::create_directories(shaders / "LookTest");
+	std::ofstream(shaders / "LookTest/GrassField.hlsli", std::ios::binary) << file;
+	std::ofstream(shaders / "FlatGrassTest.hlsl", std::ios::binary) << "#include \"LookTest/GrassField.hlsli\"\nfloat4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { const float3 place = float3(17000 + 900 * floor(p.x), 24500, 0); "
+		"const float3 straw = float3(0.40, 0.33, 0.14), leaf = float3(0.18, 0.27, 0.08); const float3 own = float3(178, 191, 191) / 255; "
+		"if (p.y < 1) return float4(FlatGrassColour(straw, place) * own / FieldLight(own), IsFlatGrass(own)); "
+		"if (p.y < 2) return float4(FieldColour(straw, FieldAt(place.xy), FieldHash(floor(place.xy / 70)), 0.6), IsFlatGrass(float3(177, 191, 191) / 255)); "
+		"return float4(FlatGrassColour(leaf, place), IsFlatGrass(float3(201, 201, 201) / 255)); }";
+	const auto pixel = Pixel("FlatGrassTest.hlsl", {});
+	GpuLook look;
+	look.field[0] = look.field[1] = look.field[2] = 1;
+	const float zeros[64][4]{};
+	const auto b13 = Constants(&look, sizeof(look)), none = Constants(zeros, sizeof(zeros));
+	const auto p = ReadBack(Draw(pixel.Get(), 40, 3, {}, { { 5, none.Get() }, { 6, none.Get() }, { 12, none.Get() }, { 13, b13.Get() } }));
+	float least = 9, most = 0;
+	for (int x = 0; x < 40; ++x) {
+		const float *flat = &p[x * 4], *real = &p[(40 + x) * 4], *leaf = &p[(80 + x) * 4];
+		if (flat[3] != 1 || real[3] != 0 || leaf[3] != 0)
+			return "it does not know flat grass by its vertex colour, and by nothing else";
+		for (int c = 0; c < 3; ++c)
+			if (std::abs(flat[c] - real[c]) > 0.03f * real[0] + 0.002f)
+				return "flat grass has another colour than the real grass of the same place";
+		if (std::abs(leaf[0] - 0.18f) + std::abs(leaf[1] - 0.27f) + std::abs(leaf[2] - 0.08f) > 0.002f)
+			return "green flat grass is touched";
+		least = std::min(least, flat[1] / flat[0]), most = std::max(most, flat[1] / flat[0]);
+	}
+	std::printf("     40 places 900 units apart: flat grass's green as a share of its red goes from %.2f to %.2f\n", least, most);
+	return most - least > 0.15f ? "" : "every place has the same colour";
+}
+
 static std::string LeafWrong(const Fault& fault = {})
 {
 	// A leaf, dry grass, bark and rock at every distance, the sun behind and in front: the functions themselves
@@ -989,6 +1028,10 @@ int main(int count, char** words)
 	caught("light coloured twice", FieldWrong({ "through = lerp(albedo, FieldLight(albedo), FIELD_THROUGH * dry);", "through = albedo;" }));
 	caught("one colour everywhere", FieldWrong({ "float3(input.Field.xy, 1)", "float3(0, 0, 1)" }));
 	caught("green grass painted", FieldWrong({ "albedo = FieldColour(", "albedo = 1.1 * FieldColour(" }));
+	good("flat far grass: known by its vertex colour alone, the colour of the real grass of the same place, green untouched", FlatGrassWrong());
+	caught("flat grass as blue as its vertex colour", FlatGrassWrong({ "FieldLight(kFlatGrass) / kFlatGrass", "float3(1, 1, 1)" }));
+	caught("flat grass in one colour", FlatGrassWrong({ "FieldColour(blade, FieldAt(place.xy)", "FieldColour(blade, FieldAt(0)" }));
+	caught("trees taken for grass", FlatGrassWrong({ "< 0.5 / 255", "< 30.0 / 255" }));
 	good("light through far leaves: leaves only, far ones only, most with the sun behind", LeafWrong());
 	caught("near leaves lit twice", LeafWrong({ "smoothstep(7000, 12000, length(fromCamera))", "1" }));
 	caught("flat grass pale at the edge of the real one", LeafWrong({ "smoothstep(6000, 8192, length(fromCamera))", "FarAway(fromCamera)" }));

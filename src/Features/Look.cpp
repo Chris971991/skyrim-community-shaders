@@ -7,6 +7,7 @@
 // works the same picture out of the same sky, so two people side by side see the same haze.
 
 #include "Buffer.h"
+#include "Dovakarn/Sunlight.h"
 #include "DovakarnShadows.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Globals.h"
@@ -140,6 +141,7 @@ void Look::CompileSharpen()
 
 void Look::ClearShaderCache()
 {
+	DovakarnSunlight::ClearShaderCache();
 	if (loaded)
 		CompileSharpen();
 }

@@ -5,7 +5,10 @@
 
 #include "Feature.h"
 #include "Dovakarn/GrassJoin.h"
+#include "Dovakarn/CardWatch.h"
+#include "Dovakarn/CardWatchGame.h"
 #include "Dovakarn/ShadowGroups.h"
+#include "Dovakarn/Sunlight.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "ShaderCache.h"
@@ -271,6 +274,7 @@ namespace WeatherExtensions
 				globals::features::effects11.OnSkyUpdateColors(sky);
 			globals::features::skySync.OnSkyUpdateColors(sky);
 			globals::features::look.OnSkyUpdateColors(sky);  // Dovakarn: last, it reads what the others made of the sky
+			DovakarnSunlight::OnSkyUpdateColors(sky);        // Dovakarn: after it, it goes by what the look read
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -317,7 +321,9 @@ namespace PostProcessingExtensions
 					static_cast<RE::RENDER_TARGET>(a4)))
 				return;
 			globals::features::look.Bind();  // Dovakarn
+			DovakarnSunlight::Draw();        // Dovakarn: beams and glare of the sun, put on the picture by this very pass
 			func(a1, a2, a3, a4, a5);
+			DovakarnSunlight::Done();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -339,6 +345,7 @@ struct IDXGISwapChain_Present
 	static HRESULT WINAPI thunk(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 	{
 		DovakarnShadows::Groups::PresentStart();  // Dovakarn: [Perf] ShadowStats, one branch when off
+		DovakarnCard::Mark(DovakarnCard::Part::Interface);
 		globals::state->Reset();
 
 		HRESULT retval = globals::features::hdrDisplay.HandleSwapChainPresent(
@@ -353,6 +360,8 @@ struct IDXGISwapChain_Present
 
 		TracyD3D11Collect(globals::state->tracyCtx);
 		DovakarnShadows::Groups::PresentDone();
+		DovakarnCard::NoteScene();
+		DovakarnCard::Presented(retval);  // Dovakarn: Windows reset the graphics card: say so and end, never stand still for ever
 
 		return retval;
 	}
@@ -551,6 +560,7 @@ namespace Hooks
 			stl::detour_vfunc<23, ID3D11Device_CreateSamplerState>(globals::d3d::device);
 
 			globals::InstallD3DHooks(globals::d3d::context);
+			DovakarnCard::WatchGame();
 
 			globals::menu->Init();
 		}

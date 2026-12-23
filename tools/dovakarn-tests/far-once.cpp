@@ -73,16 +73,18 @@ namespace
 		bool drawn, holes, depth, twice, early;
 	};
 	// One frame, in the order of the two hooks in FarOnce.cpp
-	Seen Frame(Mode a_mode, const Shape& a_s, const World& a_w, Pass& a_kept)
+	Seen Frame(Mode a_mode, const Shape& a_s, const World& a_w, Pass& a_kept, bool a_look = false)
 	{
 		const bool pre = EngineDepth(a_s, a_w) && !LeaveOut(a_mode, a_s);
-		if (Stale(a_mode, a_s, a_kept.mark))
+		if (Stale(a_mode, a_s, a_kept.mark) || LookStale(a_look, a_mode, a_s, a_kept.number))
 			a_kept = EnginePass(a_s, a_w);
 		if (Chosen(a_mode, a_s)) {
 			a_kept.mark = Mark(a_mode, a_s, a_kept.mark);
 			if (a_kept.mark == kMarkOwnDepth)
 				a_kept.number = Number(a_mode, a_s, a_kept.number);
 		}
+		if (ForLook(a_mode, a_s))
+			a_kept.number = LookNumber(a_look, a_mode, a_s, a_kept.number);
 		const uint8_t m = a_kept.mark;
 		const bool late = (a_s.flags & kBlendsLate) != 0;  // Terrain Blending draws it later, with "equal"
 		const bool writes = m == 6 && !late;               // group 0: "test and write"
@@ -114,6 +116,33 @@ namespace
 		std::snprintf(t, sizeof(t), "mode %d (before: %d), flags %016llX, alpha %04X, overlay %d, block %d, fade %.3f, dots %d, lights %d, technique %08X", static_cast<int>(a_mode), static_cast<int>(a_before),
 			static_cast<unsigned long long>(a_s.flags), a_s.alphaFlags, a_s.overlay, a_s.block, a_s.alpha, a_w.dither, a_w.lit, a_w.technique);
 		return t;
+	}
+
+	uint32_t looked = 0;  // passes the look's shader was asked for, though drawn twice
+	// FarTreesLook in this mode, after every other state of both switches
+	void Looks(const Shape& a_s, const World& a_w, const Pass& a_made, const Pass& a_without, Mode a_mode)
+	{
+		Pass fresh = a_made;
+		const Seen got = Frame(a_mode, a_s, a_w, fresh, true);
+		Pass without = a_made;
+		const Seen want = Frame(a_mode, a_s, a_w, without);
+		const auto say = [&](const char* a_what) { return a_what + Say(a_s, a_w, a_mode, a_mode); };
+		const bool plant = a_s.block && (a_s.alphaFlags & kAlphaTest) && !(a_s.alphaFlags & kAlphaBlend) && !(a_s.flags & ~0x80000001ull) && !a_s.overlay && a_s.alpha >= 1.0f && a_w.technique == 1;
+		Check(fresh.mark == without.mark && got.drawn == want.drawn && got.depth == want.depth && got.twice == want.twice && got.early == want.early && (got.holes || !want.holes),
+			say("the look changes nothing but the shader: "));
+		Check(!plant || fresh.number == kLitBase + (1u | kCutsHoles), say("a whole far tree has the look's shader: "));
+		Check(plant || fresh.number == without.number, say("nothing but a whole far tree gets it: "));
+		looked += plant && fresh.number != without.number;
+		if (!a_s.block || a_s.alphaFlags != kBlockAlpha)
+			return;
+		for (const Mode before : { Mode::Off, Mode::Land, Mode::Objects, Mode::All })
+			for (const bool lookBefore : { false, true })
+				for (const bool look : { false, true }) {
+					Pass kept = a_made;
+					Frame(before, a_s, a_w, kept, lookBefore);
+					Frame(a_mode, a_s, a_w, kept, look);
+					Check(kept == (look ? fresh : a_without), "a kept pass is what a new one would be, the look switched: " + Say(a_s, a_w, before, a_mode));
+				}
 	}
 
 	void Rules()
@@ -149,6 +178,7 @@ namespace
 						Check(got.twice == want.twice && !LeaveOut(mode, s), say("off is off: "));
 				}
 				left += LeaveOut(mode, s);
+				Looks(s, w, made, fresh, mode);
 			}
 		}
 
@@ -186,6 +216,8 @@ namespace
 			}
 		std::printf("left out of the depth pass in %u of the cases; the real shapes are drawn once in %u of 12 places\n", left, once);
 		Check(left > 0 && once == 12, "something is left out at all");
+		std::printf("the look's shader for far trees that are drawn twice: %u cases\n", looked);
+		Check(looked > 0, "far trees get the look's shader at all");
 	}
 
 	// ---- the depth pictures, on WARP ----

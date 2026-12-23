@@ -38,6 +38,8 @@ public:
 	bool featureReflex = false;
 	bool featurePCL = false;
 	bool reflexSupportedOnCurrentAdapter = false;
+	// Dovakarn: whether the files for Reflex and PCL lie beside DLSS's; without them neither is asked for
+	bool reflexFilesPresent = false;
 
 	sl::ViewportHandle viewport{ 0 };
 	static constexpr uint32_t MAX_RESOLUTION = 8192;

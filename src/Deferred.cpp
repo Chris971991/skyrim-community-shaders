@@ -16,6 +16,7 @@
 #include "Features/Upscaling.h"
 #include "Features/CSEditor.h"
 
+#include "Dovakarn/CardWatch.h"
 #include "Dovakarn/FarShade.h"
 #include "Dovakarn/GpuParts.h"
 #include "Hooks.h"
@@ -292,7 +293,9 @@ void Deferred::StartDeferred()
 		context->CSSetConstantBuffers(12, 1, buffers);
 	}
 
+	DovakarnCard::Mark(DovakarnCard::Part::Depth);
 	PrepassPasses();
+	DovakarnCard::Mark(DovakarnCard::Part::BeforeLit);
 
 	OverrideBlendStates();
 }
@@ -330,6 +333,7 @@ void Deferred::DeferredPasses()
 	auto& ssgi = globals::features::screenSpaceGI;
 	if (ssgi.loaded)
 		ssgi.DrawSSGI();
+	DovakarnCard::Mark(DovakarnCard::Part::BouncedLight);
 	auto [ssgi_ao, ssgi_y, ssgi_cocg, ssgi_gi_spec] = ssgi.GetOutputTextures();
 	bool ssgi_hq_spec = ssgi.settings.EnableExperimentalSpecularGI;
 
@@ -443,7 +447,9 @@ void Deferred::EndDeferred()
 	auto context = globals::d3d::context;
 	context->OMSetRenderTargets(0, nullptr, nullptr);  // Unbind all bound render targets
 
+	DovakarnCard::Mark(DovakarnCard::Part::Lit);
 	DeferredPasses();  // Perform deferred passes and composite forward buffers
+	DovakarnCard::Mark(DovakarnCard::Part::Composite);
 
 	stateUpdateFlags.set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);  // Run OMSetRenderTargets again
 
@@ -678,7 +684,9 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 void Deferred::Hooks::Main_RenderShadowMaps::thunk()
 {
 	func();
+	DovakarnCard::Mark(DovakarnCard::Part::Shadows);
 	globals::deferred->EarlyPrepasses();
+	DovakarnCard::Mark(DovakarnCard::Part::EarlyFeatures);
 };
 
 void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)

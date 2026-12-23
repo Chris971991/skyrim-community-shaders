@@ -100,4 +100,19 @@ float3 FieldOf(float3 root)
 	return float3(field.xy, lerp(1, field.z * LookField.z, saturate(LookField.x)));
 }
 
+// Far away grass is flat cards in the far blocks, drawn by Lighting.hlsl. The generator gives every one of them this vertex colour and nothing
+// else has it (looked up in the blocks): that is how the shader knows them. Whoever makes the blocks keeps it to the number
+static const float3 kFlatGrass = float3(178, 191, 191) / 255;
+bool IsFlatGrass(float3 vertexColour)
+{
+	return all(abs(vertexColour - kFlatGrass) < 0.5 / 255);
+}
+
+// The same field on them, in the middle of a blade, before the vertex colour is laid on (its blue tint goes, its light stays)
+float3 FlatGrassColour(float3 blade, float3 place)
+{
+	float3 hue = FieldColour(blade, FieldAt(place.xy), FieldHash(floor(place.xy / 70)), 0.6);
+	return hue * lerp(1, FieldLight(kFlatGrass) / kFlatGrass, FieldDry(blade)) * (1 + LookField.w);
+}
+
 #endif  // __GRASSFIELD_HLSLI__
