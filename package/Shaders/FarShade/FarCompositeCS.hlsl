@@ -207,7 +207,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
 		linDiffuseColor *= sqrt(multiBounceSSGIAo);
 		diffuseColor = Color::IrradianceToGamma(linDiffuseColor);
-		diffuseColor += Color::IrradianceToGamma(Color::IrradianceToLinear(directionalAmbientColor) * multiBounceSSGIAo * MultiBounceAO(linAlbedo, farSky));  // Dovakarn: farSky
+		diffuseColor += Color::IrradianceToGamma(Color::IrradianceToLinear(directionalAmbientColor) * multiBounceSSGIAo * (farSky < 1.0 ? MultiBounceAO(linAlbedo, farSky) : 1.0));  // Dovakarn: farSky
 		linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
 	}
 

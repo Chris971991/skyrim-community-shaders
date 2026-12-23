@@ -3,7 +3,9 @@
 //      fills it; land.rg16: what Terrain Shadows' own texture says there, same points and same range as the shade
 //   far-gpu <Shaders> light <map.far> <numbers.f32> <shade.rg16> <points.f32> <out.f32>
 //      points: x y z 0  nx ny nz 0 for each place; out: Terrain Shadows' own lookup on that shade, FarShade::Visibility
-//   far-gpu <Shaders> cost <map.far> <numbers.f32> <width> <height> <defines,...>   GPU time of both composites on made-up targets
+//   far-gpu <Shaders> composite <map.far> <numbers.f32> <width> <height> <reach> <defines,...>
+//      the official composite and ours on the same made-up targets, every dot within 1.7 x reach units of the camera: the time of
+//      both, and how many dots differ
 // numbers.f32: sun x y z, camera x y, end of real shadows, softness, strength, woods, sky strength
 #include "../../src/Dovakarn/FarShadeMap.h"
 
@@ -11,11 +13,14 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -202,6 +207,64 @@ double Time(int a_times, F&& a_draw)
 	return all.empty() ? -1 : all[all.size() / 2];
 }
 
+// The constants of a compiled shader, set by name
+struct Filled
+{
+	struct Buffer { UINT slot; std::vector<uint8_t> bytes; };
+	std::vector<Buffer> buffers;
+	ComPtr<ID3D11ShaderReflection> look;
+
+	explicit Filled(ID3DBlob* a_code)
+	{
+		Must(D3DReflect(a_code->GetBufferPointer(), a_code->GetBufferSize(), IID_PPV_ARGS(&look)), "reflect");
+		D3D11_SHADER_DESC sh{};
+		look->GetDesc(&sh);
+		for (UINT i = 0; i < sh.ConstantBuffers; ++i) {
+			D3D11_SHADER_BUFFER_DESC bd{};
+			D3D11_SHADER_INPUT_BIND_DESC bind{};
+			look->GetConstantBufferByIndex(i)->GetDesc(&bd);
+			Must(look->GetResourceBindingDescByName(bd.Name, &bind), bd.Name);
+			buffers.push_back({ bind.BindPoint, std::vector<uint8_t>((bd.Size + 15) / 16 * 16) });
+		}
+	}
+	// a_name ends the variable's name (they stand in namespaces); a_member: of a struct
+	template <class T>
+	void Set(const std::string& a_name, const T& a_value, const char* a_member = nullptr)
+	{
+		D3D11_SHADER_DESC sh{};
+		look->GetDesc(&sh);
+		for (UINT i = 0; i < sh.ConstantBuffers; ++i) {
+			auto* buffer = look->GetConstantBufferByIndex(i);
+			D3D11_SHADER_BUFFER_DESC bd{};
+			buffer->GetDesc(&bd);
+			for (UINT v = 0; v < bd.Variables; ++v) {
+				D3D11_SHADER_VARIABLE_DESC one{};
+				auto* variable = buffer->GetVariableByIndex(v);
+				variable->GetDesc(&one);
+				if (!std::string(one.Name).ends_with(a_name))
+					continue;
+				UINT at = one.StartOffset;
+				if (a_member) {
+					D3D11_SHADER_TYPE_DESC type{};
+					Must(variable->GetType()->GetMemberTypeByName(a_member)->GetDesc(&type), a_member);
+					at += type.Offset;
+				}
+				std::memcpy(buffers[i].bytes.data() + at, &a_value, sizeof(T));
+				return;
+			}
+		}
+		std::printf("FAIL no constant %s\n", a_name.c_str());
+		std::exit(2);
+	}
+	void Bind() const
+	{
+		for (const auto& b : buffers) {
+			const auto made = Constants(b.bytes.data(), static_cast<UINT>(b.bytes.size()));
+			context->CSSetConstantBuffers(b.slot, 1, made.GetAddressOf());
+		}
+	}
+};
+
 int main(int argc, char** argv)
 {
 	if (argc < 6)
@@ -351,6 +414,88 @@ SamplerState Lin : register(s0);
 		D3D11_MAPPED_SUBRESOURCE m{};
 		Must(context->Map(s.Get(), 0, D3D11_MAP_READ, 0, &m), "read back");
 		std::ofstream(argv[7], std::ios::binary).write(static_cast<const char*>(m.pData), std::streamsize(count) * 8);
+		return 0;
+	}
+	if (mode == "composite" && argc > 7) {
+		const UINT w = std::atoi(argv[5]), t = std::atoi(argv[6]);
+		const float reach = static_cast<float>(std::atof(argv[7]));
+		std::vector<std::string> names;
+		for (std::string rest = argc > 8 ? argv[8] : ""; !rest.empty();) {
+			const auto cut = rest.find(',');
+			names.push_back(rest.substr(0, cut));
+			rest = cut == std::string::npos ? "" : rest.substr(cut + 1);
+		}
+		std::vector<D3D_SHADER_MACRO> defines;
+		for (const auto& name : names)
+			defines.push_back({ name.c_str(), "" });
+		std::mt19937 dice(5);
+		const auto made = [&](DXGI_FORMAT a_format, UINT a_numbers) {
+			std::vector<uint16_t> data(size_t(w) * t * a_numbers);
+			for (auto& v : data)
+				v = static_cast<uint16_t>(dice() % 65000);  // never 1: that is the sky's depth
+			return Target(w, t, a_format, data.data(), w * a_numbers * 2);
+		};
+		std::vector<Target> in;
+		for (int i = 0; i < 14; ++i)
+			in.push_back(i == 4 ? made(DXGI_FORMAT_R16_UNORM, 1) : made(DXGI_FORMAT_R16G16B16A16_UNORM, 4));
+		std::vector<std::vector<uint8_t>> seen;
+		for (const char* file : { "DeferredCompositeCS.hlsl", "FarShade/FarCompositeCS.hlsl" }) {
+			ComPtr<ID3DBlob> code;
+			const auto before = std::chrono::steady_clock::now();
+			const auto cs = Compile(Text(file), file, defines, &code);
+			const double compile = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+			Filled filled(code.Get());
+			const float inverse[16]{ reach, 0, 0, 0, 0, reach, 0, 0, 0, 0, reach, 0, 0, 0, 0, 1 }, same[16]{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+			const float dim[4]{ float(w), float(t), 1.0f / w, 1.0f / t }, one[4]{ 1, 1, 1, 1 }, camera[4]{ n[3], n[4], 1000, 0 };
+			filled.Set("CameraViewProjInverse", inverse);
+			filled.Set("CameraViewInverse", same);
+			filled.Set("BufferDim", dim);
+			filled.Set("DynamicResolutionParams2", one);
+			if (std::string(file).starts_with("Far"))
+				filled.Set("CameraPosAdjust", camera);
+			const float red[4]{ 1.2f, 0, 0, 0.2f }, green[4]{ 1.4f, 0, 0, 0.2f }, blue[4]{ 1.7f, 0, 0, 0.2f };
+			filled.Set("AmbientSHR", red);
+			filled.Set("AmbientSHG", green);
+			filled.Set("AmbientSHB", blue);
+			filled.Bind();
+			SkyCB sky{};
+			SetSky(sky, h, n[9], n[8]);
+			const auto sb = Constants(&sky, sizeof(sky));
+			context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
+			std::vector<ID3D11ShaderResourceView*> views;
+			for (size_t i = 0; i < in.size(); ++i)
+				views.push_back(i >= 6 && i <= 8 ? nullptr : in[i].srv.Get());  // t6, t7 cubes, t8 Skylighting's probes: nothing there reads 0
+			context->CSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+			ID3D11ShaderResourceView* maps[3]{ map.heights.Get(), map.trees.Get(), map.sky.Get() };
+			context->CSSetShaderResources(20, 3, maps);
+			Target normals(w, t, DXGI_FORMAT_R16G16B16A16_FLOAT), motion(w, t, DXGI_FORMAT_R16G16_FLOAT);
+			// The same light for both to begin with
+			std::vector<float> light(size_t(w) * t * 4);
+			std::mt19937 again(9);
+			for (auto& v : light)
+				v = float(again() % 1000) / 1000;
+			Target whole(w, t, DXGI_FORMAT_R32G32B32A32_FLOAT, light.data(), w * 16);
+			ID3D11UnorderedAccessView* uavs[3]{ whole.uav.Get(), normals.uav.Get(), motion.uav.Get() };
+			context->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
+			context->CSSetShader(cs.Get(), nullptr, 0);
+			const auto all = [&] { context->Dispatch((w + 7) / 8, (t + 7) / 8, 1); };
+			all();
+			whole.Save("composite.tmp", 16);
+			seen.push_back(Bytes<uint8_t>("composite.tmp"));
+			std::filesystem::remove("composite.tmp");
+			std::printf("%s: %.3f ms, compiled in %.1f s\n", file, Time(60, all), compile);
+		}
+		const auto *a = reinterpret_cast<const float*>(seen[0].data()), *b = reinterpret_cast<const float*>(seen[1].data());
+		size_t other = 0, bad = 0;
+		double before = 0, after = 0, most = 0;
+		for (size_t i = 0; i < size_t(w) * t; ++i, a += 4, b += 4) {
+			other += std::memcmp(a, b, 16) != 0;
+			bad += !(std::isfinite(b[0]) && std::isfinite(b[1]) && std::isfinite(b[2]) && b[0] >= 0 && b[1] >= 0 && b[2] >= 0);
+			before += a[0] + a[1] + a[2];
+			most = std::max({ most, std::abs(double(a[0]) - b[0]), std::abs(double(a[1]) - b[1]), std::abs(double(a[2]) - b[2]) });
+			after += b[0] + b[1] + b[2];
+		}
+		std::printf("dots that differ: %.4f%%, by at most %.7f of 255 steps, not a number or below nothing: %zu, light %.3f of the official\n", 100.0 * other / (size_t(w) * t), most * 255, bad, after / before);
 		return 0;
 	}
 	return 2;

@@ -2,7 +2,7 @@
 # lookup, FarShade.hlsli) over a baked map, and puts their light into the shared renderer of the distant views
 # (local-tools/looks-distance/far-view), which draws the real .bto/.btr with their textures.
 #   python tools/farshade/far.py picture --map Tamriel.128.far --spot ref --hour 8 --out x.png [--sun south] [--shadow 1 --sky 1 --woods 1 --soft 1]
-#   python tools/farshade/far.py cost --map Tamriel.128.far
+#   python tools/farshade/far.py cost --map Tamriel.128.far     milliseconds of both shaders on this PC's graphics card
 import argparse, importlib.util, json, math, pathlib, struct, subprocess, sys, tempfile
 import numpy as np
 
@@ -89,13 +89,13 @@ def bounce(albedo, ao):
     return np.maximum(ao, ((ao * a + b) * ao + c) * ao)
 
 
-def relight(r, gpu, camera, sky=1.0, near=(3000.0, 5000.0), **k):
+def relight(r, gpu, camera, sky=1.0, near=(3000.0, 5000.0), floor=0.1, **k):
     """The render with the far shade in it, as Lighting.hlsl and FarCompositeCS.hlsl put it together. Changes r['raw']."""
     hit = r['aux'][..., 3] > 0
     gpu.shadow(camera=camera, sky=max(sky, 1e-3), **k)
     sun, seen = gpu.light(r['where'][hit][:, :3], r['face'][hit][:, :3])
     away = np.clip((r['aux'][..., 0][hit] - near[0]) / (near[1] - near[0]), 0, 1)
-    seen = 1 + (0.1 + 0.9 * seen - 1) * away
+    seen = 1 + (floor + (1 - floor) * seen - 1) * away      # floor: Skylighting's MinDiffuseVisibility
     skin = np.clip(r['skin'][hit][:, :3], 0, 1) ** 1.6
     out = np.zeros_like(r['raw']); out[..., 3] = 1
     one = lambda a: a[:, None]
@@ -114,13 +114,17 @@ def main():
         q.add_argument('--map', required=True)
     p.add_argument('--spot', default='ref'); p.add_argument('--eye'); p.add_argument('--heading', type=float); p.add_argument('--pitch', type=float); p.add_argument('--wide', type=float)
     p.add_argument('--hour', type=float, default=12); p.add_argument('--sun', default='engine'); p.add_argument('--set', default='today'); p.add_argument('--preset', default='ultra')
-    for k, d in (('shadow', 1.0), ('sky', 1.0), ('woods', 1.0), ('soft', 1.0), ('end', 8000.0)):
+    for k, d in (('shadow', 1.0), ('sky', 1.0), ('woods', 1.0), ('soft', 1.0), ('end', 8000.0), ('floor', 0.1)):
         p.add_argument('--' + k, type=float, default=d)
     p.add_argument('--size'); p.add_argument('--weather'); p.add_argument('--parts', action='store_true', help='also the light alone'); p.add_argument('--against'); p.add_argument('--out', required=True)
     a = ap.parse_args()
     gpu = Gpu(a.map)
     if a.do == 'cost':
-        gpu.numbers(sun_at(8.0)); print(gpu.run('shadow', gpu.dir / 'x', 20)); return
+        gpu.numbers(sun_at(8.0), camera=(7100, -8700), sky=2.0); print(gpu.run('shadow', gpu.dir / 'x', 20))
+        for reach, what in ((1000, 'all near'), (20000, 'all far')):
+            for sets in ('DYNAMIC_CUBEMAPS,SKYLIGHTING,SSGI,IBL,TERRAIN_BLENDING', 'DYNAMIC_CUBEMAPS,SKYLIGHTING', 'DYNAMIC_CUBEMAPS'):
+                print(f'3440 x 1440, {what}, {sets}:'); print(gpu.run('composite', 3440, 1440, reach, sets))
+        return
     from PIL import Image, ImageDraw
     fv = renderer(); s = json.loads((VIEW / 'spots.json').read_text())[a.spot]
     if a.eye: s['eye'] = [float(v) for v in a.eye.split(',')]
@@ -130,7 +134,7 @@ def main():
     scene = fv.Scene(a.set); eye = list(s['eye']); eye += [scene.ground(*eye) + s.get('up', 120)] if len(eye) == 2 else []
     sun = sun_at(a.hour, a.sun); weather = dict(json.loads(pathlib.Path(a.weather).read_text()) if a.weather else {}, sunDir=tuple(sun))
     r = scene.render(eye, s['heading'], s.get('pitch', 0), s.get('wide', 90), size, a.preset, weather, 2, cut=s.get('cut'))
-    after = relight(r, gpu, eye[:2], sky=a.sky, sun=sun, end=a.end, soft=a.soft, shadow=a.shadow, woods=a.woods)
+    after = relight(r, gpu, eye[:2], sky=a.sky, sun=sun, end=a.end, soft=a.soft, shadow=a.shadow, woods=a.woods, floor=a.floor)
     rows = [(f'today, {a.hour:g}:00, sun {math.degrees(math.asin(sun[2])):.0f} degrees up', fv.picture(plain(r))), ('with the far shade', fv.picture(after))]
     if a.parts:
         hit = r['aux'][..., 3] > 0

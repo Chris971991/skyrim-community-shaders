@@ -85,12 +85,22 @@ float HeightAt(float2 uv, float mip) { return lerp(HeightRange.x, HeightRange.y,
 		d = max(d * Growth, d + Point);
 	}
 
-	if (HasLand && farAway < 1.0) {
-		upper = max(upper, lerp(land.x, None, farAway * farAway));
-		lower = max(lower, lerp(land.y, None, farAway * farAway));
+	// Nothing in the way: the sun shines from just under the ground up. The half shade is never cut off at the ground, or it would be too dark.
+	if (upper <= bottom) {
+		upper = bottom;
+		lower = bottom - 512.0;
 	}
-	upper = max(upper, bottom);
-	lower = clamp(lower, bottom - 512.0, upper - 8.0);
+	lower = min(lower, upper - 8.0);
+
+	// Today's shade of the bare land (its texture holds the land itself where nothing shades it): whichever is darker at the ground
+	if (HasLand && farAway < 1.0) {
+		land = lerp(land, None, farAway * farAway);
+		land.y = min(land.y, land.x - 8.0);
+		if (saturate((ground - land.y) / (land.x - land.y)) < saturate((ground - lower) / (upper - lower))) {
+			upper = land.x;
+			lower = land.y;
+		}
+	}
 
 	// Woods: how much sun comes down through the leaves to the ground here, and how high they stand over it
 	float woods = Woods * farAway;

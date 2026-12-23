@@ -24,13 +24,14 @@ def squares(solid, land, n, seed=7):
     return out
 
 
-def tallest_far_off(solid, i, j, way, tan, start, step=64):
-    """Height of the shadow line, at each point, of all that stands further off than start on the way to the sun."""
-    line = np.full(len(i), -1e9, np.float32); top = solid.max()
-    for r in np.arange(start, min((top + 2e4) / tan, 150000), step):
+def seen(solid, i, j, z, way, high, soft, start, step=64):
+    """How much of the sun (0..1) is seen from heights z over the points, past all that stands further off than start: worked out plainly
+    in the heights, step by step. high: the sun's height in radians, soft: half its width. Things count 100 units lower than drawn."""
+    horizon = np.full(len(i), -1e9, np.float32); top = solid.max(); lowest = np.tan(max(high - soft, 0.03))
+    for r in np.arange(start, min((top - z.min()) / lowest, 200000), step):
         a, b = (i + way[0] * r / 64).astype(int), (j + way[1] * r / 64).astype(int); ok = (a >= 0) & (b >= 0) & (a < solid.shape[1]) & (b < solid.shape[0])
-        line[ok] = np.maximum(line[ok], solid[b[ok], a[ok]] - r * tan)
-    return line
+        horizon[ok] = np.maximum(horizon[ok], (solid[b[ok], a[ok]] - 100 - z[ok]) / r)
+    return 1 - np.clip((np.arctan(horizon) - (high - soft)) / (2 * soft), 0, 1)
 
 
 def clock(hour):
@@ -51,15 +52,16 @@ def main():
         jj, ii = np.clip(yy + j, 0, solid.shape[0] - 1), np.clip(xx + i, 0, solid.shape[1] - 1); low, top = np.minimum(solid, land)[jj, ii], np.maximum(solid, land)[jj, ii]; ok = low > -1e4; jj, ii, low, top = jj[ok], ii[ok], low[ok], top[ok]
         base = np.column_stack([ii * 64 + x0 + 32, jj * 64 + y0 + 32]).astype(np.float32); camera = (i * 64 + x0, j * 64 + y0)
         for hour in (8, 10, 12.75, 16, 18):
-            sun = far.sun_at(hour, 'south'); level = np.hypot(*sun[:2]); line = tallest_far_off(solid, ii, jj, sun[:2] / level, sun[2] / level, 2600)
+            sun = far.sun_at(hour, 'south'); z = np.concatenate([low, top]) + 60; two = lambda v: np.tile(v, 2)
+            true = seen(solid, two(ii), two(jj), z, sun[:2] / np.hypot(*sun[:2]), np.arcsin(sun[2]), np.radians(a.soft), 2600)
             for with_land in (False, True):
                 gpu.shadow(sun=sun, camera=camera, end=a.end, soft=a.soft, land=coarse if with_land else None)
-                z = np.concatenate([low, top]) + 60; p = np.column_stack([np.tile(base, (2, 1)), z]); s, _ = gpu.light(p, np.tile([0, 0, 1.0], (len(p), 1)))
-                wrong = (s < 0.5) & (np.tile(line, 2) < z - 200); share = 100 * wrong.mean(); worst = max(worst, share); t = sums.setdefault((kind, hour), [[], []]); t[0].append(100 * (s < 0.5).mean()); t[1].append(share)
+                p = np.column_stack([np.tile(base, (2, 1)), z]); s, _ = gpu.light(p, np.tile([0, 0, 1.0], (len(p), 1)))
+                wrong = s < true - 0.35; share = 100 * wrong.mean(); worst = max(worst, share); t = sums.setdefault((kind, hour), [[], []]); t[0].append(100 * (s < 0.5).mean()); t[1].append(share)
                 if share > 1:
                     print(f'  {kind} at {camera[0]:.0f}, {camera[1]:.0f}, {clock(hour)}, {"with" if with_land else "without"} the land: {share:.1f}% wrongly dark')
     for (kind, hour), (dark, wrong) in sums.items():
-        print(f'{kind:16s} {clock(hour)}  {np.mean(dark):5.1f}% in the shade of something far off, wrongly dark: {np.mean(wrong):.2f}% (worst place {np.max(wrong):.2f}%)')
+        print(f'{kind:16s} {clock(hour)}  {np.mean(dark):5.1f}% in the shade of something far off, too dark by more than 0.35 of the sun: {np.mean(wrong):.2f}% (worst place {np.max(wrong):.2f}%)')
     print('PASS' if worst <= 1 else 'FAIL', f'worst {worst:.2f}%'); return int(worst > 1)
 
 

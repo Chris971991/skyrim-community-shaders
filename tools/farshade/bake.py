@@ -2,6 +2,8 @@
 # exactly what a player sees far off. Run it again after every new set of distant views.
 #   python tools/farshade/bake.py --objects <DynDOLOD output>\meshes\terrain --land <xLODGen output>\meshes\terrain --out <Data> [--world Tamriel] [--fine 128,64]
 # Without --world: every world that has distant objects. Writes <Data>\textures\dovakarn\farshade\<world>.<fine>.far (format: src/Dovakarn/FarShadeMap.h).
+# fine: units between two points, 64 or 128. A world of more than WIDE points a side at 64 units (Solstheim, with Vvardenfell behind it)
+# gets points twice as far apart under the same names; the file says what it holds.
 import argparse, pathlib, struct, subprocess, sys, tempfile, time
 import numpy as np
 
@@ -12,6 +14,7 @@ TEXCONV = r'C:\tools\texconv\texconv.exe'
 TREE_RANGE = 2048.0
 SMALL_TREE = 250.0     # units: lower ones are bushes, the ground's own colour has them
 SKY_UNITS = 128
+WIDE = 8192
 FLAT0, FLAT1 = 1.7724538509, 1.5349900619
 HEAD = '<8s6f3I1I2I2I'
 
@@ -195,10 +198,12 @@ def main():
             if not columns.world_files(world, a.objects, a.land)[1]:
                 print(f'{world}: no land in the distant views, left out'); continue
             solid, _, x0, y0, trees = columns.draw(world, a.objects, a.land)
-        sky = sky_of(fill(solid))
+        sky = sky_of(fill(solid)); wide = max(solid.shape) > WIDE
+        if wide:
+            sky = halve(sky)
         for fine in (int(f) for f in a.fine.split(',')):
             f = pathlib.Path(a.out) / 'textures' / 'dovakarn' / 'farshade' / f'{world}.{fine}.far'
-            n = write(f, solid, trees, sky, x0, y0, fine)
+            n = write(f, solid, trees, sky, x0, y0, fine * (2 if wide else 1))
             print(f'{f}: {n / 1048576:.1f} MB, {time.time() - t:.0f} s', flush=True)
 
 
