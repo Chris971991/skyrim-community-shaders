@@ -3,6 +3,7 @@
 #include <DirectXTex.h>
 #include <pystring/pystring.h>
 
+#include "Dovakarn/FarShade.h"
 #include "I18n/I18n.h"
 #include "State.h"
 #include "Util.h"
@@ -67,6 +68,7 @@ void TerrainShadows::DrawSettings()
 
 void TerrainShadows::ClearShaderCache()
 {
+	DovakarnFarShade::ClearShaderCache();
 	if (shadowUpdateProgram) {
 		shadowUpdateProgram->Release();
 		shadowUpdateProgram = nullptr;
@@ -181,6 +183,11 @@ bool TerrainShadows::IsHeightMapReady()
 }
 
 TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
+{
+	return DovakarnFarShade::ShadowActive() ? DovakarnFarShade::ShadowData() : GetOwnBufferData();
+}
+
+TerrainShadows::PerFrame TerrainShadows::GetOwnBufferData()
 {
 	bool isHeightmapReady = IsHeightMapReady();
 
@@ -430,6 +437,11 @@ void TerrainShadows::UpdateShadow()
 
 void TerrainShadows::ReflectionsPrepass()
 {
+	if (DovakarnFarShade::ShadowActive()) {
+		DovakarnFarShade::BindShadow();
+		return;
+	}
+
 	if (texShadowHeight) {
 		auto context = globals::d3d::context;
 
@@ -450,6 +462,12 @@ void TerrainShadows::EarlyPrepass()
 		Precompute();
 
 	UpdateShadow();
+
+	if (DovakarnFarShade::ShadowActive()) {
+		DovakarnFarShade::UpdateShadow(texShadowHeight ? texShadowHeight->srv.get() : nullptr, GetOwnBufferData());
+		DovakarnFarShade::BindShadow();
+		return;
+	}
 
 	if (texShadowHeight) {
 		auto context = globals::d3d::context;

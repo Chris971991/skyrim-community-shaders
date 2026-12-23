@@ -314,3 +314,20 @@ Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Pa
 - extern/bullet3-headers: 14 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body. Nothing of
   Bullet's is compiled or linked beside what is inline in them.
 - [Wind] Cloth in CommunityShaders_DovakarnServer.ini: how hard gusts push cloth, 0 to 3, 1 when not named, 0 is not at all.
+
+Shade and sky light of the far world (2026-12-23, branch dovakarn/farshade on top of the look). Off, to the bit, until the server's
+file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_DovakarnServer.ini, both 0 when not named.
+- What it is for: Terrain Shadows' height map holds only the bare land, and real shadows, ambient occlusion and Skylighting end near
+  the player, so no far mountain, cliff, house or wood threw a shadow or had a dark foot.
+- src/Dovakarn/FarShade.*: loads the map of the world the player is in (textures\dovakarn\farshade\<World>.<128 or 64>.far: heights with
+  everything in them, trees apart, and how much of the sky every place sees), fills a shade texture a few points a frame, and gives it to
+  Terrain Shadows' own lookup (t60 and its constants, src/Features/TerrainShadows.cpp). No lit shader is compiled again for it.
+- Within reach of real shadows only things more than 2,800 units off throw shade, and nothing but bare land counts as ground, so
+  nobody stands dark under a bridge, an arch or a roof. It is whole where real shadows begin to fade (0.8 of fShadowDistance, read live).
+- package/Shaders/FarShade/FarCompositeCS.hlsl: the official DeferredCompositeCS.hlsl with the baked sky light past Skylighting's box; the
+  parts that are ours say "Dovakarn". Used only while FarSky is above 0 (src/Deferred.cpp); the official file is not touched. When
+  the official file changes, carry the change over: tools/farshade/compile.py holds the two against each other.
+- Other keys, same section: FarWoods (shade under trees, 1), FarSoft (half the sun's width in degrees, 1), FarMap (128 or 64 units a point),
+  FarShadowFrames (frames for one round over the map, 256).
+- tools/farshade: bake.py makes the maps from generated distant views (.btr and .bto), far.py runs the real shaders on them and draws
+  pictures, near.py walks bridges, arches, towns and cliffs for anything wrongly dark.

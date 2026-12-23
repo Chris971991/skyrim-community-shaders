@@ -69,6 +69,8 @@ public:
 
 	/** @brief Builds the per-frame constant buffer data with terrain shadow scale, offset, and z-range. */
 	PerFrame GetCommonBufferData();
+	/** @brief Dovakarn: the same for this feature's own texture, also while the far shade's (Dovakarn/FarShade.h) stands in for it. */
+	PerFrame GetOwnBufferData();
 
 	winrt::com_ptr<ID3D11ComputeShader> shadowUpdateProgram = nullptr;
 

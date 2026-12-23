@@ -67,6 +67,9 @@ public:
 	 */
 	ID3D11ComputeShader* GetComputeMainComposite();
 
+	/** @brief Dovakarn: the same from our own FarShade/FarCompositeCS.hlsl, null when it does not compile. */
+	ID3D11ComputeShader* GetComputeFarComposite();
+
 	/**
 	 * @brief Gets or compiles the interior deferred composite compute shader.
 	 * @return Cached or freshly compiled compute shader with INTERIOR and feature-dependent defines.
@@ -87,6 +90,8 @@ public:
 	RE::RENDER_TARGET forwardRenderTargets[4];
 
 	ID3D11ComputeShader* mainCompositeCS = nullptr;
+	ID3D11ComputeShader* farCompositeCS = nullptr;
+	bool farCompositeTried = false;
 	ID3D11ComputeShader* mainCompositeInteriorCS = nullptr;
 
 	// Directional shadow structured buffer (t98): cascade splits and projections.

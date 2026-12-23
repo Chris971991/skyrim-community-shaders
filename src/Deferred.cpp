@@ -16,6 +16,7 @@
 #include "Features/Upscaling.h"
 #include "Features/CSEditor.h"
 
+#include "Dovakarn/FarShade.h"
 #include "Hooks.h"
 
 struct DepthStates
@@ -347,12 +348,15 @@ void Deferred::DeferredPasses()
 	{
 		TracyD3D11Zone(globals::state->tracyCtx, "Deferred Composite");
 
+		// Dovakarn: the sky's light on the far world (Dovakarn/FarShade.h)
+		auto* farShade = !interior && DovakarnFarShade::SkyActive() ? GetComputeFarComposite() : nullptr;
+
 		ID3D11ShaderResourceView* srvs[16]{
 			specular.SRV,                                                                                    // t0  SpecularTexture
 			albedo.SRV,                                                                                      // t1  AlbedoTexture
 			normalRoughness.SRV,                                                                             // t2  NormalRoughnessTexture
 			masks.SRV,                                                                                       // t3  MasksTexture
-			dynamicCubemaps.loaded ? Util::GetCurrentSceneDepthSRV(false) : nullptr,                         // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
+			dynamicCubemaps.loaded || farShade ? Util::GetCurrentSceneDepthSRV(false) : nullptr,             // t4  DepthTexture (24/32-bit; HLSL type baked at compile via TERRAIN_BLENDING)
 			dynamicCubemaps.loaded ? reflectance.SRV : nullptr,                                              // t5  ReflectanceTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envTexture->srv.get() : nullptr,                        // t6  EnvTexture
 			dynamicCubemaps.loaded ? dynamicCubemaps.envReflectionsTexture->srv.get() : nullptr,             // t7  EnvReflectionsTexture
@@ -374,7 +378,9 @@ void Deferred::DeferredPasses()
 		ID3D11UnorderedAccessView* uavs[3]{ main.UAV, normals.UAV, motionVectors.UAV };
 		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
 
-		auto shader = interior ? GetComputeMainCompositeInterior() : GetComputeMainComposite();
+		auto shader = interior ? GetComputeMainCompositeInterior() : farShade ? farShade : GetComputeMainComposite();
+		if (farShade)
+			DovakarnFarShade::BindSky();
 		context->CSSetShader(shader, nullptr, 0);
 
 		{
@@ -383,6 +389,8 @@ void Deferred::DeferredPasses()
 			context->Dispatch(dispatchCount.x, dispatchCount.y, 1);
 			globals::profiler->EndPass();
 		}
+		if (farShade)
+			DovakarnFarShade::UnbindSky();
 	}
 
 	// Clear
@@ -577,10 +585,35 @@ void Deferred::ClearShaderCache()
 		mainCompositeCS->Release();
 		mainCompositeCS = nullptr;
 	}
+	if (farCompositeCS) {
+		farCompositeCS->Release();
+		farCompositeCS = nullptr;
+	}
+	farCompositeTried = false;
 	if (mainCompositeInteriorCS) {
 		mainCompositeInteriorCS->Release();
 		mainCompositeInteriorCS = nullptr;
 	}
+}
+
+ID3D11ComputeShader* Deferred::GetComputeFarComposite()
+{
+	if (!farCompositeCS && !farCompositeTried) {
+		farCompositeTried = true;
+		std::vector<std::pair<const char*, const char*>> defines;  // as GetComputeMainComposite
+		if (globals::features::dynamicCubemaps.loaded)
+			defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
+		if (globals::features::skylighting.loaded && globals::features::dynamicCubemaps.loaded)  // its probes are only bound with both
+			defines.push_back({ "SKYLIGHTING", nullptr });
+		if (globals::features::screenSpaceGI.loaded)
+			defines.push_back({ "SSGI", nullptr });
+		if (globals::features::ibl.loaded)
+			defines.push_back({ "IBL", nullptr });
+		if (globals::features::terrainBlending.loaded)
+			defines.push_back({ "TERRAIN_BLENDING", nullptr });
+		farCompositeCS = static_cast<ID3D11ComputeShader*>(Util::CompileShader(L"Data\\Shaders\\FarShade\\FarCompositeCS.hlsl", defines, "cs_5_0"));
+	}
+	return farCompositeCS;
 }
 
 ID3D11ComputeShader* Deferred::GetComputeMainComposite()

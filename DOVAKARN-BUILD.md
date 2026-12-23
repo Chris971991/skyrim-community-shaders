@@ -35,3 +35,10 @@ they are, age included (a shader file newer than a player's compiled shaders has
 one bit of difference: run it after every change of the wind (one bit off, and the leaves are white shapes in the game).
 `python tools/wind/cloth-test.py` tests what the gusts do to cloth (`src/Dovakarn/ClothWind.h`) without the game. The Bullet headers that
 `ClothWindFsmp.cpp` needs are in `extern/bullet3-headers`; nothing has to be installed for them.
+
+The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
+outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake
+them again whenever those are generated again: `python tools/farshade/bake.py --objects <DynDOLOD's meshes\terrain> --land <xLODGen's
+meshes\terrain> --out <Data folder>` (Python 3 with numpy and moderngl, texconv; about 2 minutes for Tamriel on an RTX 4090).
+`python tools/farshade/compile.py` compiles its shaders in every set of switches; `far.py picture` draws a view with it and
+`near.py` looks for places near a player that would be wrongly dark.
