@@ -23,8 +23,13 @@ FAULTS = {
     'too sharp a level of the picture': ('max(mipLevel, 1)', 'mipLevel'),
     'fewer steps instead of fewer directions': ('step < NumSteps; step++', 'step < (viewspaceZ > FarFrom ? 5 : NumSteps); step++'),
     'fewer directions near by too': ('(viewspaceZ - FarFrom) / (0.5 * FarFrom)', '(viewspaceZ - 0.1 * FarFrom) / (0.5 * FarFrom)'),
+    'a cosine a hair over one': ('fastSqrtNR0(1.000001 - x)', 'fastSqrtNR0(1 - x)'),
     'fewer directions, divided by all': ('rcpNumSlices = rcp((float)slices)', 'rcpNumSlices = rcp((float)NumSlices)'),
 }
+
+
+# Community Shaders' own, its cosines held between -1 and 1: rounding puts some a hair over, and its quick root then turns a whole direction of the dot
+HELD = [(f'FastMath::ACos(dot({n}, viewVec))', f'FastMath::ACos(clamp(dot({n}, viewVec), -1, 1))') for n in ('sampleHorizonVec', 'sampleBackHorizonVec', 'sampleBackHorizonVecGI')]
 
 
 def share(a, b, where, least):
@@ -56,16 +61,23 @@ def frames(scene, change=(), repeat=1, sweep=4):
     return ssgi.light(scene, {'official': {}, 'same': dict(file=OURS, change=change), 'far': dict(file=OURS, change=change, far=[4, FAR])}, repeat=repeat, sweep=sweep, warm=0)                                     # a first frame: this frame's light alone, nothing kept from before
 
 
+def turned(scene, change=()):
+    """Near dots of one frame of which a whole direction (an eighth) is other than it should be."""
+    d, _, p = ssgi.light(scene, {'held': dict(change=HELD), 'same': dict(file=OURS, change=change)}, repeat=1, warm=0)
+    many = int((np.abs(p['same']['ao'] - p['held']['ao'])[d < FAR] > 0.1).sum())
+    return many, [f'a whole direction is wrong in {many} near dots'] if many > 15 else []
+
+
 if __name__ == '__main__':
     failed = 0
     for scene in ssgi.SCENES:
-        d, t, p = frames(scene, repeat=200); bad = wrong(d, p['official'], p['same'], p['far']); failed += bool(bad); o = t['official'][0]
-        print(f"{scene}: {'FAILED ' + '; '.join(bad) if bad else 'the same picture'}. Community Shaders' {o:.3f} ms, ours {t['same'][0]:.3f} ({t['same'][0] / o * 100:.0f} in 100), with fewer directions far off {t['far'][0]:.3f} ({t['far'][0] / o * 100:.0f} in 100)", flush=True)
+        d, t, p = frames(scene, repeat=200); many, odd = turned(scene); bad = wrong(d, p['official'], p['same'], p['far']) + odd; failed += bool(bad); o = t['official'][0]
+        print(f"{scene}: {'FAILED ' + '; '.join(bad) if bad else 'the same picture'}. Community Shaders' {o:.3f} ms, ours {t['same'][0]:.3f} ({t['same'][0] / o * 100:.0f} in 100), with fewer directions far off {t['far'][0]:.3f} ({t['far'][0] / o * 100:.0f} in 100); a whole direction other in {many} near dots", flush=True)
     only = [a for a in sys.argv[1:] if not a.startswith('--')]
     if '--no-faults' not in sys.argv and not failed:
         for name, change in FAULTS.items():
             if only and not any(o in name for o in only):
                 continue
-            found = next((f'{s}: {w[0]}' for s in ssgi.SCENES if (w := (lambda r: wrong(r[0], r[2]['official'], r[2]['same'], r[2]['far']))(frames(s, [change])))), None)
+            found = next((f'{s}: {w[0]}' for s in ssgi.SCENES if (w := (lambda r: wrong(r[0], r[2]['official'], r[2]['same'], r[2]['far']))(frames(s, [change])) or turned(s, [change])[1])), None)
             failed += not found; print(('found: ' if found else 'NOT FOUND: ') + name + (f' ({found})' if found else ''), flush=True)
     print(f'{failed} failed'); sys.exit(1 if failed else 0)

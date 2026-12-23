@@ -64,6 +64,15 @@ float2 SpatioTemporalNoise(uint2 pixCoord, uint temporalIndex)  // without TAA, 
 	return srcNoise.Load(uint3(noiseCoord, 0));
 }
 
+// FastMath::ACos for a cosine that rounding can put a hair over one (a look straight along the line of sight): there its quick root of a number
+// under zero is any number at all, and a whole direction of that dot turns light or dark. A millionth more keeps it over zero and costs nothing.
+float Angle(float cosine)
+{
+	const float x = abs(cosine);
+	const float angle = (-0.156583 * x + Math::HALF_PI) * FastMath::fastSqrtNR0(1.000001 - x);
+	return cosine >= 0 ? angle : Math::PI - angle;
+}
+
 // One look at the depth: which of the slice's 32 parts it covers (hollows, light), and the light that comes from there
 void LookAt(float2 tex, float3 ray, float mipLevel, float mipLevelRadiance, float3 centre, float3 viewVec, float n, const bool ahead, inout uint bitmask, inout uint bitmaskGI, inout float3 light, inout float3 way)
 {
@@ -73,14 +82,14 @@ void LookAt(float2 tex, float3 ray, float mipLevel, float mipLevelRadiance, floa
 	const float rcpLength = rsqrt(dd);
 
 	const float turn = ahead ? -Math::INV_PI : Math::INV_PI;
-	const float front = saturate(FastMath::ACos(dv * rcpLength) * turn + n);
+	const float front = saturate(Angle(dv * rcpLength) * turn + n);
 
 	// Nothing to be seen there: it lies under the surface's own plane (less than half a part is left between the two), or so far off that
 	// 300 units of thickness are less than half a part.
 	[branch] if (dd > 12000.0 * 12000.0 || (ahead ? front <= 0.07 : front >= 0.93))
 		return;
 
-	float3 angles = float3(front, saturate(float2(FastMath::ACos((dv - Thickness) * rsqrt(dd + Thickness * (Thickness - 2 * dv))), FastMath::ACos((dv - 300) * rsqrt(dd + 300 * (300 - 2 * dv)))) * turn + n));
+	float3 angles = float3(front, saturate(float2(Angle((dv - Thickness) * rsqrt(dd + Thickness * (Thickness - 2 * dv))), Angle((dv - 300) * rsqrt(dd + 300 * (300 - 2 * dv)))) * turn + n));
 	angles = angles * angles * (96 - 64 * angles);  // smoothstep, of 32 parts
 
 	// (a number plus 1.5 * 2^23 has the nearest whole one in its last bits, and a shift only takes the last five)
