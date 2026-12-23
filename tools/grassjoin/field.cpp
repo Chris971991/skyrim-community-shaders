@@ -78,6 +78,7 @@ struct Way
 	bool joined = false;
 	float from = 0, least = 1, wider = 0;
 	bool dropFaded = false, nearFirst = false, hidden = false, single = false;
+	float onceFrom = 1e9f;  // groups from so far on are drawn in the colour pass alone, which then cuts the holes itself
 };
 
 int main(int argc, char** argv)
@@ -213,16 +214,17 @@ int main(int argc, char** argv)
 	std::printf("wholly behind hills: %zu groups, %.2f million tufts\n", hiddenGroups, hiddenTufts / 1e6);
 
 	// ---- shaders ----
-	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr } };
+	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr }, { "LOOK", nullptr } };
 	auto before = served;
 	before.push_back({ "RENDER_DEPTH", nullptr }), before.push_back({ "DO_ALPHA_TEST", nullptr });
 	const Vs plain = MakeVs(served, false), joined = MakeVs(served, true), plainDepth = MakeVs(before, false), joinedDepth = MakeVs(before, true);
 	const auto layout = MakeLayout(plain);
 	const auto depthPs = Pixel("RunGrass.hlsl", before);
 	auto all = served;
-	for (const char* name : { "DYNAMIC_CUBEMAPS", "CLOUD_SHADOWS", "LIGHT_LIMIT_FIX", "ISL", "LOD_BLENDING", "WETNESS_EFFECTS", "TERRAIN_BLENDING", "TERRAIN_SHADOWS", "SKYLIGHTING", "IBL", "SSS", "SCREEN_SPACE_SHADOWS", "LOOK" })
+	for (const char* name : { "DYNAMIC_CUBEMAPS", "CLOUD_SHADOWS", "LIGHT_LIMIT_FIX", "ISL", "LOD_BLENDING", "WETNESS_EFFECTS", "TERRAIN_BLENDING", "TERRAIN_SHADOWS", "SKYLIGHTING", "IBL", "SSS", "SCREEN_SPACE_SHADOWS" })
 		all.push_back({ name, nullptr });
 	const auto realPs = Pixel("RunGrass.hlsl", all);
+	const auto realOncePs = Pixel("RunGrass.hlsl", all, { "baseColor.xyz = Color::Diffuse(baseColor.xyz);", "baseColor.xyz = Color::Diffuse(baseColor.xyz); if (input.Color.w * baseColor.w - AlphaTestRefRS < 0) discard;" });
 	const auto code = CompileBlob(R"(
 Texture2D<float4> T : register(t0); SamplerState S : register(s0); cbuffer C : register(b11) { float cut; };
 struct I { float4 p : SV_POSITION0; float4 c : COLOR0; float m : COLOR1; float3 t : TEXCOORD0; float3 v : TEXCOORD1; float4 w : POSITION1; float4 q : POSITION2; float4 n : POSITION4; };
@@ -298,10 +300,11 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 		context->VSSetConstantBuffers(3, 1, cbLand.GetAddressOf()), context->PSSetConstantBuffers(3, 1, cbLand.GetAddressOf());
 		context->IASetInputLayout(nullptr);
 		context->Draw((side - 1) * (side - 1) * 6, 0);
+		context->VSSetConstantBuffers(3, 1, cbLook.GetAddressOf());
 	};
 
 	std::size_t drawnTufts = 0, drawnGroups = 0;
-	const auto grass = [&](const Way& way, bool depthPass) {
+	const auto grass = [&](const Way& way, bool depthPass, bool once = false) {
 		context->VSSetShader((way.joined ? (depthPass ? joinedDepth : joined) : (depthPass ? plainDepth : plain)).shader.Get(), nullptr, 0);
 		drawnTufts = drawnGroups = 0;
 		const Thin thin{ { eye[0], eye[1], eye[2] }, way.from, way.least };
@@ -319,7 +322,8 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 				const Group& g = t.groups[i];
 				if ((way.dropFaded && fade.Gone(g.centre, g.half)) || (way.hidden && hidden(g)))
 					continue;
-				order.emplace_back(thin.Nearest(g.centre, g.half), i);
+				if (const float nearest = thin.Nearest(g.centre, g.half); (nearest >= way.onceFrom) == once)
+					order.emplace_back(nearest, i);
 			}
 			if (way.nearFirst)
 				std::ranges::sort(order);
@@ -392,6 +396,11 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 			context->OMSetDepthStencilState(equal.Get(), 0);
 			context->PSSetShader(realPs.Get(), nullptr, 0);
 			grass(way, false);
+			if (way.onceFrom < 1e9f) {
+				context->OMSetDepthStencilState(writes.Get(), 0);
+				context->PSSetShader(realOncePs.Get(), nullptr, 0);
+				grass(way, false, true);
+			}
 			context->End(marks[3].Get());
 			context->End(whole.Get());
 			D3D11_QUERY_DATA_TIMESTAMP_DISJOINT about;
@@ -457,7 +466,7 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 		std::ofstream file_(std::filesystem::path(argv[3]) / (std::string(name) + ".rgb"), std::ios::binary);
 		file_.write(reinterpret_cast<const char*>(out.data()), out.size());
 	};
-	picture("game", {});
+	if (layers) picture("game", {});
 	for (int i = 5; i < argc; ++i) {
 		float from = 0, least = 0, wider = 0;
 		if (sscanf_s(argv[i], "%f:%f:%f", &from, &least, &wider) != 3)
@@ -467,6 +476,11 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 		std::replace(name.begin(), name.end(), ':', '-');
 		Bind(look);
 		time(("thinned " + name).c_str(), way);
+		for (const float once : { 6000.0f, 3000.0f, 0.0f }) {
+			way.onceFrom = once;
+			time(("  drawn once from " + std::to_string(static_cast<int>(once))).c_str(), way);
+		}
+		way.onceFrom = 1e9f;
 		picture(("thinned-" + name).c_str(), way);
 	}
 	return 0;

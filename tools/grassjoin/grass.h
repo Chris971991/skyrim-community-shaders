@@ -45,7 +45,7 @@ struct Look
 	float eye[3]{};
 };
 
-static ComPtr<ID3D11Buffer> cbGeometry, cbGroup, cbFades, cbFrame, cbWind, cbCollision;
+static ComPtr<ID3D11Buffer> cbGeometry, cbGroup, cbFades, cbFrame, cbWind, cbCollision, cbLook;
 static ComPtr<ID3D11ShaderResourceView> trodden;
 
 static void MakeConstants()
@@ -59,6 +59,9 @@ static void MakeConstants()
 	cbFrame = Make(nullptr, sizeof(Look::frame), D3D11_BIND_CONSTANT_BUFFER);
 	cbWind = Make(nullptr, (sizeof(DovakarnWind::GpuWind) + 15) & ~15, D3D11_BIND_CONSTANT_BUFFER);
 	cbCollision = Make(nullptr, sizeof(Look::collision), D3D11_BIND_CONSTANT_BUFFER);
+	float numbers[14][4]{};  // the look's own for vertex shaders (features/Look): only its last line is for them, how fields differ
+	numbers[13][0] = numbers[13][1] = numbers[13][2] = 1;
+	cbLook = Make(numbers, sizeof(numbers), D3D11_BIND_CONSTANT_BUFFER);
 	std::vector<float> paths(512 * 512 * 4);
 	for (std::size_t p = 0; p < paths.size(); p += 4) {
 		const float height = Between(0.49f, 0.53f);
@@ -127,6 +130,7 @@ static void Bind(const Look& look)
 	context->UpdateSubresource(cbWind.Get(), 0, nullptr, wind.data(), 0, 0);
 	context->UpdateSubresource(cbCollision.Get(), 0, nullptr, look.collision, 0, 0);
 	context->VSSetConstantBuffers(2, 1, cbGeometry.GetAddressOf());
+	context->VSSetConstantBuffers(3, 1, cbLook.GetAddressOf());
 	context->VSSetConstantBuffers(5, 1, cbCollision.GetAddressOf());
 	context->VSSetConstantBuffers(8, 1, cbFades.GetAddressOf());
 	context->VSSetConstantBuffers(12, 1, cbFrame.GetAddressOf());

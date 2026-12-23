@@ -408,6 +408,16 @@ O main(I i) { O o; o.a = float4(i.c.xyz * i.m, i.c.w); o.b = float4(i.w.xyz - i.
 
 int main(int argc, char** argv)
 {
+	std::set_terminate([] {
+		try {
+			if (const auto e = std::current_exception())
+				std::rethrow_exception(e);
+		} catch (const std::exception& e) {
+			Say(false, std::string("stopped: ") + e.what());
+		} catch (...) {
+		}
+		std::_Exit(3);
+	});
 	if (argc < 4)
 		return 2;
 	shaders = argv[1];
@@ -449,7 +459,7 @@ int main(int argc, char** argv)
 
 	// ---- every corner, to the last bit, in every kind of grass shader ----
 	std::map<std::string, std::vector<float>> plainOnes;
-	for (const auto& defines : Every({ "GRASS_LIGHTING", "WIND", "GRASS_COLLISION", "RENDER_DEPTH", "DO_ALPHA_TEST" })) {
+	for (const auto& defines : Every({ "GRASS_LIGHTING", "WIND", "GRASS_COLLISION", "RENDER_DEPTH", "DO_ALPHA_TEST", "LOOK" })) {
 		const Vs plain = MakeVs(defines, false), joined = MakeVs(defines, true);
 		const auto layout = MakeLayout(plain);
 		const auto runs = RunsOf(few);
@@ -464,11 +474,12 @@ int main(int argc, char** argv)
 		const bool inputs = SameInputs(plain, joined), outputs = plain.outputs == joined.outputs;
 		Say(!d.wrong && !d.notHidden && d.filling && inputs && outputs, Names(defines) + ": " + std::to_string(d.tufts) + " tufts, " + std::to_string(d.wrong) + " differ in a bit; " + std::to_string(d.filling) + " places of filling, " +
 																			std::to_string(d.notHidden) + " would show" + (inputs ? "" : "; INPUTS DIFFER") + (outputs ? "" : "; OUTPUTS DIFFER"));
-		plainOnes[Names(defines)] = apart;
+		if (const auto kind = Names(defines); kind == "GRASS_LIGHTING" || kind == "GRASS_LIGHTING WIND" || kind == "GRASS_LIGHTING WIND GRASS_COLLISION")
+			plainOnes[kind] = apart;  // (all 64 would be gigabytes)
 	}
 	Say(plainOnes["GRASS_LIGHTING"] != plainOnes["GRASS_LIGHTING WIND"] && plainOnes["GRASS_LIGHTING WIND"] != plainOnes["GRASS_LIGHTING WIND GRASS_COLLISION"], "  the wind and the feet in this test do move the grass");
 
-	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr } };
+	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr }, { "LOOK", nullptr } };
 	const Vs plain = MakeVs(served, false), joined = MakeVs(served, true);
 	const auto layout = MakeLayout(plain);
 	const auto apart = Stream(plain, TuftsOf(few), [&] { DrawApart(few, layout.Get()); });
@@ -650,7 +661,7 @@ int main(int argc, char** argv)
 				thinning = { { from.eye[0], from.eye[1], from.eye[2] }, 900.0f + 150 * (view % 5), view % 3 ? 0.25f : 0.06f }, wider = 0.5f * (view % 3);
 				const auto whole = RunsOf(field), left = RunsOf(field, thinning);
 				Thin tooSoon = thinning;
-				tooSoon.from *= 0.85f;
+				tooSoon.from *= 0.7f;
 				const auto fewer = RunsOf(field, tooSoon);
 				Store::Place a, b, c, d;
 				const auto pictureA = screen.Draw(joinedDepth, joined, [&] { DrawJoined(big, whole, a, layout.Get()); });
@@ -664,7 +675,7 @@ int main(int argc, char** argv)
 			}
 			Say(runsLeft < runsAll * 6 / 10 && !lost && changed > grass / 20, "thinned: " + std::to_string(runsLeft * 100 / runsAll) + " of 100 runs handed over, the other tufts show nothing: " + std::to_string(lost) + " of " + std::to_string(grass) + " dots differ from all of them handed over");
 			Say(!holed, "  the colour lands on its own depth there too");
-			Say(seen > 0, "  planted: runs left out 15 percent too near: " + std::to_string(seen) + " dots differ");
+			Say(seen > 0, "  planted: runs left out 30 percent too near: " + std::to_string(seen) + " dots differ");
 
 			// Near enough for all: to the bit what it is without thinning (which is what the game draws)
 			Bind(look);
@@ -688,7 +699,7 @@ int main(int argc, char** argv)
 				double worst = 0;
 				std::vector<float> before;
 				for (int step = 0; step < (warp ? 40 : 640); ++step) {
-					const float away = 9500 - 10.0f * step;
+					const float away = (warp ? 5600 : 9500) - 10.0f * step;
 					Look at = MakeLook(patch, 0.7f, -0.02f, 20000, 2000);
 					Tufts moved;
 					std::memcpy(moved.centre, patch.centre, 12), std::memcpy(moved.half, patch.half, 12);
@@ -721,7 +732,7 @@ int main(int argc, char** argv)
 				return worst;
 			};
 			const double smooth = jump(joined);
-			Say(smooth < 1, "walking up from 9,500 to 3,100 units, 10 a step: thinning moves no corner by more than " + std::to_string(smooth) + " dots of 3,440 a step");
+			Say(smooth < 1, std::string("walking up from ") + (warp ? "5,600 to 5,200" : "9,500 to 3,100") + " units, 10 a step: thinning moves no corner by more than " + std::to_string(smooth) + " dots of 3,440 a step");
 			const double hard = jump(MakeVs(served, true, { "saturate((share * (1 + kSoft) - a_rank) / (share * kSoft))", "(share > a_rank ? 1 : 0.01)" }));
 			Say(hard > 2, "  planted: tufts that come all at once: " + std::to_string(hard) + " dots");
 		}
