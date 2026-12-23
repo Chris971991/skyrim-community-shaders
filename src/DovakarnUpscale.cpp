@@ -4,6 +4,7 @@
 #include "DovakarnUpscale.h"
 #include "Dovakarn/CardWatch.h"
 #include "Dovakarn/Settle.h"
+#include "DovakarnShadows.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -83,8 +84,10 @@ namespace DovakarnUpscale
 		settings.minScale = std::clamp(ReadFloat("Upscale", "MinScale", 0.5f, kIni), 0.33f, 1.0f);
 		settings.maxScale = std::clamp(ReadFloat("Upscale", "MaxScale", 1.0f, kIni), settings.minScale, 1.0f);
 		settings.log = GetPrivateProfileIntA("Upscale", "Log", 0, kIni) != 0;
-		settings.settle = std::clamp(int(GetPrivateProfileIntA("Upscale", "Settle", 1, kIni)), 0, 2);
-		settings.settleSeconds = std::clamp(ReadFloat("Upscale", "SettleSeconds", 5.0f, kIni), 0.0f, 60.0f);
+		// These two are the server's to switch for everybody: the player's own file, else the server's, else the default
+		constexpr auto kServer = DovakarnShadows::kServerIniPath;
+		settings.settle = std::clamp(int(GetPrivateProfileIntA("Upscale", "Settle", int(GetPrivateProfileIntA("Upscale", "Settle", 1, kServer)), kIni)), 0, 2);
+		settings.settleSeconds = std::clamp(ReadFloat("Upscale", "SettleSeconds", ReadFloat("Upscale", "SettleSeconds", 5.0f, kServer), kIni), 0.0f, 60.0f);
 		scale = settings.maxScale;
 		DovakarnUpscaleScale = scale;
 		QueryPerformanceFrequency(&qpf);

@@ -3,6 +3,7 @@
 // Dovakarn (GPL-3.0, 2026-12-23): see CardWatchGame.h.
 
 #include "Dovakarn/CardWatch.h"
+#include "DovakarnShadows.h"
 #include "DovakarnUpscale.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
@@ -12,8 +13,6 @@ namespace DovakarnCard
 {
 	namespace
 	{
-		constexpr auto kIni = ".\\Data\\SKSE\\Plugins\\CommunityShaders_Dovakarn.ini";
-
 		// BSGraphics::Renderer::MapDynamicTriShapeDynamicData: takes the next of three buffers for things that change every frame
 		// (particles, cloth), and waits until the card has finished with it: GetData, Sleep(1), again, for ever, whatever GetData
 		// answers. The hook sits on that Sleep
@@ -115,8 +114,12 @@ namespace DovakarnCard
 		wchar_t exe[MAX_PATH * 2]{};
 		if (const DWORD size = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))); size && size < std::size(exe))
 			host.gameFolder = std::filesystem::path(exe).parent_path().wstring();
-		host.showMessage = GetPrivateProfileIntA("Card", "Message", 1, kIni) != 0;
-		host.marks = GetPrivateProfileIntA("Card", "Marks", 1, kIni) != 0;
+		// The player's own file, else the server's (so it can be switched for everybody), else on
+		const auto on = [](const char* a_key) {
+			return GetPrivateProfileIntA("Card", a_key, int(GetPrivateProfileIntA("Card", a_key, 1, DovakarnShadows::kServerIniPath)), DovakarnShadows::kIniPath) != 0;
+		};
+		host.showMessage = on("Message");
+		host.marks = on("Marks");
 
 		if (REL::Module::IsAE())
 			framesShown = reinterpret_cast<volatile LONG*>(REL::ID(kFramesShownId).address());
