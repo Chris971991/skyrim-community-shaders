@@ -29,6 +29,7 @@ cbuffer LookPerFrame : register(LOOK_SLOT)
 	float4 LookSharpen : packoffset(c11);   // device depth where it starts to ease off, 1 / the way to where it is done, share left, 1: on
 	float4 LookParts : packoffset(c12);     // light through far leaves, the edge of far snow, the sky's dither, grass
 	float4 LookField : packoffset(c13);     // how far one stretch of grass differs from the next, the kind of it, its height, one to spare
+	float4 LookFire : packoffset(c14);      // how far fire keeps its colour, device depth where that starts to fade, 1 / the way to where it is gone, 1: the sun is up
 };
 
 namespace Look
@@ -57,6 +58,32 @@ namespace Look
 		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
 		float dim = 1 - smoothstep(0.25, 0.6, strongest), flame = 1 - smoothstep(0.76, 0.9, colour.y / max(colour.x, 1e-5)), blue = 1 - smoothstep(0.25, 0.6, colour.x / max(colour.z, 1e-5));
 		return lerp(colour, Color::RGBToLuminance(colour) * float3(0.53, 1.04, 2.0), 0.6 * LookAirColour.w * dim * (1 - flame) * (1 - blue));
+	}
+
+	// Fire stays orange when it is bright. The game's curve bends red, green and blue each for itself, so whatever is bright goes to white: planks
+	// under a brazier end up cream. What has a flame's colour comes out no paler than it went in, only never redder than kEmber (more red or blue
+	// is salmon, not fire), and its light is made up for as far as red has room. `light` goes into the curve, `curved` comes out of it; w: how much
+	// of a flame it is. Not white, however warm (a candle's cream begins at 0.8), not red or pink, not the hot heart of a fire, and nothing far
+	// away: an evening sky and the haze under it have the same colours. Only a fire itself, brighter than any sky, may stand in front of one; and by
+	// day only a fire itself is changed, close by, and brighter than pale wood in the noon sun. No depth at all (0, nothing is that near) counts as far
+	static const float3 kEmber = float3(1, 0.51, 0.12);
+	float4 Flame(float3 light, float3 curved, float depth)
+	{
+		float red = max(light.x, 1e-4), green = light.y / red;
+		float orange = smoothstep(0.2, 0.38, green) * (1 - smoothstep(0.64, 0.82, green)) * (1 - smoothstep(0.7, 1, light.z / max(light.y, 1e-4)));
+		float near = depth > 0 ? 1 - saturate((depth - LookFire.y) * LookFire.z) : 0, burns = smoothstep(1.1, 1.6, red);
+		float flame = LookFire.x * orange * lerp(max(near, burns), near * smoothstep(1.5, 2.2, red), LookFire.w) * (1 - smoothstep(2, 6, red));
+
+		float3 kept = min(curved, max(curved.x, max(curved.y, curved.z)) * max(light / red, kEmber));
+		kept *= clamp(Color::RGBToLuminance(curved) / max(Color::RGBToLuminance(kept), 1e-4), 1, 1.5);
+		return float4(lerp(curved, kept, flame), flame);
+	}
+
+	// Its soft top, by its strongest colour: cut off at white, red alone would be, and the rest would go yellow
+	float3 FlameTop(float3 colour, float flame)
+	{
+		float strongest = max(colour.x, max(colour.y, colour.z));
+		return strongest > 0.75 ? colour * lerp(1, (0.75 + 0.25 * (1 - exp((0.75 - strongest) * 4))) / strongest, flame) : colour;
 	}
 
 	bool AirIsOn()

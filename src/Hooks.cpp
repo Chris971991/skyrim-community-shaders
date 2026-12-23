@@ -320,9 +320,10 @@ namespace PostProcessingExtensions
 					static_cast<RE::RENDER_TARGET>(a3),
 					static_cast<RE::RENDER_TARGET>(a4)))
 				return;
-			globals::features::look.Bind();  // Dovakarn
-			DovakarnSunlight::Draw();        // Dovakarn: beams and glare of the sun, put on the picture by this very pass
+			DovakarnSunlight::Draw();                // Dovakarn: beams and glare of the sun, put on the picture by this very pass
+			globals::features::look.BeginPicture();  // Dovakarn: after it, as it puts the depth back as a target
 			func(a1, a2, a3, a4, a5);
+			globals::features::look.EndPicture();
 			DovakarnSunlight::Done();
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

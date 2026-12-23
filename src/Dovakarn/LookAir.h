@@ -50,6 +50,7 @@ namespace DovakarnLook
 		float grade = 0;       // contrast and colour taken out of what is far; not needed on top of the air
 		float field = 1;       // how far one stretch of grass differs from the next (Shaders/GrassField); the kind of it, its height, one to spare
 		float fieldKind = 1, fieldTall = 1, fieldSpare = 0;
+		float flame = 1;       // fire and what it lights stay orange when they are bright
 	};
 
 	/** @brief The game's fog: nothing up to `from`, then a power curve to `to`, never more than `most`. */
@@ -113,6 +114,8 @@ namespace DovakarnLook
 		Hour hour;
 		float cameraHeight = 0;               // the world's z of the camera
 		float cameraNear = 15, cameraFar = 353840;
+		bool flames = false;  // anywhere in the world, indoors too, with no map, load screen or main menu open
+		float sunUp = 0;      // how much of day it is (Hour::day) under any world's sky, 0 indoors; `sunlight` is that sky's then
 	};
 
 	// The shader's buffer, register b13
@@ -132,8 +135,9 @@ namespace DovakarnLook
 		float sharpen[4]{};                 // device depth where it starts to ease off, 1 / the depth from there to where it is done, share left, 1: on
 		float parts[4]{};                   // light through far leaves, the edge of far snow, the sky's dither, grass
 		float field[4]{};                   // Tuning::field and what follows it, at any hour and in any place: a field must not jump
+		float fire[4]{};                    // how far fire keeps its colour, device depth where that starts to fade, 1 / the depth from there to where it is gone, 1: the sun is up
 	};
-	static_assert(sizeof(GpuLook) == 14 * 16);
+	static_assert(sizeof(GpuLook) == 15 * 16);
 
 	/** @brief Our air at the camera's height, per unit, for red, green and blue. */
 	inline Rgb Rate(const Moment& m, const Tuning& t)
@@ -332,12 +336,30 @@ namespace DovakarnLook
 		g.sharpen[3] = 1;
 	}
 
+	inline void FillFire(GpuLook& g, const Moment& m, const Tuning& t)
+	{
+		if (!m.flames || t.flame <= 0 || m.cameraFar <= m.cameraNear)
+			return;
+		// The sun goes down half way through the sunset, when nothing is left of day. A low one is as orange as a fire: what stands in its light, snow
+		// before all, must not change, so nothing does until it is down. By day it is white, and a fire can be told from it
+		const float sun = Smooth(0, 0.5f, m.sunUp) * Smooth(0.03f, 0.15f, Light(m.sunlight));
+		const float low = 1 - Smooth(0.72f, 0.82f, m.sunlight[1] / std::max(m.sunlight[0], 1e-4f));
+		g.fire[0] = std::min(t.flame, 1.0f) * (1 - sun * low);
+		g.fire[3] = sun;
+		// A town square and the houses round it; the far land at dusk has the sky's colour in front of it
+		const auto depth = [&](float units) { return m.cameraFar / (m.cameraFar - m.cameraNear) * (1 - m.cameraNear / units); };
+		const float from = depth(9000), to = depth(14000);
+		g.fire[1] = from;
+		g.fire[2] = 1 / (to - from);
+	}
+
 	inline GpuLook Fill(const Moment& m, const Tuning& t)
 	{
 		GpuLook g;
 		FillGrade(g, m, t);
 		FillAir(g, m, t);
 		FillSharpen(g, m, t);
+		FillFire(g, m, t);
 		if (m.grade) {
 			g.parts[0] = std::clamp(t.farLeaves, 0.0f, 2.0f);
 			g.parts[1] = std::clamp(t.farSnow, 0.0f, 1.0f);

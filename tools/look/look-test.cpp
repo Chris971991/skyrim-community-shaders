@@ -312,11 +312,14 @@ struct Tone
 			defines.push_back({ "LOOK", nullptr });
 		pixel = Pixel("ISHDR.hlsl", defines, fault);
 	}
+	bool filmic = false;  // the players' game: Azurite Weathers III.ini sets bUseFilmicCurve=1 and fFilmicWhiteScale=10
+	float saturation = 0.8f, brightness = 1.5f;
+	const Texture* depth = nullptr;
 	std::vector<float> Draw(const Texture& scene, const GpuLook& look, const float (&fade)[4]) const
 	{
 		float c[23][4]{}, frame[45][4]{};
 		const float zeros[256][4]{};
-		c[2][1] = 1, c[3][0] = 0.8f, c[3][2] = 1, c[3][3] = 1.5f;
+		c[2][1] = filmic ? 1.04f : 1, c[2][2] = filmic, c[3][0] = saturation, c[3][2] = 1, c[3][3] = brightness;
 		std::memcpy(c[1], fade, 16);
 		for (int row : { 0, 4, 5 })  // wherever this build of the shader keeps its fade: the same in both
 			std::memcpy(c[row == 0 ? 0 : row], fade, 16);
@@ -325,7 +328,7 @@ struct Tone
 			frame[43][i] = frame[44][i] = 1;
 		const auto own = Constants(c, sizeof(c)), b12 = Constants(frame, sizeof(frame)), b13 = Constants(&look, sizeof(look)), none = Constants(zeros, sizeof(zeros));
 		const Texture black = Flat(0), white = Flat(1, 1, 1, 1);
-		return ReadBack(::Draw(pixel.Get(), scene.width, scene.height, { { 0, &black }, { 1, &scene }, { 2, &white } },
+		return ReadBack(::Draw(pixel.Get(), scene.width, scene.height, { { 0, &black }, { 1, &scene }, { 2, &white }, { 17, depth ? depth : &black } },
 			{ { 2, own.Get() }, { 5, none.Get() }, { 6, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } }));
 	}
 };
@@ -383,6 +386,153 @@ static std::string ToneWrong(const Fault& fault = {})
 	for (std::size_t i = 0; i < fa.size(); ++i)
 		if (std::abs(fa[i] - fb[i]) * 255 > 0.02f)
 			return "a fade is not what it was";
+	return "";
+}
+
+/** Fire and what it lights, near and far, at every hour, through the curve the players have. */
+static std::string FireWrong(const std::vector<Case>& cases, const Fault& fault = {}, bool talk = false)
+{
+	struct Row
+	{
+		const char* what;
+		Rgb thing;         // what it reflects, or shines with itself
+		Rgb light;         // 1, 1, 1: its own
+		float most;        // the light goes from nothing to this
+		bool fire, distant, byDay = false;
+	};
+	constexpr Rgb kOwn{ 1, 1, 1 }, kLamp{ 1, 0.56f, 0.15f };
+	const Row rows[]{
+		{ "a white wall by a brazier", { 0.8f, 0.8f, 0.8f }, kLamp, 2.4f, true, false },
+		{ "planks by a brazier", { 0.67f, 0.59f, 0.49f }, kLamp, 2.8f, true, false },
+		{ "grey stone by a brazier", { 0.35f, 0.35f, 0.36f }, kLamp, 3.2f, true, false },
+		{ "a face by a brazier", { 0.75f, 0.55f, 0.45f }, kLamp, 2.4f, true, false },
+		{ "the body of a flame", { 0.72f, 0.45f, 0.18f }, kOwn, 2.6f, true, false },
+		{ "a flame in front of the sky", { 0.72f, 0.45f, 0.18f }, kOwn, 2.6f, true, true },
+		{ "the hot heart of a fire", { 1, 0.66f, 0.3f }, kOwn, 16, false, false },
+		{ "snow by day", { 0.9f, 0.92f, 1 }, { 1, 0.85f, 0.72f }, 2.5f, false, false },
+		{ "snow by night", { 0.9f, 0.92f, 1 }, { 0.17f, 0.2f, 0.31f }, 3, false, false },
+		{ "white cloth", { 0.9f, 0.88f, 0.84f }, kOwn, 3, false, false },
+		{ "a lamp's light nobody made orange", { 0.8f, 0.8f, 0.8f }, { 0.98f, 0.85f, 0.6f }, 3, false, false },
+		{ "grass by day", { 0.55f, 0.6f, 0.3f }, { 1, 0.85f, 0.72f }, 2, false, false },
+		{ "blood", { 0.6f, 0.05f, 0.04f }, kOwn, 4, false, false },
+		{ "a pink flower", { 0.8f, 0.35f, 0.5f }, kOwn, 3, false, false },
+		{ "a blue light", { 0.3f, 0.5f, 1 }, kOwn, 4, false, false },
+		{ "far land at sunset", { 0.76f, 0.38f, 0.32f }, kOwn, 1, false, true },
+		{ "clouds at sunset", { 1, 0.55f, 0.35f }, kOwn, 1.05f, false, true },
+		// 1.6: the noon sun at two thirds, as Land leaves it, and the sky's light with it
+		{ "pale wood in the noon sun", { 0.9f, 0.8f, 0.65f }, { 1, 0.85f, 0.72f }, 1.6f, false, false, true },
+		{ "autumn leaves in the noon sun", { 0.8f, 0.45f, 0.15f }, { 1, 0.85f, 0.72f }, 1.6f, false, false, true },
+		{ "a tanned face in the noon sun", { 0.8f, 0.58f, 0.45f }, { 1, 0.85f, 0.72f }, 1.6f, false, false, true },
+	};
+	constexpr UINT w = 512, count = static_cast<UINT>(std::size(rows));
+	std::vector<Rgb> skies;  // the last rows: what the real weathers have in the sky and in front of far land, every hour of the day
+	for (const auto& [name, m] : cases)
+		for (const Rgb& c : { m.horizon, m.skyLower, m.fog.farColour })
+			skies.push_back(c);
+	const UINT more = static_cast<UINT>((skies.size() + w - 1) / w);
+	std::vector<float> scene, away;
+	for (UINT y = 0; y < count + more; ++y)
+		for (UINT x = 0; x < w; ++x) {
+			Rgb c{};
+			const std::size_t at = std::size_t(y - count) * w + x;
+			for (int i = 0; i < 3; ++i)
+				c[i] = y < count ? rows[y].thing[i] * rows[y].light[i] * rows[y].most * x / (w - 1) : at < skies.size() ? skies[at][i] : 0;
+			scene.insert(scene.end(), { c[0], c[1], c[2], 1 });
+			const float far_ = 353840, near_ = 15, units = 2500 + 6000.0f * x / w;
+			away.push_back(y < count && !rows[y].distant ? far_ / (far_ - near_) * (1 - near_ / units) : y == 15 ? far_ / (far_ - near_) * (1 - near_ / 30000) : 1);
+		}
+	const Texture texture = MakeTexture(w, count + more, DXGI_FORMAT_R32G32B32A32_FLOAT, scene.data(), 16), depth = MakeTexture(w, count + more, DXGI_FORMAT_R32_FLOAT, away.data(), 4);
+	Tone tone(true, false, fault);
+	tone.depth = &depth;
+	const float noFade[4]{};
+
+	// The hours: 1 am; 7 pm, the sun just down; indoors; a sunset with the sun still up; noon
+	Moment night, dusk, indoors, low, noon;
+	night.flames = dusk.flames = indoors.flames = low.flames = noon.flames = true;
+	night.sunlight = { 0.17f, 0.2f, 0.31f }, dusk.sunlight = { 1, 0.51f, 0.21f };
+	low.sunUp = 0.5f, low.sunlight = { 1, 0.68f, 0.46f };
+	noon.sunUp = 1, noon.sunlight = { 1, 0.85f, 0.72f };
+	const auto light = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+	for (const bool filmic : { true, false })
+		for (const auto& [hour, m, saturation, brightness] : { std::tuple{ "at night", &night, 0.74f, 1.0f }, { "at dusk", &dusk, 0.8f, 1.4f }, { "indoors", &indoors, 0.8f, 1.2f }, { "in a low sun", &low, 0.8f, 1.4f }, { "at noon", &noon, 0.8f, 1.4f } }) {
+			tone.filmic = filmic, tone.saturation = saturation, tone.brightness = brightness;
+			Tuning none;
+			none.flame = 0;
+			const auto was = tone.Draw(texture, {}, noFade), off = tone.Draw(texture, Fill(*m, none), noFade), is = tone.Draw(texture, Fill(*m, {}), noFade);
+			for (std::size_t i = 0; i < was.size(); ++i)
+				if (was[i] != off[i])
+					return std::string("off is not off ") + hour;
+			for (UINT y = 0; y < count + more; ++y) {
+				if (y < count && rows[y].byDay && m != &noon && m != &low)
+					continue;
+				const bool fire = y < count && rows[y].fire && m != &low && (m != &noon || !rows[y].distant);
+				const std::string what = std::string(y < count ? rows[y].what : "a real weather's sky") + " " + hour;
+				float palest = 0, reddest = 1, darkest = 1, before = 0, changed = 0;
+				for (UINT x = 0; x < w; ++x) {
+					const float *a = &was[(y * w + x) * 4], *p = &is[(y * w + x) * 4];
+					const float seen = y < count ? rows[y].thing[0] * rows[y].light[0] * rows[y].most * x / (w - 1) : 0;
+					if (!fire || (m == &noon && seen < 1.49f)) {  // by day only what is brighter than anything the sun shines on
+						for (int i = 0; i < 3; ++i)
+							changed = std::max(changed, y == 6 ? 0 : std::abs(a[i] - p[i]) * 255);
+						if (y == 6 && x > w * 0.45f && std::abs(light(a) - light(p)) * 255 > 0.5f)
+							return what + " does not burn white";
+						continue;
+					}
+					if ((y == 5 || m == &noon) && seen < 1.65f)  // before a sky it has to be brighter than one, and goes over from today's white
+						continue;
+					if (x && p[0] < p[-4] - 0.0005f)
+						return what + Text(" gets darker as its light gets brighter, at %.2f", rows[y].most * x / (w - 1));
+					if (p[0] > 1.0001f || p[1] > p[0] || p[2] > p[1] + 1e-4f)
+						return what + Text(" is no colour of fire: %.2f %.2f %.2f", p[0], p[1], p[2]);
+					if (m == &noon || p[0] < 0.4f || (y == 4 && seen > 1.6f))
+						continue;
+					if (p[1] / p[0] < a[1] / a[0] - 0.01f)  // the curve itself reddens what is dim
+						reddest = std::min(reddest, p[1] / p[0]);
+					palest = std::max(palest, p[1] / p[0]), darkest = std::min(darkest, light(p) / light(a)), before = std::max(before, std::min(1.0f, a[1]) / std::min(1.0f, a[0]));
+				}
+				if (changed > 0.02f)
+					return what + Text(" changed by %.1f of 255", changed);
+				if (!fire || m == &noon)
+					continue;
+				if (talk && filmic)
+					std::printf("     %-42s green is %.2f to %.2f of red (without: up to %.2f), at least %.0f%% as bright\n", what.c_str(), reddest, palest, before, darkest * 100);
+				// 0.50 is 1,850 K, 0.66 is 2,700 K on a screen; the fires' own yellow inside is a little paler
+				if (palest > (y >= 4 ? 0.78f : 0.70f))
+					return what + Text(" is still too pale: green %.2f of red", palest);
+				if (reddest < 0.49f)
+					return what + Text(" is red, not orange: green %.2f of red", reddest);
+			}
+		}
+
+	// A game that hands over no depth: the sky stays
+	tone.depth = nullptr, tone.filmic = true, tone.saturation = 0.8f, tone.brightness = 1.4f;
+	const auto was = tone.Draw(texture, {}, noFade), is = tone.Draw(texture, Fill(dusk, {}), noFade);
+	for (std::size_t i = std::size_t(count) * w * 4; i < was.size(); ++i)
+		if (std::abs(was[i] - is[i]) * 255 > 0.02f)
+			return "with no depth a real weather's sky changed";
+
+	// It comes with the dark and goes with the light, never in a step
+	float step = 0, atSeven = 0, atSix = 1;
+	for (int minute = 0; minute < 24 * 60; ++minute) {
+		const auto at = [&](int now) {
+			Moment m = dusk;
+			m.sunUp = HourOf((now % 1440) / 60.0f, 5, 9, 17, 21).day;
+			for (int i = 0; i < 3; ++i)
+				m.sunlight[i] = Mix(dusk.sunlight[i], noon.sunlight[i], m.sunUp);
+			return Fill(m, {}).fire[0];
+		};
+		step = std::max(step, std::abs(at(minute + 1) - at(minute)));
+		if (minute == 19 * 60)
+			atSeven = at(minute);
+		if (minute == 18 * 60)
+			atSix = at(minute);
+	}
+	if (step > 0.08f || atSeven != 1 || atSix > 0.01f)  // (a minute of the game is three seconds)
+		return Text("it does not follow the sun: %.3f a minute, %.2f at 7 pm, %.2f at 6 pm", step, atSeven, atSix);
+	Moment map = night;
+	map.flames = false;
+	if (Fill(map, {}).fire[0] != 0)
+		return "it is on behind a loading screen or on the map";
 	return "";
 }
 
@@ -1044,6 +1194,15 @@ int main(int count, char** words)
 	caught("a hard top", ToneWrong({ "outputColor = Look::Grade(outputColor);", "outputColor = 1.4 * Look::Grade(outputColor);" }));
 	good("night: grass, rock and snow blue and as bright as before; windows, fires, stars and the blue sky as they were", NightWrong());
 	caught("a wall by a fire gone blue", NightWrong({ "dim * (1 - flame) * (1 - blue)", "dim * (1 - blue)" }));
+	good("fire: planks, walls and faces by a brazier are orange when bright, a flame's body too, its heart burns white; snow, cloth, blood, cream light and every weather's sky to the bit as before; nothing in a low sun", FireWrong(real.empty() ? cases : real, {}, true));
+	caught("snow and a cream lamp made deeper too", FireWrong(few, { "smoothstep(0.64, 0.82, green)", "0" }));
+	caught("an evening sky gone orange", FireWrong(few, { "lerp(max(near, burns), near * smoothstep(1.5, 2.2, red), LookFire.w)", "1" }));
+	caught("pale wood orange in the noon sun", FireWrong(few, { "smoothstep(1.5, 2.2, red)", "burns" }));
+	caught("no depth taken for near by", FireWrong(few, { "depth > 0 ? 1", "depth >= 0 ? 1" }));
+	caught("a fire with no white heart", FireWrong(few, { "* (1 - smoothstep(2, 6, red));", ";" }));
+	caught("a face as red as a beetroot", FireWrong(few, { "max(light / red, kEmber)", "light / red" }));
+	caught("red cut off at white", FireWrong(few, { "outputColor = Look::FlameTop(outputColor, flame);", "" }));
+	caught("today's pale planks", FireWrong(few, { "lerp(curved, kept, flame)", "curved" }));
 	good("the sky's dither: as bright as before, one step high", SkyWrong());
 	caught("the pattern ten steps high", SkyWrong({}, 0));
 	caught("a darker sky", SkyWrong({ "noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);", "noiseGrad = 0;" }));

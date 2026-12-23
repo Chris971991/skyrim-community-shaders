@@ -20,6 +20,8 @@
 //   Mist        the mist round far mountains keeps its own light: it had the haze of a level look and went blue
 //   Field       a field of grass is not of one colour and height all over (Shaders/GrassField); FieldKind which way, FieldTall how much of the
 //               height, FieldSpare one more number for a trial
+//   Flame       fire and what it lights stay orange when they are bright; the game's curve made cream and white of them. While the sun is down,
+//               and indoors, all that has a flame's colour within 14,000 units; by day only the fires themselves; nothing while a low sun is orange too
 //   Clouds      our own cloud pictures (textures\dovakarn\sky) lit from where the sun is; any other cloud keeps its own sum
 //
 // It needs its files in Data\Shaders (Features\Look.ini, Look\Look.hlsli, Look\Clouds.hlsli, Look\SharpenCS.hlsl, and ISHDRLook, ISSAOCompositeLook, ISTemporalAALook,
@@ -28,7 +30,7 @@
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
 //   Curve=1 Night=1 Land=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 Grade=0
-//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0
+//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.
@@ -41,7 +43,7 @@ class ConstantBuffer;
 struct Look : Feature
 {
 	// Raise when Look.hlsli or the code that calls it changes: it is in the name of the cached pixel shaders
-	static constexpr int kShaderRevision = 6;
+	static constexpr int kShaderRevision = 7;
 
 	virtual inline std::string GetName() override { return "Look"; }
 	virtual inline std::string GetShortName() override { return "Look"; }
@@ -95,6 +97,10 @@ struct Look : Feature
 	/** @brief The numbers to the shaders; again before the picture is finished, as others use the slots too. */
 	void Bind();
 
+	/** @brief Round the pass that finishes the picture: the numbers, and how far everything is, which tells a lamp's light from an evening sky. */
+	void BeginPicture();
+	void EndPicture();
+
 private:
 	struct Switches
 	{
@@ -108,6 +114,8 @@ private:
 	/** @brief Out of doors where this is meant to be seen: Skyrim, Solstheim and the Forgotten Vale under their own sky. */
 	bool Outside(const RE::Sky* a_sky);
 	void PutBack(RE::Sky* a_sky);
+	/** @brief What fire's colour depends on, for `moment`: indoors and in any world, with no map, load screen or main menu open. */
+	void SeeFlames(const RE::Sky* a_sky);
 	void CompileSharpen();
 
 	struct SharpenNumbers
@@ -125,6 +133,7 @@ private:
 	DovakarnLook::GpuLook now;    // as the sky was last worked out
 	DovakarnLook::GpuLook shown;  // in the buffer
 	std::unique_ptr<ConstantBuffer> buffer;
+	bool pictureHasDepth = false;
 	winrt::com_ptr<ID3D11ComputeShader> sharpen;
 	std::unique_ptr<ConstantBuffer> sharpenNumbers;
 

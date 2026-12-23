@@ -1,7 +1,8 @@
 # Dovakarn: today's picture beside ours, made on this PC with the real shaders (look-picture.cpp), out of a screenshot.
 #   python tools/look/look-picture.py <plan.json> <out folder> [--set Curve=0.8 ...] [--name <word>] [--snow 0|1]
 # The plan says which screenshot, its depth, the Brightness it was taken at, where the camera looks and the weather's own numbers.
-# A screenshot has today's tone and haze baked in; both are undone first. What cannot be undone: light burnt to white (guessed, and
+# A screenshot has today's tone and haze baked in; both are undone first: by default the filmic curve every player has (Azurite Weathers III.ini;
+# weather "filmic": 0 and "white": 1 for the other one, which a game without that file has). What cannot be undone: light burnt to white (guessed, and
 # counted), the bloom, and eight bits a colour.
 import argparse, json, pathlib, subprocess, sys, tempfile
 import numpy as np
@@ -52,10 +53,45 @@ view = distance / np.sqrt(1 + (x * tanX) ** 2 + (y * tanY) ** 2)
 
 luminance = np.array([0.2126, 0.7152, 0.0722])  # Common/Color.hlsli, RGBToLuminance
 weather = plan["weather"]
+night = not 6 <= plan["hour"] < 20
+weather = {"filmic": 1, "white": 1.04, "brightness": 1.0 if night else 1.4, "saturation": 0.74 if night else 0.8, "contrast": 1, **weather}
+if weather["contrast"] != 1:
+    sys.exit("a contrast other than 1 cannot be undone here")
+
+# DisplayMapping::HuePreservingHejlBurgessDawson of Common/DisplayMapping.hlsli without its bloom, and the way back
+XYZ = np.array([[.4124564, .3575761, .1804375], [.2126729, .7151522, .0721750], [.0193339, .1191920, .9503041]])
+LMS = np.array([[.3592, .6976, -.0358], [-.1922, 1.1004, .0755], [.0070, .0749, .8434]]) @ XYZ
+ICT = np.array([[.5, .5, 0], [1.6137, -3.3234, 1.7097], [4.3780, -4.2455, -.1325]])
+PQ_N, PQ_M, C1, C2, C3 = 2610 / 4096 / 4, 2523 / 4096 * 128, 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
+ramp = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+def to_ictcp(c):
+    p = np.maximum(0, c @ LMS.T / 100) ** PQ_N
+    return ((C1 + C2 * p) / (1 + C3 * p)) ** PQ_M @ ICT.T
+def from_ictcp(i):
+    p = np.abs(i @ np.linalg.inv(ICT).T) ** (1 / PQ_M)
+    return np.abs(np.maximum(p - C1, 0) / (C2 - C3 * p)) ** (1 / PQ_N) * 100 @ np.linalg.inv(LMS).T
+def filmic(c):
+    i = to_ictcp(c)
+    c = from_ictcp(i * np.concatenate([np.ones_like(i[..., :1]), np.repeat(ramp(1, .3, i[..., :1]) ** 1.3, 2, -1)], -1))
+    t = np.maximum(0, c - .004)
+    m = to_ictcp(weather["white"] * ((t * 6.2 + .5) * t / (t * (t * 6.2 + 1.7) + .06)) ** 2.2)
+    return from_ictcp(np.concatenate([m[..., :1], m[..., 1:] + (i[..., 1:] * m[..., :1] / np.maximum(1e-3, i[..., :1]) - m[..., 1:]) * .3 * ramp(1, .5, i[..., :1])], -1))
+def undo_filmic(seen):  # by what grey would need, over and over until the colour fits
+    light = np.concatenate([[0], np.geomspace(1e-3, 16, 2000)])
+    grey = np.maximum.accumulate(filmic(np.repeat(light[:, None], 3, 1))[:, 1])
+    back = lambda c: np.interp(c, grey, light)
+    want = back(seen)
+    c = np.maximum(want, 1e-4)
+    for _ in range(40):
+        c = np.clip(c * np.clip((want + 1e-4) / (back(filmic(c)) + 1e-4), 0.5, 2) ** 0.8, 1e-5, 16)
+    return c
+
 c = picture ** plan["gamma"]                                   # ToSRGBColor undone
 c /= weather["brightness"]                                     # the image space
 l = (c @ luminance)[..., None]
 c = np.maximum(0, l + (c - l) / weather["saturation"])
+if weather["filmic"]:
+    c = np.concatenate([undo_filmic(part) for part in np.array_split(c, 16)])
 burnt = (picture.min(2) >= 250 / 255) & ~sky
 scale = 1 / 1.2                                                # the engine's own, on sky and land alike
 f = np.minimum(weather["fogMost"], np.clip((view - weather["fogNear"]) / (weather["fogFar"] - weather["fogNear"]), 0, 1) ** weather["fogPower"])[..., None]
