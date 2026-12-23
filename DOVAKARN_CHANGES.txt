@@ -359,3 +359,16 @@ file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_
   FarShadowFrames (frames for one round over the map, 256).
 - tools/farshade: bake.py makes the maps from generated distant views (.btr and .bto), far.py runs the real shaders on them and draws
   pictures, near.py walks bridges, arches, towns and cliffs for anything wrongly dark.
+
+The reflection picture at a steady pace (2026-12-23, branch dovakarn/reflect-pace on top of dovakarn/farshade). Off until a file says so.
+- Outdoors Skyrim draws two of the six sides of the picture that water reflects in every frame, water in view or not. With
+  [Perf] ReflectionSides=N in CommunityShaders_DovakarnServer.ini (or the player's CommunityShaders_Dovakarn.ini, which wins) it is
+  N sides a second instead, never more than Skyrim's two a frame. 0 (default) is Skyrim's own way. Not served to a player whose launcher
+  has "Faster rendering" off. Both files are read again when they change.
+- After indoors, a loading screen or a teleport all six sides are drawn within three frames; while a menu of Skyrim's asks for six at once
+  it gets six.
+- src/Dovakarn/ReflectionPace.cpp calls the picture's camera in every frame, with no side to draw when none is due. Skyrim's own
+  fCubeMapRefreshRate does not call it, so State::activeReflections stays false and DynamicCubemaps goes over to made-up reflections.
+- ReflectionPlant=1 (test aid) brings that fault back on purpose, for the check that has to see it.
+- No shader is changed. python tools/dovakarn-tests/reflection-pace.py tries the rules (src/Dovakarn/ReflectionPace.h) without the game and
+  plants 12 faults that it has to find.
