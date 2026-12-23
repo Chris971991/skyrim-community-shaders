@@ -19,8 +19,8 @@
 //   Trees=1        ; 0: grass only
 //   KeptShadowsUpTo=0.35 ; the weather's wind up to which the kept far shadow map (DovakarnShadows.h) leaves trees in it; above
 //                  ; it, and with a gust in the air, trees are drawn into it every time. 1 or more: never drawn for the wind
-//   Cloth=1        ; how hard shouts, explosions and dragons push cloaks (src/Dovakarn/ClothWind.h), 0 to 3; 0: not at all. The
-//                  ; weather's wind on cloth is Faster HDT-SMP's own, in its configs.json
+//   Cloth=1        ; how hard the weather's gusts, shouts, explosions and dragons push cloaks (src/Dovakarn/ClothWind.h), 0 to 3; 0:
+//                  ; not at all. Faster HDT-SMP blows an even wind on cloth besides, by its configs.json
 // For tests, in the player's own file only:
 //   Log=1          ; debug: every 600 frames, what it costs the main thread, the wind, the gusts in the air
 //   TestWind=-1    ; debug: this wind (0 to 100) in place of the weather's
@@ -30,17 +30,18 @@
 // Both files are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled grass, lighting and
 // depth shaders, so off is really off.
 
-#include "Dovakarn/WindSources.h"
+#include "Dovakarn/ClothWind.h"
 #include "Feature.h"
 
 #include <mutex>
+#include <span>
 
 class ConstantBuffer;
 
 struct Wind : Feature
 {
 	// Raise when Wind.hlsli or the code that calls it changes: it is in the name of the cached vertex shaders
-	static constexpr int kShaderRevision = 4;
+	static constexpr int kShaderRevision = 5;
 
 	virtual inline std::string GetName() override { return "Wind"; }
 	virtual inline std::string GetShortName() override { return "Wind"; }
@@ -93,6 +94,8 @@ private:
 	void Bind() const;
 	void UpdateDragons(float a_seconds, const RE::NiPoint3& a_camera);
 	void StartTest(int a_test, const RE::NiPoint3& a_camera);
+	/** @brief Who near the camera may wear cloth, the player first; how far each stands in the lee of something is felt for with one ray a frame. */
+	std::span<const DovakarnWind::Wearer> FindWearers(float a_seconds, const RE::NiPoint3& a_camera, const DovakarnWind::GpuWind& a_wind);
 
 	bool available = false;  // its files are installed
 	uint32_t seenRereads = 0;
@@ -124,6 +127,17 @@ private:
 	float testDragon = -1;  // seconds into the pretend flight
 	RE::NiPoint3 testStart, testVelocity;
 
+	struct Shelter
+	{
+		RE::FormID id;
+		float open, towards;  // now, and where it is going
+		uint32_t seen;        // the frame somebody was last here
+		float since;          // seconds since the wind was last felt for at them
+	};
+	std::vector<Shelter> shelters;
+	std::vector<DovakarnWind::Wearer> wearers;
+	uint32_t wearerFrame = 0;
+
 	struct Cost
 	{
 		uint32_t frames = 0;
@@ -132,6 +146,8 @@ private:
 		// what blew: shouts and breaths, explosions, wing beats told by the dragon's animation, those of one hovering
 		// without a word, landings
 		uint32_t cones = 0, blasts = 0, beats = 0, quietBeats = 0, landings = 0;
+		int rayLayer = -1;  // what the player's own ray against the wind last met, -1 nothing, and how far off
+		float rayAway = 0;
 	} cost;
 	float sinceSwitch = -1;  // seconds since Enabled was turned on, until the shaders it dropped are back
 	uint32_t quietFrames = 0;

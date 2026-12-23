@@ -94,7 +94,10 @@ namespace Wind
 		return float2(Ease((now - GustShape.z) * GustShape.w), Ease((before - GustShape.z) * GustShape.w));
 	}
 
-	// A wave: nothing before its front, a fast rise in it, then the grass swings back past upright and settles
+	// A wave: nothing before its front, a fast rise in it that lays the grass down, then it gets up again over about a second, goes a
+	// little past upright and settles (Tail: DovakarnWind::kWaveTail)
+	static const float Tail = 2.5f;
+
 	float2 Wave(Source source, float3 fromOrigin, float age)
 	{
 		float range = source.OriginRange.w;
@@ -109,7 +112,7 @@ namespace Wind
 		float sinceFront = age - away / speed;  // seconds since the front went by, negative before it
 		float rise = halfWidth / speed;
 		float swing = sinceFront < 0 ? Ease(1 + sinceFront / rise) :
-		                               exp(-4.5f * sinceFront) * cos(12.5f * sinceFront) * Ease(3 - 2 * sinceFront);
+		                               exp(-1.6f * sinceFront) * (cos(2.2f * sinceFront) + 0.727f * sin(2.2f * sinceFront)) * Ease(Tail - sinceFront);
 
 		// The cone (a shout), its edge soft; close to the mouth everything is in it
 		float3 outward = reach / max(away, 1e-3f);
@@ -201,6 +204,14 @@ namespace Wind
 			bend.previousLean = Limit((previousWind * Response.x + gusts.zw * Response.y) * give);
 		}
 		return bend;
+	}
+
+	// How much of a tuft's lean a vertex takes, from what its model is painted for the game's own small sway. The tips of the grass
+	// players have are painted 0.2 to 0.5, hardly any 1 (773 shapes, 23/12/2026), and taken as they are a shout that should lay it flat
+	// bent it by a third. What is painted 0, litter and low flowers, stays still
+	float Give(float painted)
+	{
+		return saturate(painted * 2.5f);
 	}
 
 	// A little different for every tuft, so a field does not move as one sheet: 0.75 to 1.25

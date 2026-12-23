@@ -14,11 +14,18 @@
 #include "State.h"
 #include "Utils/Game.h"
 
+#include "RE/B/bhkPickData.h"
+
 namespace
 {
 	constexpr UINT kSlot = 13;
 	constexpr float kDragonReach = 12000;  // units from the camera
 	constexpr std::size_t kMaxDragons = 2;
+
+	constexpr float kClothReach = 3000;  // Faster HDT-SMP moves nobody's cloth further from the camera (its configs.json)
+	constexpr float kFeelEvery = 0.2f;   // seconds between two rays for the wind at the same person
+	constexpr float kNeverFelt = 1000;   // of somebody who only just came
+	constexpr float kClearOfBody = 40;   // units: past the capsule somebody walks in, and what they carry
 
 	DovakarnWind::Vec3 ToVec(const RE::NiPoint3& a) { return { a.x, a.y, a.z }; }
 
@@ -312,6 +319,84 @@ void Wind::UpdateDragons(float a_seconds, const RE::NiPoint3& a_camera)
 	});
 }
 
+std::span<const DovakarnWind::Wearer> Wind::FindWearers(float a_seconds, const RE::NiPoint3& a_camera, const DovakarnWind::GpuWind& a_wind)
+{
+	wearers.clear();
+	++wearerFrame;
+	const bool weather = a_wind.ambient[2] > 1e-3f;
+
+	const auto add = [&](RE::Actor* a_actor) {
+		if (wearers.size() == DovakarnWind::kMostWearers || !a_actor || !a_actor->Is3DLoaded())
+			return;
+		const auto* root = a_actor->Get3D(false);
+		if (!root || root->world.translate.GetSquaredDistance(a_camera) > kClothReach * kClothReach)
+			return;
+		const RE::FormID id = a_actor->GetFormID();
+		auto shelter = std::ranges::find(shelters, id, &Shelter::id);
+		if (shelter == shelters.end())
+			shelter = shelters.insert(shelters.end(), { id, 1, 1, wearerFrame, kNeverFelt });
+		shelter->seen = wearerFrame;
+		shelter->since += a_seconds;
+		shelter->open += (shelter->towards - shelter->open) * (1 - std::exp(-a_seconds / 0.5f));
+		// Column 1 of a root's turn is where the body faces, and not the way the player looks or a head is turned
+		const float x = root->world.rotate.entry[0][1], y = root->world.rotate.entry[1][1], flat = std::hypot(x, y);
+		const auto* state = a_actor->AsActorState();
+		const bool stands = state->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal && state->GetKnockState() == RE::KNOCK_STATE_ENUM::kNormal &&
+		                    !state->IsSwimming() && !a_actor->IsOnMount() && !a_actor->IsDead();
+		wearers.push_back({ ToVec(root->world.translate), flat > 1e-3f ? x / flat : 0, flat > 1e-3f ? y / flat : 1, weather ? shelter->open : 1, stands });
+	};
+
+	add(globals::game::player);
+	if (const auto* lists = RE::ProcessLists::GetSingleton())
+		for (const auto& handle : lists->highActorHandles)
+			add(handle.get().get());
+	std::erase_if(shelters, [&](const Shelter& a_shelter) { return a_shelter.seen != wearerFrame; });
+
+	if (!weather || a_seconds <= 0)
+		return wearers;
+	// One ray a frame at most, and one for each of them a few times a second
+	const auto longest = std::ranges::max_element(shelters, {}, &Shelter::since);
+	if (longest == shelters.end() || longest->since < kFeelEvery)
+		return wearers;
+	const bool first = longest->since >= kNeverFelt;
+	longest->since = 0;
+	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(longest->id);
+	const auto* root = actor ? actor->Get3D(false) : nullptr;
+	auto* tes = RE::TES::GetSingleton();
+	if (!root || !tes)
+		return wearers;
+
+	// A ray against the wind from the chest, a little upwards so that a gentle hill is no wall. It starts clear of the body itself, and
+	// only ground and what stands on it for good keeps the wind off: until 23/12/2026 whatever it met did, and somebody in the open
+	// tundra stood in the lee of something that never was there
+	const float scale = RE::bhkWorld::GetWorldScale();
+	const RE::NiPoint3 against{ -a_wind.ambient[0], -a_wind.ambient[1], 0.2f };
+	const RE::NiPoint3 from = root->world.translate + RE::NiPoint3{ 0, 0, 100 } + against * kClearOfBody;
+	const RE::NiPoint3 to = from + against * (DovakarnWind::kLeeTo - kClearOfBody);
+	RE::bhkPickData pick{};
+	pick.rayInput.from = RE::hkVector4(from.x * scale, from.y * scale, from.z * scale, 0.0f);
+	pick.rayInput.to = RE::hkVector4(to.x * scale, to.y * scale, to.z * scale, 0.0f);
+	pick.rayInput.filterInfo.filter = static_cast<std::uint32_t>(RE::COL_LAYER::kPathPick);
+	tes->Pick(pick);
+	float wall = DovakarnWind::kLeeTo;
+	if (const auto* hit = pick.rayOutput.rootCollidable) {
+		const auto layer = hit->GetCollisionLayer();
+		const bool stops = layer == RE::COL_LAYER::kStatic || layer == RE::COL_LAYER::kAnimStatic || layer == RE::COL_LAYER::kTransparent ||
+		                   layer == RE::COL_LAYER::kTerrain || layer == RE::COL_LAYER::kGround;
+		const float away = kClearOfBody + (wall - kClearOfBody) * std::clamp(pick.rayOutput.hitFraction, 0.0f, 1.0f);
+		if (stops)
+			wall = away;
+		if (actor->IsPlayerRef())
+			cost.rayLayer = std::to_underlying(layer), cost.rayAway = away;
+	} else if (actor->IsPlayerRef()) {
+		cost.rayLayer = -1;
+	}
+	longest->towards = DovakarnWind::OpenTo(wall);
+	if (first)
+		longest->open = longest->towards;
+	return wearers;
+}
+
 // [Wind] TestGust: the same gust every time, for a picture with the switch off and on
 void Wind::StartTest(int a_test, const RE::NiPoint3& a_camera)
 {
@@ -395,7 +480,8 @@ void Wind::Reset()
 	field.Step(seconds);
 	DovakarnWind::GpuWind data;
 	field.Fill(data, ToVec(camera));
-	DovakarnClothWind::Publish(data, switches.cloth, switches.log);  // cloaks, where Faster HDT-SMP moves them
+	const bool cloth = switches.cloth > 0 && !loading;
+	DovakarnClothWind::Publish(data, switches.cloth, cloth ? FindWearers(seconds, camera, data) : std::span<const DovakarnWind::Wearer>{}, switches.log);  // cloaks, where Faster HDT-SMP moves them
 	// The far shadow map may be kept for seconds; not with crowns that swing (two seconds' grace, as every change draws it
 	// again). Up to a wind of 0.35 (a clear day has 0.31) the push is no more than the game's own rustle, 5 or 6 units at
 	// the tips, which that map leaves out for its seconds already
@@ -428,10 +514,11 @@ void Wind::Reset()
 		if (++cost.frames >= 600) {
 			const double micro = 1e6 / static_cast<double>(frequency.QuadPart);
 			logger::info("[Dovakarn wind] main thread {:.1f} microseconds a frame, worst {:.1f}; wind {:.2f} towards {:.0f} degrees (sky {:.2f}, {:.0f}); "
-						 "most gusts at once {}, dragons {}; shouts {}, explosions {}, wing beats {} (and {} of a hover), landings {}",
+						 "most gusts at once {}, dragons {}; shouts {}, explosions {}, wing beats {} (and {} of a hover), landings {}; "
+						 "upwind of the player: layer {} at {:.0f}",
 				static_cast<double>(cost.ticks) * micro / cost.frames, static_cast<double>(cost.worst) * micro, field.Wind(),
 				field.Angle() * 180 / DovakarnWind::kPi, sky ? sky->windSpeed : 0, sky ? sky->windAngle * 180 / DovakarnWind::kPi : 0, cost.gusts,
-				dragons.size(), cost.cones, cost.blasts, cost.beats, cost.quietBeats, cost.landings);
+				dragons.size(), cost.cones, cost.blasts, cost.beats, cost.quietBeats, cost.landings, cost.rayLayer, cost.rayAway);
 			cost = {};
 		}
 	}

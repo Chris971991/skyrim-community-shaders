@@ -2834,7 +2834,10 @@ namespace SIE
 
 	void ShaderCache::ClearShaderMap(RE::BSShader::Type a_type)
 	{
-		std::string_view shaderTypeStr = magic_enum::enum_name(a_type);
+		// Dovakarn: the keys start with the shader file's name, and the grass's is RunGrass. Never found as "Grass", its compiled
+		// shaders stayed in the map, so one asked for a second time (the wind off and on again) was taken as already on its way
+		// and never made: the game drew its own grass from then on, without the wind and without this mod's light
+		std::string_view shaderTypeStr = a_type == RE::BSShader::Type::Grass ? "RunGrass" : magic_enum::enum_name(a_type);
 
 		std::unique_lock lockM{ SIE::ShaderCache::mapMutex };
 		logger::debug("Clearing shaderMap of {}", shaderTypeStr);

@@ -19,7 +19,7 @@ namespace DovakarnWind
 {
 	inline constexpr std::size_t kMaxSources = 8;   // in the shader's buffer
 	inline constexpr std::size_t kMaxWaves = 16;    // kept here; the nearest and strongest go to the shader
-	inline constexpr float kWaveTail = 1.5f;        // seconds grass swings after a front went by (Wind.hlsli, Wave)
+	inline constexpr float kWaveTail = 2.5f;        // seconds grass swings after a front went by (Wind.hlsli, Tail)
 	inline constexpr float kPi = 3.14159265f;
 
 	struct Vec3
@@ -75,7 +75,7 @@ namespace DovakarnWind
 		float strength = 1.75f;         // of a gust, at a weather wind of 1
 		float steady = 0.15f;           // share of it between two gusts
 		float leanPerWind = 0.567f;     // radians
-		float leanPerGust = 0.567f;
+		float leanPerGust = 0.8f;       // a shout lays grass flat, a breeze never does
 		float mostLean = 1.31f;         // 75 degrees
 		float settle = 4;               // seconds the wind takes to follow the weather
 		float leafPush = 1;
@@ -104,7 +104,8 @@ namespace DovakarnWind
 	{
 		const float range = std::clamp(std::isfinite(a_range) ? a_range : 1000.0f, 300.0f, 2800.0f);
 		const float size = std::clamp((range - 1000) / 1800, 0.0f, 1.0f);
-		const float edge = std::clamp((std::isfinite(a_spreadDegrees) ? a_spreadDegrees : 15) * 2, 20.0f, 50.0f) * kPi / 180;
+		// Far wider than what it hits: the air beside a shout is torn along with it
+		const float edge = std::clamp((std::isfinite(a_spreadDegrees) ? a_spreadDegrees : 15) * 2, 36.0f, 55.0f) * kPi / 180;
 		Gust gust;
 		gust.origin = a_origin;
 		gust.direction = Unit(a_direction, { 0, 1, 0 });
@@ -114,7 +115,7 @@ namespace DovakarnWind
 		gust.halfWidth = 180 + 180 * size;
 		gust.edge = std::cos(edge);
 		gust.core = std::cos(edge * 0.5f);
-		gust.coreRadius = 64;
+		gust.coreRadius = 64 + 64 * size;
 		gust.heightScale = 0.4f;
 		return gust;
 	}
@@ -213,7 +214,7 @@ namespace DovakarnWind
 			}
 			const float speed = std::hypot(a_velocity.x, a_velocity.y);
 			it->position = a_position;
-			it->target = std::clamp((speed - 400) / 1400, 0.0f, 1.0f) * 1.2f;
+			it->target = std::clamp((speed - 400) / 1400, 0.0f, 1.0f) * 1.1f;
 			if (speed > 100)
 				it->direction = { a_velocity.x / speed, a_velocity.y / speed, 0 };
 			it->told = true;

@@ -167,10 +167,11 @@ void GetWindDisplacement(VS_INPUT input, float height, out GrassLean lean, out f
 	lean = MakeGrassLean(bend.lean, Wind::Ambient.xy, Wind::Ambient.z, bend.gust.x, bend.nearby);
 	GrassLean previousLean = MakeGrassLean(bend.previousLean, Wind::PreviousAmbient.xy, Wind::PreviousAmbient.z, bend.gust.y, bend.nearby);
 	// CalculateWindDisplacement goes along WindVector.xy, a unit direction: its length is the sway
+	const float give = Wind::Give(input.Color.w);
 	displacement = lean.flutter * dot(CalculateWindDisplacement(input, WindTimer).xy, WindVector.xy) +
-	               GetGrassLeanOffset(lean, height, input.Color.w);
+	               GetGrassLeanOffset(lean, height, give);
 	previousDisplacement = previousLean.flutter * dot(CalculateWindDisplacement(input, PreviousWindTimer).xy, WindVector.xy) +
-	                       GetGrassLeanOffset(previousLean, height, input.Color.w);
+	                       GetGrassLeanOffset(previousLean, height, give);
 }
 #	endif  // WIND
 
@@ -262,7 +263,7 @@ VS_OUTPUT main(VS_INPUT input)
 	// Vertex normal needs to be transformed to world-space for lighting calculations.
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
 #		ifdef WIND
-	vsout.VertexNormal.xyz = LeanGrassNormal(lean, vsout.VertexNormal.xyz, input.Color.w);
+	vsout.VertexNormal.xyz = LeanGrassNormal(lean, vsout.VertexNormal.xyz, Wind::Give(input.Color.w));
 #		endif  // WIND
 	vsout.VertexNormal.w = input.Color.w;
 

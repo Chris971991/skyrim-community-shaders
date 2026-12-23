@@ -7,15 +7,18 @@
 // cloth, and lets it push. ClothWind.h says how hard. Without hdtSMP64, with a version this was not written for, or with the wind
 // off, nothing happens and nothing is said on screen.
 
-#include "WindSources.h"
+#include "ClothWind.h"
+
+#include <span>
 
 namespace DovakarnClothWind
 {
 	/** @brief At kPostLoad, once: asks hdtSMP64 for its interface, which comes a moment later. */
 	void Listen();
 
-	/** @brief Main thread, once a frame: the gusts in the air as the shader gets them. A strength of 0, or none in the air, pushes nothing. */
-	void Publish(const DovakarnWind::GpuWind& a_wind, float a_strength, bool a_log);
+	/** @brief Main thread, once a frame: the gusts in the air as the shader gets them, and the people near the camera whose cloth they
+	 *  push and keep off their legs (the first kMostWearers). A strength of 0 does neither. */
+	void Publish(const DovakarnWind::GpuWind& a_wind, float a_strength, std::span<const DovakarnWind::Wearer> a_wearers, bool a_log);
 
 	/** @brief The wind was turned off. */
 	void Clear();

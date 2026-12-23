@@ -2,6 +2,7 @@
 // grass vertex shader (package/Shaders/RunGrass.hlsl with WIND), drawn by Windows' software renderer, and the numbers
 // that come out are checked. Built and started by tools/wind/wind-test.py.
 //   wind-test.exe <Shaders folder> <folder for the pictures>
+#include "../../src/Dovakarn/ClothWind.h"
 #include "../../src/Dovakarn/WindSources.h"
 
 #include <d3d11.h>
@@ -202,11 +203,12 @@ static ComPtr<ID3D11Buffer> Buffer(const void* data, std::size_t bytes, UINT bin
 static constexpr float kHeight = 50;
 
 // Three vertices up a stem for every place: root, middle, tip
-static std::vector<Out> Run(const Grass& grass, const Scene& scene, const std::vector<Vec3>& roots)
+// painted: how much of the sway the model gives its tip (its vertex colour's alpha)
+static std::vector<Out> Run(const Grass& grass, const Scene& scene, const std::vector<Vec3>& roots, float painted = 1)
 {
 	std::vector<Vertex> vertices;
 	for (const float w : { 0.0f, 0.5f, 1.0f })
-		vertices.push_back({ { 0, 0, kHeight * w, 1 }, { 0, 0 }, { 0.5f, 0.5f, 1, 0 }, { 1, 1, 1, w } });
+		vertices.push_back({ { 0, 0, kHeight * w, 1 }, { 0, 0 }, { 0.5f, 0.5f, 1, 0 }, { 1, 1, 1, w * painted } });
 	std::vector<Instance> instances;
 	for (const auto& r : roots)
 		instances.push_back({ { r.x, r.y, r.z, 1 }, { 1, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 0, 0, 0 } });
@@ -325,6 +327,29 @@ static void Tests()
 		Check(covered / samples > 0.3 && covered / samples < 0.95, "storm: gusts and gaps between them (share leaning over 29 degrees)", covered / samples, 0.95);
 		Check(normal < 1e-3, "storm: normals keep their length", normal, 1e-3);
 	}
+	{  // The gust over somebody's cloak (ClothWind.h, on the processor) is the one over the grass at their feet (the shader)
+		Field field;
+		field.SetWeather(0.55f, 0.7f);
+		Scene scene;
+		scene.vanilla = 0;
+		scene.camera = scene.previousCamera = { 20900, -46800, -3400 };
+		const auto ground = Square(41, 60, { 21000, -47000, -3500 });
+		double x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+		int samples = 0;
+		Play(field, scene, ground, 120, [&](int i, const std::vector<Out>& out) {
+			if (i % 20)
+				return;
+			for (std::size_t j = 0; j < ground.size(); ++j) {
+				const auto &r = out[j * 3], &tip = out[j * 3 + 2];
+				const double lean = std::atan2(std::hypot(tip.world[0] - r.world[0], tip.world[1] - r.world[1]), tip.world[2] - r.world[2]);
+				const double gust = ClothGust(scene.wind, ground[j].x - scene.wind.windOrigin[0], ground[j].y - scene.wind.windOrigin[1]);
+				x += gust, y += lean, xx += gust * gust, yy += lean * lean, xy += gust * lean;
+				++samples;
+			}
+		});
+		const double together = (samples * xy - x * y) / std::sqrt((samples * xx - x * x) * (samples * yy - y * y));
+		Check(together > 0.9, "storm: a cloak is in the very gust that leans the grass beside it (1: always)", together, 0.9);
+	}
 	// Motion: what the shader calls last frame is what it drew last frame, and nothing jumps. One case with a flying
 	// camera, far from the world's middle; one with a wind that turns round; one with every kind of gust.
 	const auto steady = [&](const char* name, Field& field, Scene& scene, const std::vector<Vec3>& places, int frames, double previousLimit, double jumpLimit,
@@ -384,6 +409,37 @@ static void Tests()
 		for (int i = 0; i < 40000; ++i)  // long enough for every offset to pass its seam
 			field.Step(1 / 60.0f);
 		steady("after eleven minutes", field, scene, roots, 60, 0.35, 6, {});
+	}
+	{  // Chris, 23/12/2026: "not moving the grass as drastically as the promo video showed". Players' grass is painted 0.2 to 0.5 at its tips
+		Field field;
+		field.SetWeather(0, 0);
+		Scene scene;
+		scene.vanilla = 0;
+		field.Add(ConeGust({ 0, 0, 100 }, { 0, 1, 0 }, 10000, 1500, 15));  // the third word as its record has it
+		const std::vector<Vec3> places{ { 0, 150, 0 }, { 0, 800, 0 }, { 340, 730, 0 }, { -340, 730, 0 }, { 0, -400, 0 } };
+		const auto tilt = [&](const std::vector<Out>& out, std::size_t i) -> double {
+			const auto &r = out[i * 3], &tip = out[i * 3 + 2];
+			return std::atan2(std::hypot(tip.world[0] - r.world[0], tip.world[1] - r.world[1]), tip.world[2] - r.world[2]) * 180 / kPi;
+		};
+		double flat[5]{}, litter = 0, down = 0, later = 0;
+		for (int i = 0; i < 260; ++i) {
+			field.Step(1 / 60.0f);
+			field.Fill(scene.wind, scene.camera);
+			const auto grass = Run(on, scene, places, 0.35f), low = Run(on, scene, places, 0);
+			for (std::size_t p = 0; p < places.size(); ++p) {
+				flat[p] = std::max(flat[p], tilt(grass, p));
+				litter = std::max(litter, tilt(low, p));
+			}
+			down += tilt(grass, 1) > 30 ? 1 / 60.0 : 0;
+			if (i > 230)
+				later = std::max(later, tilt(grass, 1));
+		}
+		Check(flat[0] > 40 && flat[1] > 55, "a full shout lays the players' own grass down (degrees, 800 units ahead)", flat[1], 55);
+		Check(flat[2] > 35 && flat[3] > 35, "...in a wide swathe, not a line (25 degrees to a side)", std::min(flat[2], flat[3]), 35);
+		Check(down > 0.45 && down < 1.2, "...long enough to be seen (seconds over 30 degrees)", down, 0.45);
+		Check(later < 2, "...and it stands again within four seconds", later, 2);
+		Check(flat[4] < 1, "...none of it behind the shouter", flat[4], 1);
+		Check(litter < 0.01, "what its model holds still, litter and low flowers, stays still", litter);
 	}
 	const struct
 	{

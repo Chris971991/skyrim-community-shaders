@@ -1,7 +1,5 @@
 #include "ClothWindFsmp.h"
 
-#include "ClothWind.h"
-
 // As hdtSMP64 is built (its CMakeLists.txt and its Bullet port): the bodies it hands over are laid out by these headers
 #ifndef BT_USE_SSE_IN_API
 #	define BT_USE_SSE_IN_API
@@ -10,6 +8,7 @@
 #include <BulletDynamics/Dynamics/btRigidBody.h>  // extern/bullet3-headers
 #pragma warning(pop)
 
+#include <array>
 #include <atomic>
 #include <mutex>
 
@@ -57,10 +56,12 @@ namespace
 {
 	std::mutex lock;  // the main thread writes, hdtSMP64's worker reads: both only copy
 	DovakarnWind::GpuWind shared;
+	std::array<DovakarnWind::Wearer, DovakarnWind::kMostWearers> people;
+	std::size_t peopleCount = 0;
 	float strength = 0;
 	std::atomic<bool> blowing = false;
 
-	std::atomic<std::uint32_t> steps = 0, pushed = 0, strongest = 0;  // for the log: steps with a gust in them, bodies pushed, most force
+	std::atomic<std::uint32_t> steps = 0, pushed = 0, strongest = 0;  // for the log: steps with wind in them, bodies pushed, most force
 	std::uint32_t frames = 0;
 
 	// Called on hdtSMP64's worker while it holds its own lock, just before a step. Forces are all it may change, and nothing may throw.
@@ -71,11 +72,15 @@ namespace
 			if (!a_event || !blowing.load(std::memory_order_acquire))
 				return RE::BSEventNotifyControl::kContinue;
 			DovakarnWind::GpuWind wind;
+			std::array<DovakarnWind::Wearer, DovakarnWind::kMostWearers> wearers;
+			std::size_t wearerCount;
 			float share;
 			{
 				std::lock_guard guard(lock);
 				wind = shared;
 				share = strength;
+				wearerCount = peopleCount;
+				std::copy_n(people.begin(), wearerCount, wearers.begin());
 			}
 			std::uint32_t count = 0;
 			float most = 0;
@@ -85,8 +90,9 @@ namespace
 				if (!body || body->isStaticOrKinematicObject() || !(body->getInvMass() > 0))
 					continue;
 				const btVector3& at = body->getWorldTransform().getOrigin();
-				const auto force = DovakarnWind::ClothForce(wind, { at.x(), at.y(), at.z() }, 1 / body->getInvMass(), share);
-				if (force.x == 0 && force.y == 0)
+				const DovakarnWind::Vec3 place{ at.x(), at.y(), at.z() };
+				const auto force = DovakarnWind::ClothForce(wind, place, 1 / body->getInvMass(), share, DovakarnWind::WhoWears(wearers.data(), wearerCount, place));
+				if (force.x == 0 && force.y == 0 && force.z == 0)
 					continue;
 				body->applyCentralForce(btVector3(force.x, force.y, force.z));
 				++count;
@@ -124,20 +130,23 @@ void DovakarnClothWind::Listen()
 		logger::info("[Dovakarn wind] gusts leave cloth alone: hdtSMP64 is not there");
 }
 
-void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_strength, bool a_log)
+void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_strength, std::span<const DovakarnWind::Wearer> a_wearers, bool a_log)
 {
-	const bool any = a_strength > 0 && a_wind.windOrigin[3] >= 1;
+	const bool any = a_strength > 0 && (DovakarnWind::ClothBlows(a_wind) || !a_wearers.empty());  // in still air cloth is held off the legs all the same
 	if (any) {
 		std::lock_guard guard(lock);
 		shared = a_wind;
 		strength = a_strength;
+		peopleCount = std::min(a_wearers.size(), people.size());
+		std::copy_n(a_wearers.begin(), peopleCount, people.begin());
 	}
 	blowing.store(any, std::memory_order_release);
 
 	if (a_log && ++frames >= 600) {
 		frames = 0;
 		if (const auto count = steps.exchange(0))
-			logger::info("[Dovakarn wind] cloth: gusts pushed {} bodies in {} steps, at most with {}", pushed.exchange(0), count, strongest.exchange(0));
+			logger::info("[Dovakarn wind] cloth: gusts pushed {} bodies in {} steps, at most with {}; {} people near, the first of them open to {:.2f} of the weather",
+				pushed.exchange(0), count, strongest.exchange(0), a_wearers.size(), a_wearers.empty() ? 1.0f : a_wearers.front().open);
 	}
 }
 
