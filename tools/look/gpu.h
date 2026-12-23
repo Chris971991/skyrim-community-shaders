@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <string>
@@ -185,7 +186,8 @@ inline std::vector<float> ReadBack(const Texture& t)
 }
 
 /** @brief One full-screen pass of a pixel shader, as the game draws its image space effects. */
-inline Texture Draw(ID3D11PixelShader* pixel, UINT width, UINT height, const std::map<UINT, const Texture*>& textures, const std::map<UINT, ID3D11Buffer*>& buffers, ID3D11VertexShader* before = nullptr)
+inline Texture Draw(ID3D11PixelShader* pixel, UINT width, UINT height, const std::map<UINT, const Texture*>& textures, const std::map<UINT, ID3D11Buffer*>& buffers, ID3D11VertexShader* before = nullptr,
+	const std::function<void()>& more = {})
 {
 	static ComPtr<ID3D11VertexShader> vertex;
 	static ComPtr<ID3D11SamplerState> sampler;
@@ -217,6 +219,8 @@ inline Texture Draw(ID3D11PixelShader* pixel, UINT width, UINT height, const std
 		context->PSSetShaderResources(slot, 1, texture->view.GetAddressOf());
 	for (const auto& [slot, buffer] : buffers)
 		context->PSSetConstantBuffers(slot, 1, &buffer);
+	if (more)
+		more();
 	context->OMSetRenderTargets(1, out.target.GetAddressOf(), nullptr);
 	context->Draw(3, 0);
 	return out;
