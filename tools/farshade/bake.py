@@ -4,7 +4,7 @@
 # Without --world: every world that has distant objects. Writes <Data>\textures\dovakarn\farshade\<world>.<fine>.far (format: src/Dovakarn/FarShadeMap.h).
 # fine: units between two points, 64 or 128. A world of more than WIDE points a side at 64 units (Solstheim, with Vvardenfell behind it)
 # gets points twice as far apart under the same names; the file says what it holds.
-import argparse, pathlib, struct, subprocess, sys, tempfile, time
+import argparse, json, pathlib, struct, subprocess, sys, tempfile, time
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -188,6 +188,8 @@ def main():
     ap.add_argument('--objects', required=True); ap.add_argument('--land', required=True); ap.add_argument('--out', required=True, help='a Data folder')
     ap.add_argument('--world', action='append'); ap.add_argument('--fine', default='128,64')
     ap.add_argument('--drawn', help='a .npz of columns.py instead of drawing again (one world)')
+    ap.add_argument('--trees', help='take the trees from this other set of objects (one whose second ring has pictures of trees)')
+    ap.add_argument('--plants', help='a json with more trees, {"trees": [[x, y, z, ...]]}: Tamriel only'); ap.add_argument('--keep', help='write what was drawn to this .npz')
     a = ap.parse_args()
     worlds = a.world or sorted(p.name for p in pathlib.Path(a.objects).iterdir() if (p / 'Objects').is_dir())
     for world in worlds:
@@ -197,7 +199,11 @@ def main():
         else:
             if not columns.world_files(world, a.objects, a.land)[1]:
                 print(f'{world}: no land in the distant views, left out'); continue
-            solid, _, x0, y0, trees = columns.draw(world, a.objects, a.land)
+            solid, bare, x0, y0, trees = columns.draw(world, a.objects, a.land, trees_from=a.trees)
+            if a.plants and world == 'Tamriel':
+                trees = columns.planted(trees, json.loads(pathlib.Path(a.plants).read_text())['trees'])
+            if a.keep:
+                np.savez(a.keep, solid=solid, land=bare, x0=x0, y0=y0, trees=trees)
         sky = sky_of(fill(solid)); wide = max(solid.shape) > WIDE
         if wide:
             sky = halve(sky)

@@ -15,6 +15,7 @@
 //   FarShadow=0       ; 0 to 1, how dark. 0 or missing: off, as Community Shaders has it, to the bit
 //   FarSky=0          ; 0 to 3, 1 = as Skylighting near the player, more = darker folds. 0 or missing: off
 //   FarWoods=1        ; 0 to 3, how much of both the trees take away
+//   FarOpen=0.7       ; 0 to 1, how much of the half that Skylighting takes from upright walls is given back with distance (6,000 to 22,000 units)
 //   FarSoft=1         ; degrees, half the width of the sun as shadow edges see it (0.2 to 4)
 //   FarMap=128        ; units a point of the map: 128 or 64 (<world>.64.far, else the other one)
 //   FarShadowFrames=256 ; frames for one round over the whole map

@@ -2,11 +2,11 @@
 //   far-gpu <Shaders> shadow <map.far> <numbers.f32> <shade.rg16> [times | land.rg16]   FarShadowCS over the whole map, as FarShade.cpp
 //      fills it; land.rg16: what Terrain Shadows' own texture says there, same points and same range as the shade
 //   far-gpu <Shaders> light <map.far> <numbers.f32> <shade.rg16> <points.f32> <out.f32>
-//      points: x y z 0  nx ny nz 0 for each place; out: Terrain Shadows' own lookup on that shade, FarShade::Visibility
+//      points: x y z, units from the camera, nx ny nz 0 for each place; out: Terrain Shadows' own lookup on that shade, FarShade::Visibility
 //   far-gpu <Shaders> composite <map.far> <numbers.f32> <width> <height> <reach> <defines,...>
 //      the official composite and ours on the same made-up targets, every dot within 1.7 x reach units of the camera: the time of
 //      both, and how many dots differ
-// numbers.f32: sun x y z, camera x y, end of real shadows, softness, strength, woods, sky strength
+// numbers.f32: sun x y z, camera x y, end of real shadows, softness, strength, woods, sky strength, open lift
 #include "../../src/Dovakarn/FarShadeMap.h"
 
 #include <d3d11.h>
@@ -275,7 +275,7 @@ int main(int argc, char** argv)
 	const Map map(argv[3]);
 	const auto& h = map.head;
 	const auto n = Bytes<float>(argv[4]);
-	if (n.size() != 10)
+	if (n.size() != 11)
 		return 2;
 	D3D11_SAMPLER_DESC sd{ D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, D3D11_FLOAT32_MAX };
 	ComPtr<ID3D11SamplerState> linear;
@@ -349,7 +349,7 @@ SamplerState Lin : register(s0);
 	uint i = id.x + id.y * 65536;
 	uint n, s; Points.GetDimensions(n, s);
 	if (i * 2 >= n) return;
-	Out[i] = float2(TerrainShadows::GetTerrainShadow(Points[i * 2].xyz, Lin), FarShade::Visibility(Points[i * 2].xyz, Points[i * 2 + 1].xyz));
+	Out[i] = float2(TerrainShadows::GetTerrainShadow(Points[i * 2].xyz, Lin), FarShade::Visibility(Points[i * 2].xyz, Points[i * 2 + 1].xyz, Points[i * 2].w));
 })";
 		ComPtr<ID3DBlob> code;
 		const auto cs = Compile(source, "light", {}, &code);
@@ -379,7 +379,7 @@ SamplerState Lin : register(s0);
 			{ -h.originX / (h.width * h.unitsPerPoint), -h.originY / (h.height * h.unitsPerPoint) } };
 		std::memcpy(feature.data() + vd.StartOffset, &terrain, sizeof(terrain));
 		SkyCB sky{};
-		SetSky(sky, h, n[9], n[8]);
+		SetSky(sky, h, n[9], n[8], n[10]);
 		const auto fb = Constants(feature.data(), static_cast<UINT>(feature.size())), sb = Constants(&sky, sizeof(sky));
 		context->CSSetConstantBuffers(6, 1, fb.GetAddressOf());
 		context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
@@ -459,7 +459,7 @@ SamplerState Lin : register(s0);
 			filled.Set("AmbientSHB", blue);
 			filled.Bind();
 			SkyCB sky{};
-			SetSky(sky, h, n[9], n[8]);
+			SetSky(sky, h, n[9], n[8], n[10]);
 			const auto sb = Constants(&sky, sizeof(sky));
 			context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
 			std::vector<ID3D11ShaderResourceView*> views;

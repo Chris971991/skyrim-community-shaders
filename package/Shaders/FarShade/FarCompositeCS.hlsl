@@ -138,8 +138,9 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 #endif
 		if (farAway > 0.0) {
 			float3 positionWorld = positionWS.xyz + FrameBuffer::CameraPosAdjust.xyz;
-			farSky = lerp(1.0, lerp(darkest, 1.0, FarShade::Visibility(positionWorld, normalWS)), farAway);
-			farSkyUp = lerp(1.0, FarShade::Visibility(positionWorld, float3(0, 0, 1)), farAway);
+			float away = length(positionWS.xyz);
+			farSky = lerp(1.0, lerp(darkest, 1.0, FarShade::Visibility(positionWorld, normalWS, away)), farAway);
+			farSkyUp = lerp(1.0, FarShade::Visibility(positionWorld, float3(0, 0, 1), away), farAway);
 		}
 	}
 

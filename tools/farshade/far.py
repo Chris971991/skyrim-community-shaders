@@ -42,8 +42,8 @@ class Gpu:
             raise RuntimeError(r.stdout + r.stderr)
         self.head = struct.unpack('<8s6f3I1I2I2I', open(map_path, 'rb').read(64))
 
-    def numbers(self, sun, camera=(0, 0), end=8000.0, soft=1.0, shadow=1.0, woods=1.0, sky=1.0):
-        np.array([*sun, camera[0], camera[1], end, soft, shadow, woods, sky], '<f4').tofile(self.dir / 'n.f32')
+    def numbers(self, sun, camera=(0, 0), end=8000.0, soft=1.0, shadow=1.0, woods=1.0, sky=1.0, lift=0.7):
+        np.array([*sun, camera[0], camera[1], end, soft, shadow, woods, sky, lift], '<f4').tofile(self.dir / 'n.f32')
 
     def run(self, *a):
         r = subprocess.run([str(self.dir / 'far-gpu.exe'), str(self.shaders), a[0], self.map, str(self.dir / 'n.f32'), *map(str, a[1:])], capture_output=True, text=True)
@@ -61,9 +61,9 @@ class Gpu:
         a = np.fromfile(self.dir / 's.rg16', '<u2').reshape(h, w, 2) / 65535 * (high - low) + low - 256
         return a[..., 0], a[..., 1]
 
-    def light(self, points, normals):
+    def light(self, points, normals, away=0):
         """(sun 0..1, sky 0..1) at places of the world, by the shaders players run."""
-        p = np.zeros((len(points), 8), '<f4'); p[:, :3] = points; p[:, 4:7] = normals; p.tofile(self.dir / 'p.f32')
+        p = np.zeros((len(points), 8), '<f4'); p[:, :3] = points; p[:, 4:7] = normals; p[:, 3] = away; p.tofile(self.dir / 'p.f32')
         self.run('light', self.dir / 's.rg16', self.dir / 'p.f32', self.dir / 'o.f32')
         o = np.fromfile(self.dir / 'o.f32', '<f4').reshape(-1, 2); return o[:, 0], o[:, 1]
 
@@ -93,7 +93,7 @@ def relight(r, gpu, camera, sky=1.0, near=(3000.0, 5000.0), floor=0.1, **k):
     """The render with the far shade in it, as Lighting.hlsl and FarCompositeCS.hlsl put it together. Changes r['raw']."""
     hit = r['aux'][..., 3] > 0
     gpu.shadow(camera=camera, sky=max(sky, 1e-3), **k)
-    sun, seen = gpu.light(r['where'][hit][:, :3], r['face'][hit][:, :3])
+    sun, seen = gpu.light(r['where'][hit][:, :3], r['face'][hit][:, :3], r['aux'][..., 0][hit])
     away = np.clip((r['aux'][..., 0][hit] - near[0]) / (near[1] - near[0]), 0, 1)
     seen = 1 + (floor + (1 - floor) * seen - 1) * away      # floor: Skylighting's MinDiffuseVisibility
     skin = np.clip(r['skin'][hit][:, :3], 0, 1) ** 1.6
@@ -114,7 +114,7 @@ def main():
         q.add_argument('--map', required=True)
     p.add_argument('--spot', default='ref'); p.add_argument('--eye'); p.add_argument('--heading', type=float); p.add_argument('--pitch', type=float); p.add_argument('--wide', type=float)
     p.add_argument('--hour', type=float, default=12); p.add_argument('--sun', default='engine'); p.add_argument('--set', default='today'); p.add_argument('--preset', default='ultra')
-    for k, d in (('shadow', 1.0), ('sky', 1.0), ('woods', 1.0), ('soft', 1.0), ('end', 8000.0), ('floor', 0.1)):
+    for k, d in (('shadow', 1.0), ('sky', 1.0), ('woods', 1.0), ('soft', 1.0), ('end', 8000.0), ('floor', 0.1), ('lift', 0.7)):
         p.add_argument('--' + k, type=float, default=d)
     p.add_argument('--size'); p.add_argument('--weather'); p.add_argument('--parts', action='store_true', help='also the light alone'); p.add_argument('--against'); p.add_argument('--out', required=True)
     a = ap.parse_args()
@@ -134,7 +134,7 @@ def main():
     scene = fv.Scene(a.set); eye = list(s['eye']); eye += [scene.ground(*eye) + s.get('up', 120)] if len(eye) == 2 else []
     sun = sun_at(a.hour, a.sun); weather = dict(json.loads(pathlib.Path(a.weather).read_text()) if a.weather else {}, sunDir=tuple(sun))
     r = scene.render(eye, s['heading'], s.get('pitch', 0), s.get('wide', 90), size, a.preset, weather, 2, cut=s.get('cut'))
-    after = relight(r, gpu, eye[:2], sky=a.sky, sun=sun, end=a.end, soft=a.soft, shadow=a.shadow, woods=a.woods, floor=a.floor)
+    after = relight(r, gpu, eye[:2], sky=a.sky, sun=sun, end=a.end, soft=a.soft, shadow=a.shadow, woods=a.woods, floor=a.floor, lift=a.lift)
     rows = [(f'today, {a.hour:g}:00, sun {math.degrees(math.asin(sun[2])):.0f} degrees up', fv.picture(plain(r))), ('with the far shade', fv.picture(after))]
     if a.parts:
         hit = r['aux'][..., 3] > 0

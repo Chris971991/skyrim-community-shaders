@@ -24,13 +24,13 @@ def squares(solid, land, n, seed=7):
     return out
 
 
-def seen(solid, i, j, z, way, high, soft, start, step=64):
+def seen(solid, i, j, z, way, high, soft, start, step=64, lower=100):
     """How much of the sun (0..1) is seen from heights z over the points, past all that stands further off than start: worked out plainly
-    in the heights, step by step. high: the sun's height in radians, soft: half its width. Things count 100 units lower than drawn."""
+    in the heights, step by step. high: the sun's height in radians, soft: half its width. lower: so much lower than drawn things count."""
     horizon = np.full(len(i), -1e9, np.float32); top = solid.max(); lowest = np.tan(max(high - soft, 0.03))
     for r in np.arange(start, min((top - z.min()) / lowest, 200000), step):
         a, b = (i + way[0] * r / 64).astype(int), (j + way[1] * r / 64).astype(int); ok = (a >= 0) & (b >= 0) & (a < solid.shape[1]) & (b < solid.shape[0])
-        horizon[ok] = np.maximum(horizon[ok], (solid[b[ok], a[ok]] - 100 - z[ok]) / r)
+        horizon[ok] = np.maximum(horizon[ok], (solid[b[ok], a[ok]] - lower - z[ok]) / r)
     return 1 - np.clip((np.arctan(horizon) - (high - soft)) / (2 * soft), 0, 1)
 
 

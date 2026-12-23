@@ -25,6 +25,7 @@ namespace DovakarnFarShade
 			float sky = 0;
 			float woods = 1;
 			float soft = 1;
+			float open = 0.7f;
 			int map = 128;
 			int frames = 256;
 			bool operator==(const Switches&) const = default;
@@ -84,6 +85,7 @@ namespace DovakarnFarShade
 			s.sky = number("FarSky", 0, 0, 3);
 			s.woods = number("FarWoods", 1, 0, 3);
 			s.soft = number("FarSoft", 1, 0.2f, 4);
+			s.open = number("FarOpen", 0.7f, 0, 1);
 			s.map = number("FarMap", 128, 64, 128) < 100 ? 64 : 128;
 			s.frames = static_cast<int>(number("FarShadowFrames", 256, 16, 4096));
 			return s;
@@ -264,8 +266,8 @@ namespace DovakarnFarShade
 				switches = read;
 				hurry = 64;
 				none.clear();
-				logger::info("[Dovakarn far shade] FarShadow={} FarSky={} FarWoods={} FarSoft={} FarMap={} FarShadowFrames={}", switches.shadow, switches.sky, switches.woods,
-					switches.soft, switches.map, switches.frames);
+				logger::info("[Dovakarn far shade] FarShadow={} FarSky={} FarWoods={} FarOpen={} FarSoft={} FarMap={} FarShadowFrames={}", switches.shadow, switches.sky, switches.woods,
+					switches.open, switches.soft, switches.map, switches.frames);
 			}
 		}
 
@@ -451,7 +453,7 @@ namespace DovakarnFarShade
 			skyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SkyCB>(), "DovakarnFarShade::SkyCB");
 		const auto& h = world->head;
 		SkyCB data{};
-		SetSky(data, h, switches.sky, switches.woods);
+		SetSky(data, h, switches.sky, switches.woods, switches.open);
 		skyCB->Update(data);
 
 		ID3D11ShaderResourceView* srvs[3]{ world->heightsSRV.get(), world->treesSRV.get(), world->skySRV.get() };

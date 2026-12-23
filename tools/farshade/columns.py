@@ -76,6 +76,12 @@ def _fullness(sums, uv):
     return (sums[y1, x1] - sums[y0, x1] - sums[y1, x0] + sums[y0, x0]) / ((x1 - x0) * (y1 - y0))
 
 
+def _once(s):
+    """The triangles of a shape, those drawn from both sides (the same three corners the other way round) only once, in their order."""
+    corner = s.pos.round().astype(np.int64) @ np.array([1, 1 << 21, 1 << 42])
+    _, first = np.unique(np.sort(corner[s.tri], 1), axis=0, return_index=True); return s.tri[np.sort(first)]
+
+
 def _trees(path):
     data = path.parents[4]   # <Data>\\meshes\\terrain\\<world>\\Objects\\file
     rows = []
@@ -83,7 +89,7 @@ def _trees(path):
         if 'treepassthru' not in s.name.lower() or not len(s.tri):
             continue
         # A picture is two triangles over four corners; a tree is two pictures (or more) through one middle
-        at, tri = 0, s.tri
+        at, tri = 0, _once(s)
         pair = []
         while at + 1 < len(tri):
             if len(set(tri[at]) & set(tri[at + 1])) == 2:
@@ -102,7 +108,19 @@ def _trees(path):
         rows.append(np.column_stack([mid[:, 0], mid[:, 1], lo[:, 2], hi[:, 2], width / 2, full]))
     if not rows:
         return np.zeros((0, 6), np.float32)
-    return merge_trees(np.concatenate(rows).astype(np.float32))
+    got = merge_trees(np.concatenate(rows).astype(np.float32)); many = sum(len(_once(s)) for s in lodmesh.read(path.read_bytes()) if 'treepassthru' in s.name.lower())
+    if many > 24 * len(got):
+        raise RuntimeError(f'{path.name}: {many} triangles for {len(got)} trees: this ring holds whole trees, not pictures of them. Take the trees from a set whose second ring has pictures (--trees).')
+    return got
+
+
+def planted(trees, rows, small=250.0):
+    """Trees with those of a list [x, y, z, ...] added, each as tall, wide and full as the nearest conifer there is."""
+    model = trees[(trees[:, 5] > 0.3) & (trees[:, 3] - trees[:, 2] > small)]; at = np.asarray([r[:3] for r in rows], np.float32); out = np.zeros((len(at), 6), np.float32)
+    for k in range(0, len(at), 256):
+        near = model[np.argmin((at[k:k + 256, None, 0] - model[None, :, 0]) ** 2 + (at[k:k + 256, None, 1] - model[None, :, 1]) ** 2, 1)]
+        out[k:k + 256] = np.column_stack([at[k:k + 256], at[k:k + 256, 2] + near[:, 3] - near[:, 2], near[:, 4], near[:, 5]])
+    return np.concatenate([trees, out])
 
 
 def merge_trees(rows):
@@ -127,10 +145,12 @@ def world_files(world, objects, land):
     return o, l, t
 
 
-def draw(world, objects, land, workers=12, log=print):
+def draw(world, objects, land, workers=12, log=print, trees_from=None):
     """(heights at SAMPLE*4 = 64 units a point as [y][x] from the south west, land alone, first cell x, first cell y, trees)"""
     import moderngl
     of, lf, tf = world_files(world, objects, land)
+    if trees_from:
+        tf = world_files(world, trees_from, land)[2]
     with cf.ProcessPoolExecutor(workers) as ex:
         got = {lodmesh.place(pathlib.Path(n))[2:]: s for n, s in ex.map(_objects, of)}
         ground = {lodmesh.place(pathlib.Path(n))[2:]: s for n, s in ex.map(_land, lf)}

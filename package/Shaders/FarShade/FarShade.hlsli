@@ -17,7 +17,8 @@ namespace FarShade
 		float SkyStrength;  // [Look] FarSky
 		float WoodStrength; // [Look] FarWoods
 		float HeightMip;
-		float2 farShadePad;
+		float OpenLift;     // [Look] FarOpen
+		float farShadePad;
 	};
 
 	Texture2D<unorm float> FarHeight : register(t20);
@@ -36,7 +37,10 @@ namespace FarShade
 
 	// 0 to 1. At a strength of 1 the same measure as Skylighting's own near the player: a plain sees 1, an open wall a half.
 	// More strength darkens only what something stands in front of, never the open plain or the open wall.
-	float Visibility(float3 positionWorld, float3 normal)
+	// Skyrim's light from the sky already knows which way a wall faces, so that half is a second time the same. Near the player Skylighting
+	// has it that way and grass and walls are tuned to it; with distance (a_away, units from the camera) OpenLift takes it back out,
+	// or a castle in its own shade is black against a pale mountain.
+	float Visibility(float3 positionWorld, float3 normal, float a_away)
 	{
 		float2 uv = (positionWorld.xy - MapOrigin) * MapInvSize;
 		if (any(uv <= 0.0) || any(uv >= 1.0))
@@ -46,6 +50,7 @@ namespace FarShade
 		float open = 0.5 + 0.5 * n.z;
 		float visibility = saturate(SphericalHarmonics::FuncProductIntegral(UnpackSky(FarSky.SampleLevel(FarSampler, uv, 0)), SphericalHarmonics::EvaluateCosineLobe(n)) / Math::PI / open);
 
+		open = lerp(open, 1.0, OpenLift * smoothstep(6000.0, 22000.0, a_away));
 		visibility = pow(max(visibility, 1e-3), SkyStrength) * lerp(1.0, open, saturate(SkyStrength));
 
 		// Under trees: dark at the foot, open at the tops

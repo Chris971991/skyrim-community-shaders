@@ -40,8 +40,8 @@ cbuffer FarShadow : register(b0)
 };
 
 static const float None = -1e6;
-static const uint Steps = 72;
-static const float Growth = 1.085;       // each step this much further than the last
+static const uint Steps = 130;
+static const float Growth = 1.042;       // each step this much further than the last
 static const uint TreeSteps = 12;
 static const float TreeTall = 1100.0;    // units: taller than nearly every tree
 static const float LeavesInTheWay = 1.7; // straight down through a closed wood exp(-1.7) = 18% of the sun comes to the ground
@@ -78,8 +78,8 @@ float HeightAt(float2 uv, float mip) { return lerp(HeightRange.x, HeightRange.y,
 		float2 to = uv + SunXY * d * MapInvSize;
 		if (any(to <= 0.0) || any(to >= 1.0) || HeightTop - d * TanUpper < max(upper, bottom))
 			break;
-		// No wider than the sun's own disc draws the edge, and no finer than the step
-		float h = HeightAt(to, max(0.0, log2(d * 0.045 / Point))) - 32.0;
+		// Steps wider than this pass right over a summit far off, and its shadow ends in a jump instead of fading
+		float h = HeightAt(to, max(0.0, log2(d * 0.02 / Point))) - 32.0;
 		upper = max(upper, h - d * TanUpper);
 		lower = max(lower, h - d * TanLower);
 		d = max(d * Growth, d + Point);
