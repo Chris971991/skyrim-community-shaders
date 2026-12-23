@@ -5,6 +5,7 @@
 //
 // What it does, each with a number of its own (0: as it was, 1: as built):
 //   Curve       by day a little darker, real darks and a soft top instead of a wall of white; nights, indoors, menus: untouched
+//   Night       by moonlight what is dim turns from grey and straw to blue, as bright as it was; lamps, fires and stars keep theirs
 //   Air         past 12,000 units (where the server stops showing players to each other) our own haze: real distance, blue first,
 //               thick in the valleys and thin round the peaks, ending in the colour of the sky's own horizon. Nearer it is the
 //               game's own fog, to the bit. Never thinner than the weather's own
@@ -21,7 +22,7 @@
 // player's compiled shaders stay valid but for the three dozen that change) and, section [Look]:
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
-//   Curve=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Grade=0
+//   Curve=1 Night=1 Air=1 AirThick=1 AirHeight=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Grade=0
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.

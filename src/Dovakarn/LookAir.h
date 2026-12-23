@@ -34,6 +34,7 @@ namespace DovakarnLook
 	struct Tuning
 	{
 		float curve = 1;       // the day grade
+		float night = 1;       // moonlit things blue
 		float air = 1;         // 0: the game's own fog everywhere
 		float airThick = 1;    // how thick against ours
 		float airHeight = 1;   // how far up it reaches
@@ -111,14 +112,14 @@ namespace DovakarnLook
 	};
 
 	// The shader's buffer, register b13
-	struct alignas(16) GpuLook
+	struct GpuLook
 	{
 		float grade[4]{ 0, 1, 1, 1 };       // how much (0: today's picture), exposure, contrast, colour
 		float shoulder[4]{ 1, 1, 1, 0 };    // where the soft top starts, the light that comes out white, 1 / its square, toe
 		float airRate[4]{ 0, 0, 0, kStart };  // thickness a unit for red, green, blue at the camera's height; where it starts
 		float airShape[4]{};                // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the sun's glow
 		float airDeep[4]{ 0, 0, 0, 1 };     // the air's colour while there is little of it; the units over which it gathers
-		float airColour[4]{};               // what the air ends in
+		float airColour[4]{};               // what the air ends in; w: how far moonlit things turn blue
 		float glow[4]{};                    // the sun's light in it; w: how much of our own clouds' light
 		float sun[4]{ 0, 0, 1, 0 };         // where the sun is; w: how much of far contrast and colour is taken out
 		float fog[4]{};                     // the game's own fog numbers and colours (what the shaders get as theirs is ours)
@@ -133,10 +134,10 @@ namespace DovakarnLook
 	inline Rgb Rate(const Moment& m, const Tuning& t)
 	{
 		// A clear noon. Blue goes first, red last: that is what makes each range of hills bluer than the one before it
-		constexpr float kClear = 3.2e-5f;
+		constexpr float kClear = 3.4e-5f;
 		constexpr Rgb kColours{ 0.78f, 1.0f, 1.28f };
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
-		const float hour = 1.15f * m.hour.dawn + 1.0f * m.hour.day + 1.1f * m.hour.dusk + 0.6f * m.hour.night;
+		const float hour = 1.15f * m.hour.dawn + 1.0f * m.hour.day + 1.1f * m.hour.dusk + 1.0f * m.hour.night;
 		const float weather = (1 + 0.15f * m.kind.cloudy + 0.7f * m.kind.rain + 1.1f * m.kind.snow);
 		// Rain and snow are drops and flakes, far bigger than light's waves: they hide every colour alike
 		Rgb rate{};
@@ -149,7 +150,7 @@ namespace DovakarnLook
 	inline float HeightScale(const Moment& m, const Tuning& t)
 	{
 		const float wet = std::clamp(m.kind.rain + m.kind.snow, 0.0f, 1.0f);
-		const float clear = 7500 * m.hour.dawn + 10000 * m.hour.day + 9000 * m.hour.dusk + 8000 * m.hour.night;
+		const float clear = 7500 * m.hour.dawn + 9000 * m.hour.day + 8500 * m.hour.dusk + 8000 * m.hour.night;
 		return std::max(500.0f, Mix(clear, 14000, wet) * std::max(t.airHeight, 0.05f));
 	}
 
@@ -304,7 +305,8 @@ namespace DovakarnLook
 		if (m.grade) {
 			g.parts[0] = std::clamp(t.farLeaves, 0.0f, 2.0f);
 			g.parts[1] = std::clamp(t.farSnow, 0.0f, 1.0f);
-			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.5f * (m.hour.dawn + m.hour.dusk));
+			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.8f * m.hour.night + 0.5f * (m.hour.dawn + m.hour.dusk));
+			g.airColour[3] = std::clamp(t.night, 0.0f, 1.0f) * m.hour.night;
 		}
 		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
 		g.glow[3] = std::clamp(t.clouds, 0.0f, 1.0f);

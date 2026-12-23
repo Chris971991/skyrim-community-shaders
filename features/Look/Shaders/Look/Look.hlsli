@@ -14,7 +14,7 @@ cbuffer LookPerFrame : register(b13)
 	float4 LookAirRate : packoffset(c2);    // thickness a unit for red, green, blue; the distance where our air starts
 	float4 LookAirShape : packoffset(c3);   // 1 / the height over which it thins, how far it may thicken downwards, 1: on, g of the glow
 	float4 LookAirDeep : packoffset(c4);    // its colour while there is little of it; the units over which it gathers
-	float4 LookAirColour : packoffset(c5);  // what it ends in
+	float4 LookAirColour : packoffset(c5);  // what it ends in; w: how far moonlit things turn blue
 	float4 LookGlow : packoffset(c6);       // the sun's light in it; w: our own clouds' light (Clouds.hlsli)
 	float4 LookSun : packoffset(c7);        // where the sun is; w: how much far contrast is taken out
 	float4 LookFog : packoffset(c8);        // the game's own fog (the shader's own numbers are ours by now)
@@ -42,6 +42,15 @@ namespace Look
 		colour = max(0, lerp(Color::RGBToLuminance(colour), colour, LookGrade.w));
 		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
 		return lerp(colour * (Bend(strongest).x / strongest), Bend(colour), smoothstep(1.6, 4, strongest));
+	}
+
+	// By moonlight an eye sees next to no red: what is dim turns blue, as bright as it was. What has a light of its own is brighter or as red as
+	// a flame (much less green than red) and stays, and so does what is blue already
+	float3 Night(float3 colour)
+	{
+		float strongest = max(max(colour.x, colour.y), max(colour.z, 1e-5));
+		float dim = 1 - smoothstep(0.25, 0.6, strongest), flame = 1 - smoothstep(0.76, 0.9, colour.y / max(colour.x, 1e-5)), blue = 1 - smoothstep(0.25, 0.6, colour.x / max(colour.z, 1e-5));
+		return lerp(colour, Color::RGBToLuminance(colour) * float3(0.53, 1.04, 2.0), 0.6 * LookAirColour.w * dim * (1 - flame) * (1 - blue));
 	}
 
 	bool AirIsOn()
@@ -105,7 +114,8 @@ namespace Look
 		float most = max(max(blade.x, blade.y), max(blade.z, 1e-4)), least = min(min(blade.x, blade.y), blade.z);
 		float warm = smoothstep(1.03, 1.2, blade.x / max(blade.z, 1e-4)) * smoothstep(0.9, 1.0, blade.x / max(blade.y, 1e-4));
 		float pale = smoothstep(0.45, 0.75, most) * smoothstep(0.5, 0.75, least / most);
-		return lerp(1, lerp(float3(0.98, 0.80, 0.58), float3(0.76, 0.62, 0.43), pale), warm * saturate(LookParts.w));
+		// (by night it swallows the moonlight that rock and snow throw back)
+		return lerp(1, lerp(lerp(float3(0.95, 0.71, 0.49), float3(0.76, 0.62, 0.43), pale), lerp(0.62, 0.45, pale), LookAirColour.w), warm * saturate(LookParts.w));
 	}
 
 	// ... and blades in the sun stay under white

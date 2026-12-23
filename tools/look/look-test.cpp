@@ -383,6 +383,46 @@ static std::string ToneWrong(const Fault& fault = {})
 	return "";
 }
 
+static std::string NightWrong(const Fault& fault = {})
+{
+	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky, black
+	constexpr float kSeen[][3]{ { 0.18f, 0.17f, 0.11f }, { 0.10f, 0.10f, 0.12f }, { 0.30f, 0.33f, 0.42f }, { 0.80f, 0.52f, 0.20f }, { 0.30f, 0.17f, 0.08f }, { 0.9f, 0.92f, 1.0f }, { 0.04f, 0.13f, 0.27f }, { 0, 0, 0 } };
+	std::string source = "#include \"Look/Look.hlsli\"\nTexture2D<float4> Seen : register(t0); float4 main(float4 p : SV_POSITION0, float2 t : TEXCOORD0) : SV_Target0 { return float4(Look::Night(Seen[uint2(p.xy)].xyz), 1); }";
+	if (!fault.first.empty())
+		Include::fault = fault;
+	const auto code = CompileBlob(source, "night", {}, "ps_5_0");
+	Include::fault = {};
+	ComPtr<ID3D11PixelShader> shader;
+	Must(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), "night");
+	std::vector<float> dots;
+	for (const auto& c : kSeen)
+		dots.insert(dots.end(), { c[0], c[1], c[2], 1 });
+	const Texture seen = MakeTexture(8, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, dots.data(), 16);
+	const auto run = [&](float amount) {
+		GpuLook look;
+		look.airColour[3] = amount;
+		const auto b13 = Constants(&look, sizeof(look));
+		return ReadBack(Draw(shader.Get(), 8, 1, { { 0, &seen } }, { { 13, b13.Get() } }));
+	};
+	const auto off = run(0), on = run(1);
+	const auto light = [](const std::vector<float>& p, int i) { return Light({ p[i * 4], p[i * 4 + 1], p[i * 4 + 2] }); };
+	std::printf("     olive grass by moonlight %.2f %.2f %.2f, snow %.2f %.2f %.2f, a wall by a fire %.2f %.2f %.2f\n", on[0], on[1], on[2], on[8], on[9], on[10], on[16], on[17], on[18]);
+	for (int i = 0; i < 8; ++i) {
+		for (int c = 0; c < 3; ++c)
+			if (std::abs(off[i * 4 + c] - kSeen[i][c]) > 1e-6f)
+				return "off is not off";
+		if (!(std::abs(light(on, i) - light(off, i)) <= 0.03f * light(off, i) + 1e-6f))
+			return Text("dot %.0f is not as bright as it was", float(i));
+	}
+	if (!(on[2] > on[0] * 1.3f && on[6] > on[4] * 1.6f && on[10] > on[8] * 1.6f))
+		return "grass, rock and snow are not blue";
+	for (int i : { 3, 4, 5, 6, 7 })
+		for (int c = 0; c < 3; ++c)
+			if (std::abs(on[i * 4 + c] - kSeen[i][c]) > 0.02f)
+				return Text("dot %.0f, a light or blue already, changed", float(i));
+	return "";
+}
+
 static std::string SkyWrong(const Fault& fault = {}, float amount = 1)
 {
 	static const unsigned char order[8][8]{ { 0, 32, 8, 40, 2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 }, { 12, 44, 4, 36, 14, 46, 6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
@@ -667,6 +707,8 @@ int main(int count, char** words)
 	good("the day grade of the real shader: off is today's, black stays, darks deeper, a soft top, never backwards, fades as they were", ToneWrong());
 	caught("a grade without its switch", ToneWrong({ "if (LookGrade.x > 0 && !isHDR)", "if (!isHDR)" }));
 	caught("a hard top", ToneWrong({ "outputColor = Look::Grade(outputColor);", "outputColor = 1.4 * Look::Grade(outputColor);" }));
+	good("night: grass, rock and snow blue and as bright as before; windows, fires, stars and the blue sky as they were", NightWrong());
+	caught("a wall by a fire gone blue", NightWrong({ "dim * (1 - flame) * (1 - blue)", "dim * (1 - blue)" }));
 	good("the sky's dither: as bright as before, one step high", SkyWrong());
 	caught("the pattern ten steps high", SkyWrong({}, 0));
 	caught("a darker sky", SkyWrong({ "noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);", "noiseGrad = 0;" }));

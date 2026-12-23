@@ -81,6 +81,7 @@ Look::Switches Look::Read()
 	read.log = GetPrivateProfileIntA("Look", "Log", 0, DovakarnShadows::kIniPath) != 0;
 	auto& t = read.tuning;
 	t.curve = number("Curve", 1, 0, 1.5f);
+	t.night = number("Night", 1, 0, 1);
 	t.air = number("Air", 1, 0, 1);
 	t.airThick = number("AirThick", 1, 0, 4);
 	t.airHeight = number("AirHeight", 1, 0.1f, 10);
@@ -99,8 +100,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Grade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Grade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.grade,
 		switches.log);
 }
 
