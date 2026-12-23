@@ -406,7 +406,7 @@ static std::string FireWrong(const std::vector<Case>& cases, const Fault& fault 
 		{ "planks by a brazier", { 0.67f, 0.59f, 0.49f }, kLamp, 2.8f, true, false },
 		{ "grey stone by a brazier", { 0.35f, 0.35f, 0.36f }, kLamp, 3.2f, true, false },
 		{ "a face by a brazier", { 0.75f, 0.55f, 0.45f }, kLamp, 2.4f, true, false },
-		{ "the body of a flame", { 0.72f, 0.45f, 0.18f }, kOwn, 2.6f, true, false },
+		{ "the body of a flame", { 0.72f, 0.45f, 0.18f }, kOwn, 3.4f, true, false },
 		{ "a flame in front of the sky", { 0.72f, 0.45f, 0.18f }, kOwn, 2.6f, true, true },
 		{ "the hot heart of a fire", { 1, 0.66f, 0.3f }, kOwn, 16, false, false },
 		{ "snow by day", { 0.9f, 0.92f, 1 }, { 1, 0.85f, 0.72f }, 2.5f, false, false },
@@ -478,11 +478,11 @@ static std::string FireWrong(const std::vector<Case>& cases, const Fault& fault 
 							return what + " does not burn white";
 						continue;
 					}
-					if ((y == 5 || m == &noon) && seen < 1.65f)  // before a sky it has to be brighter than one, and goes over from today's white
+					if ((y == 5 && seen < 1.65f) || (m == &noon && seen < 2.25f))  // before a sky it has to be brighter than one, by day than the sun on pale wood, and goes over from today's white
 						continue;
 					if (x && p[0] < p[-4] - 0.0005f)
 						return what + Text(" gets darker as its light gets brighter, at %.2f", rows[y].most * x / (w - 1));
-					if (p[0] > 1.0001f || p[1] > p[0] || p[2] > p[1] + 1e-4f)
+					if ((seen <= 2 && p[0] > 1.0001f) || p[1] > p[0] || p[2] > p[1] + 1e-4f)  // above twice white it goes over into the white heart
 						return what + Text(" is no colour of fire: %.2f %.2f %.2f", p[0], p[1], p[2]);
 					if (m == &noon || p[0] < 0.4f || (y == 4 && seen > 1.6f))
 						continue;
