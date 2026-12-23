@@ -296,13 +296,15 @@ namespace WeatherExtensions
 					return;
 				}
 			}
-			// Dovakarn: a share of the sky's light, on a copy for the same reason
-			if (const float left = globals::features::look.SkyLightLeft(&DirectionalAmbientColors); left != 1.0f) {
-				Effects11::DirectionalAmbientColors dimmed = DirectionalAmbientColors;
-				for (auto& axis : dimmed.directionalAmbientColors)
-					for (auto& colour : axis)
-						colour = { colour.red * left, colour.green * left, colour.blue * left };
-				func(dimmed, AmbientSpecularTint, AmbientSpecularFresnel);
+			// Dovakarn: the sky's light as the look gives it to the land, on a copy for the same reason
+			if (const auto* land = globals::features::look.SkyLight(&DirectionalAmbientColors)) {
+				Effects11::DirectionalAmbientColors ours = DirectionalAmbientColors;
+				for (auto& axis : ours.directionalAmbientColors)
+					for (auto& colour : axis) {
+						const auto lit = land->Sky({ colour.red, colour.green, colour.blue });
+						colour = { lit[0], lit[1], lit[2] };
+					}
+				func(ours, AmbientSpecularTint, AmbientSpecularFresnel);
 				return;
 			}
 			func(DirectionalAmbientColors, AmbientSpecularTint, AmbientSpecularFresnel);

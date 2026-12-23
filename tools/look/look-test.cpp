@@ -315,6 +315,9 @@ struct Tone
 	bool filmic = false;  // the players' game: Azurite Weathers III.ini sets bUseFilmicCurve=1 and fFilmicWhiteScale=10
 	float saturation = 0.8f, brightness = 1.5f;
 	const Texture* depth = nullptr;
+	const GpuRoof* roof = nullptr;  // what the DLL binds under deep roofs (Look::BindDeepRoofs)
+	ID3D11ShaderResourceView* roofs = nullptr;
+	ID3D11SamplerState* wraps = nullptr;
 	std::vector<float> Draw(const Texture& scene, const GpuLook& look, const float (&fade)[4]) const
 	{
 		float c[23][4]{}, frame[45][4]{};
@@ -328,8 +331,14 @@ struct Tone
 			frame[43][i] = frame[44][i] = 1;
 		const auto own = Constants(c, sizeof(c)), b12 = Constants(frame, sizeof(frame)), b13 = Constants(&look, sizeof(look)), none = Constants(zeros, sizeof(zeros));
 		const Texture black = Flat(0), white = Flat(1, 1, 1, 1);
-		return ReadBack(::Draw(pixel.Get(), scene.width, scene.height, { { 0, &black }, { 1, &scene }, { 2, &white }, { 17, depth ? depth : &black } },
-			{ { 2, own.Get() }, { 5, none.Get() }, { 6, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } }));
+		std::map<UINT, ID3D11Buffer*> buffers{ { 2, own.Get() }, { 5, none.Get() }, { 6, none.Get() }, { 12, b12.Get() }, { 13, b13.Get() } };
+		ComPtr<ID3D11Buffer> b10;
+		if (roof)
+			b10 = Constants(roof, sizeof(*roof)), buffers[10] = b10.Get();
+		return ReadBack(::Draw(pixel.Get(), scene.width, scene.height, { { 0, &black }, { 1, &scene }, { 2, &white }, { 17, depth ? depth : &black } }, buffers, nullptr, [&] {
+			if (roof)
+				context->PSSetShaderResources(102, 1, &roofs), context->PSSetSamplers(13, 1, &wraps);
+		}));
 	}
 };
 
@@ -575,6 +584,75 @@ static void Lights(const std::vector<Case>& cases)
 	Check(indoors.sun == 1 && indoors.sky == 1 && Fill(Moment{}, {}).fogFar[3] == 1, "indoors, on the map and behind a loading screen every light is the game's");
 }
 
+/** The colour of the light in a white fog (src/Hooks.cpp hands every colour of the sky's light to Land(...).Sky). */
+static std::string FogColourWrong(const std::vector<Case>& cases, const std::function<Rgb(const LandLight&, const Rgb&)>& sky, bool talk = false)
+{
+	// Skyrim's own white fog by day (0C821E SkyrimFog), whatever list the test was given
+	Moment fog;
+	fog.grade = fog.air = true;
+	fog.fog = { 0, 15000, 0.6f, 1, { 160 / 255.0f, 181 / 255.0f, 201 / 255.0f }, { 160 / 255.0f, 181 / 255.0f, 201 / 255.0f } };
+	fog.sunlight = { 106 / 255.0f, 106 / 255.0f, 106 / 255.0f }, fog.ambient = { 46 / 255.0f, 61 / 255.0f, 92 / 255.0f };
+	std::vector<Case> all{ { "the white fog", fog } };
+	all.insert(all.end(), cases.begin(), cases.end());
+
+	const Rgb birch{ 0.62f, 0.61f, 0.58f }, rock{ 0.3f, 0.3f, 0.3f };
+	float worst = 0, was = 0;
+	for (const auto& [name, m] : all) {
+		const auto land = Land(m, {});
+		const float white = WhiteFog(m);
+		// The sky's light comes as six colours, one from each side: some bluer, some darker
+		for (const Rgb& side : { m.ambient, Rgb{ m.ambient[0] * 0.5f, m.ambient[1] * 0.6f, m.ambient[2] * 0.9f }, Rgb{ m.ambient[0] * 1.6f, m.ambient[1] * 1.4f, m.ambient[2] * 1.2f } }) {
+			const Rgb lit = sky(land, side);
+			if (std::abs(Light(lit) - Light(side) * land.sky) > 1e-4f)
+				return name + Text(": the light is %.3f bright and should be %.3f", Light(lit), Light(side) * land.sky);
+			if (white == 0)
+				for (int i = 0; i < 3; ++i)
+					if (lit[i] != side[i] * land.sky)
+						return name + ": no white fog, and the light has another colour";
+			if (white < 1 || Light(side) <= 0)
+				continue;
+			// Trunk and rock out of the sun have their own colour times the fog's; in Skyrim's own fog with a good part of its grey sun on them too
+			const float fogs = m.fog.farColour[2] / m.fog.farColour[0];
+			for (const Rgb& own : { birch, rock })
+				for (float sun : { 0.0f, 0.3f, 0.6f }) {
+					if (sun > 0 && name != all[0].name)
+						break;
+					const auto part = [&](int i, const Rgb& s) { return own[i] * (m.sunlight[i] * land.sun * sun + s[i]); };
+					const Rgb plain{ side[0] * land.sky, side[1] * land.sky, side[2] * land.sky };
+					const float want = own[2] / own[0] * fogs;
+					worst = std::max(worst, std::abs(part(2, lit) / part(0, lit) / want - 1)), was = std::max(was, std::abs(part(2, plain) / part(0, plain) / want - 1));
+				}
+		}
+		Tuning off;
+		off.fogLight = 0;
+		const Rgb none = sky(Land(m, off), m.ambient);
+		for (int i = 0; i < 3; ++i)
+			if (none[i] != m.ambient[i] * Land(m, off).sky)
+				return name + ": FogLight=0 leaves the fog's colour in the light";
+	}
+	if (talk)
+		std::printf("     a birch and a grey rock in white fog: blue over red at most %.0f%% off their own colour times the fog's; it was %.0f%%\n", worst * 100, was * 100);
+	if (worst > 0.10f)
+		return Text("in a white fog blue over red is %.0f%% off", worst * 100);
+
+	// The fog comes and goes with the weather's own change: never in a step
+	float step = 0;
+	Moment clear = fog;
+	clear.fog = { 5000, 320000, 0.5f, 1, { 0.33f, 0.4f, 0.5f }, { 0.33f, 0.4f, 0.5f } };
+	const auto at = [&](float changed) {
+		Moment m = fog;
+		m.fog = { Mix(clear.fog.from, fog.fog.from, changed), Mix(clear.fog.to, fog.fog.to, changed), Mix(clear.fog.power, fog.fog.power, changed), 1, Mix(clear.fog.nearColour, fog.fog.nearColour, changed), Mix(clear.fog.farColour, fog.fog.farColour, changed) };
+		return sky(Land(m, {}), m.ambient);
+	};
+	for (int i = 0; i < 200; ++i) {
+		const Rgb now = at(i / 200.0f), next = at((i + 1) / 200.0f);
+		step = std::max(step, std::abs(next[2] / next[0] - now[2] / now[0]));
+	}
+	if (step > 0.1f)
+		return Text("the light's colour jumps while the fog comes: blue over red by %.2f in a step of 200", step);
+	return "";
+}
+
 using LampRule = std::function<LampLeft(float strength, float reach, float sky, float daylight, const Tuning& t)>;
 using DaylightRule = std::function<float(float sunUp, const Rgb& sunlight)>;
 
@@ -807,6 +885,159 @@ static std::string ShadeWrong(const Fault& fault = {}, bool talk = false)
 	// The least light of the sky: by day only, and never less than what somebody set
 	if (LeastSkyLight(0.04f, 0) != 0.04f || std::abs(LeastSkyLight(0.04f, 1) - 0.15f) > 1e-6f || LeastSkyLight(0.3f, 1) != 0.3f)
 		return "the least light of the sky is not what it should be";
+	return "";
+}
+
+struct Volume
+{
+	ComPtr<ID3D11Texture3D> texture;
+	ComPtr<ID3D11ShaderResourceView> view;
+	ComPtr<ID3D11UnorderedAccessView> written;
+};
+
+static Volume MakeVolume(const UINT (&size)[3], DXGI_FORMAT format, const void* data, UINT dotBytes)
+{
+	Volume v;
+	const D3D11_TEXTURE3D_DESC desc{ size[0], size[1], size[2], 1, format, D3D11_USAGE_DEFAULT, UINT(D3D11_BIND_SHADER_RESOURCE | (data ? 0 : D3D11_BIND_UNORDERED_ACCESS)), 0, 0 };
+	const D3D11_SUBRESOURCE_DATA from{ data, size[0] * dotBytes, size[0] * size[1] * dotBytes };
+	Must(device->CreateTexture3D(&desc, data ? &from : nullptr, &v.texture), "volume");
+	Must(device->CreateShaderResourceView(v.texture.Get(), nullptr, &v.view), "volume view");
+	if (!data)
+		Must(device->CreateUnorderedAccessView(v.texture.Get(), nullptr, &v.written), "volume written");
+	return v;
+}
+
+/**
+ * Daylight under a deep roof, through both real shaders and the DLL's own numbers: a made-up land of probes as Skylighting holds them, the search for
+ * deep roofs over it, and a camera that looks at a wall under each roof from the side the game would.
+ */
+static std::string RoofWrong(const Fault& search = {}, const Fault& fault = {}, bool talk = false)
+{
+	constexpr float kCell = 10000.0f / 256;
+	struct Place
+	{
+		const char* what;
+		float at[3];     // the wall looked at, far from the world's middle: the grid has started over many times by there
+		float half[2];   // the roof's half width and depth
+		float under, round;  // the share of the sky a probe under it sees, and one beside it
+		bool deep;
+	};
+	// What the places really have was worked out from their own models: Riften's stable, the porch of Goldenglow, Markarth's gate, a wood, a meadow
+	const Place places[]{ { "an open stable", { 173000, -91900, 11272 }, { 420, 420 }, 0.10f, 0.85f, true }, { "a porch", { 155800, -95200, 11160 }, { 700, 130 }, 0.22f, 0.8f, false },
+		{ "a gateway in the rock", { -173100, 5500, -3222 }, { 600, 600 }, 0.04f, 0.5f, false }, { "a wood", { 20000, -60000, 500 }, { 1500, 1500 }, 0.38f, 0.9f, false },
+		{ "a meadow", { 60000, -20000, -4000 }, { 0, 0 }, 1, 1, false } };
+	static const ComPtr<ID3D11ComputeShader> built = Compute("Look/DeepRoofCS.hlsl");
+	const auto find = search.first.empty() ? built : Compute("Look/DeepRoofCS.hlsl", search);
+	const Tone tone(true, false, fault), plain(true, false);
+	D3D11_SAMPLER_DESC wrap{};
+	wrap.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR, wrap.AddressU = wrap.AddressV = wrap.AddressW = D3D11_TEXTURE_ADDRESS_WRAP, wrap.MaxLOD = D3D11_FLOAT32_MAX;
+	ComPtr<ID3D11SamplerState> sampler;
+	Must(device->CreateSamplerState(&wrap, &sampler), "sampler");
+
+	Moment noon;
+	noon.grade = noon.flames = true, noon.sunUp = 1, noon.sunlight = { 1, 0.85f, 0.72f };
+	Tuning off;
+	off.deepShade = 0;
+	Moment night = noon, evening = noon, indoors = noon;
+	night.hour = { 0, 0, 0, 1 }, evening.hour = HourOf(17.9f, 5, 9, 17, 21), indoors.grade = false;
+	if (RoofLight(noon, off) != 0 || RoofLight(night, {}) != 0 || RoofLight(evening, {}) != 0 || RoofLight(indoors, {}) != 0)
+		return "it is there at night, with a low sun, indoors or when it is off";
+	Tuning most;
+	most.deepShade = 2;
+	if (RoofLight(noon, most) > 3)
+		return "darker things can come out lighter";
+
+	constexpr UINT w = 256, rows = 4;  // grey stone, brown wood, hay, and stone lit by a torch, each from nothing to bright
+	constexpr Rgb kThings[rows]{ { 1, 1, 1 }, { 1, 0.86f, 0.62f }, { 1, 0.9f, 0.42f }, { 1, 0.6f, 0.25f } };
+	std::vector<float> scene;
+	for (const Rgb& thing : kThings)
+		for (UINT x = 0; x < w; ++x)
+			scene.insert(scene.end(), { thing[0] * 0.3f * x / (w - 1), thing[1] * 0.3f * x / (w - 1), thing[2] * 0.3f * x / (w - 1), 1 });
+	const Texture texture = MakeTexture(w, rows, DXGI_FORMAT_R32G32B32A32_FLOAT, scene.data(), 16);
+
+	for (const auto& place : places) {
+		// The land of probes, each where the game keeps it: its place in the world, over and over. Half floats, as Skylighting's
+		static std::vector<uint16_t> probes(256 * 256 * 128 * 4);
+		const auto half = [](float v) { uint32_t bits; std::memcpy(&bits, &v, 4); return v <= 0 ? uint16_t(0) : uint16_t(((bits >> 13) & 0x3ff) | ((((bits >> 23) & 0xff) - 112) << 10)); };
+		const uint16_t under = half(place.under * 3.5449077f), round = half(place.round * 3.5449077f);
+		for (std::size_t i = 0; i < probes.size(); i += 4)
+			probes[i] = round;
+		const int middle[3]{ int(std::floor(place.at[0] / kCell)), int(std::floor(place.at[1] / kCell)), int(std::floor(place.at[2] / kCell)) };
+		for (int z = -6; z <= 3; ++z)  // a man and a half under the roof
+			for (int y = -int(place.half[1] / kCell); y <= int(place.half[1] / kCell); ++y)
+				for (int x = -int(place.half[0] / kCell); x <= int(place.half[0] / kCell) && place.half[0] > 0; ++x)
+					probes[(std::size_t((middle[2] + z) & 127) * 65536 + std::size_t((middle[1] + y) & 255) * 256 + ((middle[0] + x) & 255)) * 4] = under;
+		const Volume seen = MakeVolume({ 256, 256, 128 }, DXGI_FORMAT_R16G16B16A16_FLOAT, probes.data(), 8), deep = MakeVolume({ 128, 128, 64 }, DXGI_FORMAT_R8_UNORM, nullptr, 1);
+		for (uint32_t slab = 0; slab < 8; ++slab) {
+			const uint32_t from[4]{ 0, 0, slab * 8, 0 };
+			const auto b0 = Constants(from, sizeof(from));
+			context->ClearState();
+			context->CSSetShader(find.Get(), nullptr, 0);
+			context->CSSetConstantBuffers(0, 1, b0.GetAddressOf());
+			context->CSSetShaderResources(0, 1, seen.view.GetAddressOf());
+			context->CSSetUnorderedAccessViews(0, 1, deep.written.GetAddressOf(), nullptr);
+			context->Dispatch(16, 16, 1);
+		}
+		context->ClearState();
+
+		// Seen from three sides and a little above, and from far away, where the grid ends
+		for (const float yaw : { 0.3f, 2.4f, 4.4f })
+			for (const float distance : { 300.0f, 900.0f, 6600.0f }) {
+				const float zero[3]{};
+				const Camera camera(zero, yaw, -0.1f, 1.19f, 0.02f, 15, 353840, 1);  // all four rows look at the wall
+				float at[3], lens[4][4]{};
+				for (int i = 0; i < 3; ++i)
+					at[i] = place.at[i] - camera.ahead[i] * distance;
+				lens[0][0] = camera.tanX, lens[1][1] = camera.tanY, lens[3][2] = 1, lens[2][3] = -(camera.far_ - camera.near_) / (camera.near_ * camera.far_), lens[3][3] = 1 / camera.near_;
+				const std::vector<float> away(w * rows, camera.Depth(distance));
+				const Texture depth = MakeTexture(w, rows, DXGI_FORMAT_R32_FLOAT, away.data(), 4);
+				const auto draw = [&](const Tone& with, const Moment& m, const Tuning& t) {
+					Tuning rest = t;
+					rest.shade = 0, rest.curve = 0;  // (they come after it and have checks of their own)
+					const auto numbers = FillRoof(RoofLight(m, t), at, camera.right, camera.up, camera.ahead, lens);
+					Tone one = with;
+					one.depth = &depth, one.filmic = true, one.saturation = 0.8f, one.brightness = 1.4f;
+					one.roof = &numbers, one.roofs = deep.view.Get(), one.wraps = sampler.Get();
+					const float noFade[4]{};
+					return one.Draw(texture, Fill(m, rest), noFade);
+				};
+				const auto was = draw(plain, noon, off), is = draw(tone, noon, {});
+				const auto light = [](const float* c) { return (0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]) * 255; };
+				// Where along a row a wall and a floor of the stable are (light 0.026 and 0.045), what they were and what they are; the middle column looks at the place itself, so each is looked at there
+				float wall[2]{}, floor[2]{};
+				for (UINT y = 0; y < rows; ++y)
+					for (UINT x = 1; x < w; ++x) {
+						const float *a = &was[(y * w + x) * 4], *p = &is[(y * w + x) * 4];
+						const bool stays = !place.deep || y == 3 || distance > 6000 || (0.2126f * scene[(y * w + x) * 4] + 0.7152f * scene[(y * w + x) * 4 + 1] + 0.0722f * scene[(y * w + x) * 4 + 2]) > 0.3f;
+						if (stays && std::abs(light(a) - light(p)) > (place.deep ? 0.02f : 1.0f))
+							return std::string(place.what) + Text(y == 3 ? ", what a torch lights: %.0f comes out as %.0f" : ": %.0f comes out as %.0f", light(a), light(p));
+						if (light(p) < light(a) - 0.01f)
+							return std::string(place.what) + " gets darker";
+						if (light(a) > 2 && (std::abs(p[0] / p[1] - a[0] / a[1]) > 0.12f))
+							return std::string(place.what) + Text(": another colour, red over green %.2f and was %.2f", p[0] / p[1], a[0] / a[1]);
+					}
+				if (!place.deep || distance > 6000)
+					continue;
+				// Only the dots in the middle look at the wall itself; a row with one light all over, for the two that matter
+				for (int which = 0; which < 2; ++which) {
+					const std::vector<float> even = [&] { std::vector<float> e; for (UINT i = 0; i < w * rows; ++i) e.insert(e.end(), { which ? 0.045f : 0.026f, which ? 0.045f : 0.026f, which ? 0.045f : 0.026f, 1 }); return e; }();
+					const Texture flat = MakeTexture(w, rows, DXGI_FORMAT_R32G32B32A32_FLOAT, even.data(), 16);
+					const auto numbers = FillRoof(RoofLight(noon, {}), at, camera.right, camera.up, camera.ahead, lens);
+					Tone one = tone;
+					one.depth = &depth, one.filmic = true, one.saturation = 0.8f, one.brightness = 1.4f, one.roof = &numbers, one.roofs = deep.view.Get(), one.wraps = sampler.Get();
+					const float noFade[4]{};
+					const auto shown = one.Draw(flat, Fill(noon, {}), noFade);
+					one.roof = nullptr;
+					const auto before = one.Draw(flat, Fill(noon, {}), noFade);
+					float* const to = which ? floor : wall;
+					to[0] = light(&before[(2 * w + w / 2) * 4]), to[1] = light(&shown[(2 * w + w / 2) * 4]);
+				}
+				if (talk && distance == 300 && yaw == 0.3f)
+					std::printf("     the wall of an open stable at noon: %.0f of 255 comes out as %.0f, its floor %.0f as %.0f\n", wall[0], wall[1], floor[0], floor[1]);
+				if (wall[1] < 20 || wall[1] > 34 || floor[1] < 32 || floor[1] > 50)
+					return Text("the stable's wall is %.0f, its floor %.0f of 255", wall[1], floor[1]) + Text(" from %.0f units, looking %.1f", distance, yaw);
+			}
+	}
 	return "";
 }
 
@@ -1514,6 +1745,21 @@ int main(int count, char** words)
 	caught("a storm as bright as the sun", day(LampByDay, [](float sunUp, const Rgb& sun) { return Light(sun) > 0 ? sunUp : 0.0f; }));
 	caught("all lamps cut off at one strength", day([](float strength, float reach, float sky, float daylight, const Tuning& t) { auto left = LampByDay(strength, reach, sky, daylight, t); left.strength *= strength > 2 ? 0.3f : 1; return left; }));
 	caught("a switch that does nothing", day([](float strength, float reach, float sky, float daylight, Tuning t) { t.dayFire = 1; return LampByDay(strength, reach, sky, daylight, t); }));
+	good("noon under a deep roof: the back of an open stable is dim, not black; a porch, a gateway in the rock, a wood, a meadow and what a torch lights stay; nothing at night, late, indoors or off", RoofWrong({}, {}, true));
+	caught("a stable as black as it was", RoofWrong({}, { "float much = RoofEye.w * dark", "float much = 0.2 * RoofEye.w * dark" }));
+	caught("every shade lifted", RoofWrong({ "(1 - smoothstep(0.25, 0.38, under.z)) *", "" }));
+	caught("a gateway in the rock lifted", RoofWrong({ "* smoothstep(0.54, 0.66, over.z)", "" }));
+	caught("a torch's light washed out", RoofWrong({}, { "* (1 - lamp);", ";" }));
+	caught("the grid read from the wrong place", RoofWrong({}, { "(RoofEye.xyz + away) / kRoofGrid", "away / kRoofGrid" }));
+	caught("light under roofs the grid no longer knows", RoofWrong({}, { "much * inside *", "much *" }));
+	good("a white fog's light has the fog's colour and the brightness it had; every other weather and every night to the bit, FogLight=0 too",
+		FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return land.Sky(c); }, true));
+	caught("a birch violet in the fog", FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return Rgb{ c[0] * land.sky, c[1] * land.sky, c[2] * land.sky }; }));
+	caught("light in the fog's colour and as bright as the fog", FogColourWrong(cases, [](LandLight land, const Rgb& c) {
+		const Rgb is = land.Sky(c);
+		return Rgb{ Mix(is[0], land.fogTint[0], land.inFog), Mix(is[1], land.fogTint[1], land.inFog), Mix(is[2], land.fogTint[2], land.inFog) };
+	}));
+	caught("grey light in every weather", FogColourWrong(few, [](LandLight land, const Rgb& c) { land.inFog = std::max(land.inFog, 0.2f); return land.Sky(c); }));
 	good("the sky's dither: as bright as before, one step high", SkyWrong());
 	caught("the pattern ten steps high", SkyWrong({}, 0));
 	caught("a darker sky", SkyWrong({ "noiseGrad = lerp(noiseGrad, Look::kDitherMean, LookParts.z);", "noiseGrad = 0;" }));
