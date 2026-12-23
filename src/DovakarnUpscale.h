@@ -15,7 +15,14 @@
 //                         ;    one: the frame is drawn at full size with TAA until then (Dovakarn/Settle.h says why); 2: FSR
 //                         ;    neither; 0: both always, and their history never starts anew, as before 23/12/2026
 //   SettleSeconds=5       ; the shortest wait after an arrival, in seconds
-// A missing file or key means the default shown.
+//   Preset=0              ; which of NVIDIA's models DLSS draws with: J, K, L or M; 0: the player's own setting (presetDLSS), and
+//                         ;    with that at its default M for Quality and Balanced on an RTX 40 or 50, J for full size and the older cards
+//   Mask=1                ; 0: the upscaler is not told where the game's own smoothing takes less of the last picture (its TAA mask)
+//   Widen=1               ; 0: DLSS gets the game's motion as it is; 1: what is far takes the motion of a nearer dot within 2 dots
+//   Mip=1                 ; how much finer than for its own small size DLSS has pictures on things read (0 to 1; NVIDIA: 1)
+// A missing file or key means the default shown. Settle, SettleSeconds, Preset, Mask, Widen and Mip are the server's to set for
+// everybody too (CommunityShaders_DovakarnServer.ini); the player's own file wins. With LiveReload=1 ([Perf]) all are read again when
+// the player's file changes, so one game run can compare them.
 //
 // How "the card holds the frame back" is told (no profiler, no flush): an event query is ended once a frame when the
 // scene's GPU work is all submitted (the start of the UI pass); at the same point one frame later it is polled without a
@@ -30,6 +37,8 @@
 //                            DynamicResolution=1, which sizes FSR for it at start)
 //   DovakarnUpscaleScale     the render scale in use, DovakarnUpscaleBehind the share of recent frames the card was
 //                            behind (0..1), DovakarnUpscaleFrameMs the smoothed frame time (read only)
+//   DovakarnUpscalePictures  how many pictures were handed to DLSS or FSR since the start, DovakarnUpscaleForgotten how many of
+//                            them with the word to forget all before them (Dovakarn/HistoryCut.h). In play the second stands still
 
 #include <d3d11.h>
 
@@ -39,6 +48,13 @@ extern "C"
 	__declspec(dllexport) extern volatile float DovakarnUpscaleScale;
 	__declspec(dllexport) extern volatile float DovakarnUpscaleBehind;
 	__declspec(dllexport) extern volatile float DovakarnUpscaleFrameMs;
+	__declspec(dllexport) extern volatile unsigned DovakarnUpscalePictures;
+	__declspec(dllexport) extern volatile unsigned DovakarnUpscaleForgotten;
+}
+
+namespace DovakarnHistory
+{
+	class Cut;
 }
 
 namespace DovakarnUpscale
@@ -52,18 +68,25 @@ namespace DovakarnUpscale
 		bool log = false;
 		int settle = 1;
 		float settleSeconds = 5.0f;
+		unsigned preset = 0;  // 0 the player's own setting, else 1 J, 2 K, 3 L, 4 M
+		bool mask = true;
+		bool widen = true;
+		float mip = 1.0f;
 	};
 
 	inline Settings settings{};
 
 	void Load();
 
-	// Once a frame before anything of it is drawn; a_menu: the main menu or a loading screen is open. Whether the game has not
-	// settled since the last arrival
+	// Once a frame before anything of it is drawn; a_menu: the main menu or a loading screen is open. True: no menu, but the frame
+	// before took as long as a load
 	bool BeginFrame(bool a_menu);
 	bool Waiting();
 	// Whether the upscaler the settings name must leave this frame to TAA
 	bool HeldBack(bool a_dlss, bool a_fsr);
+	// Once for every picture DLSS or FSR was handed, with what it was really told: counts, and says in the log when an upscaler
+	// has to forget again and again
+	void Told(bool a_forget, const DovakarnHistory::Cut& a_history);
 
 	// FSR must be sized for the whole screen at start when the scale may change at run time
 	bool SizeForDynamic();

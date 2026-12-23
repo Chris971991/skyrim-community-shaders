@@ -3,6 +3,7 @@
 #include "../I18n/I18n.h"
 #include "Deferred.h"
 #include "Dovakarn/CardWatch.h"
+#include "Dovakarn/MainCamera.h"
 #include "DovakarnFrameGen.h"
 #include "DovakarnUpscale.h"
 #include "HDRDisplay.h"
@@ -1455,6 +1456,10 @@ void Upscaling::Upscale()
 		ID3D11ComputeShader* shader = nullptr;
 		context->CSSetShader(shader, nullptr, 0);
 
+		// Dovakarn: [Upscale] Mask=0, to compare: the upscaler gets an empty one
+		if (constexpr float kEmpty[4]{}; !DovakarnUpscale::settings.mask)
+			context->ClearUnorderedAccessViewFloat(reactiveMaskTexture->uav.get(), kEmpty);
+
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
@@ -1464,10 +1469,13 @@ void Upscaling::Upscale()
 		state->BeginPerfEvent("Upscaling");
 		TracyD3D11Zone(globals::state->tracyCtx, "Upscaling Dispatch");
 
-		resetHistory = TakeHistoryReset();
+		// Asked whatever Settle says, so that it knows where the camera was when Settle is switched on
+		const auto& camera = DovakarnCamera::Now();
+		resetHistory = history.Picture(camera.known, camera.at) && DovakarnUpscale::settings.settle != 0;
 
 		if (upscaleMethod == UpscaleMethod::kDLSS) {
-			streamline.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), motionVectorCopyTexture->resource.get());
+			streamline.Upscale(main.texture, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(),
+				DovakarnUpscale::settings.widen ? static_cast<ID3D11Resource*>(motionVectorCopyTexture->resource.get()) : motionVector.texture);  // Dovakarn: [Upscale] Widen=0
 		} else if (upscaleMethod == UpscaleMethod::kFSR) {
 			// Dovakarn: while the look is on, the last step, the sharpening, is its own (ApplySharpening), with less of it on what is far
 			const bool leaveSharpening = main.UAV && globals::features::look.EasesSharpening();
@@ -1481,21 +1489,6 @@ void Upscaling::Upscale()
 		state->EndPerfEvent();
 		globals::profiler->EndPass();
 	}
-}
-
-bool Upscaling::TakeHistoryReset()
-{
-	// Farther than this in one frame is no movement: a dragon at full speed covers about 200 units in a frame of 100 ms
-	constexpr float kCut = 1000.0f;
-	static DirectX::SimpleMath::Vector3 last{};
-
-	const auto& adjust = globals::game::frameBufferCached.GetCameraPosAdjust();
-	const DirectX::SimpleMath::Vector3 now{ adjust.x, adjust.y, adjust.z };
-	const bool jumped = DirectX::SimpleMath::Vector3::DistanceSquared(now, last) > kCut * kCut;
-	last = now;
-
-	const bool pending = pendingHistoryReset.exchange(false);
-	return DovakarnUpscale::settings.settle != 0 && (pending || jumped);
 }
 
 void Upscaling::PerformUpscaling()
@@ -1756,8 +1749,7 @@ void Upscaling::Main_UpdateJitter::thunk(RE::BSGraphics::State* a_state)
 	// Dovakarn: asked of the menus themselves: a move's whole load happens inside one frame, before the state's own flag is set
 	auto* ui = globals::game::ui;
 	const bool menu = globals::state->IsMainOrLoadingMenuOpen() || (ui && (ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME) || ui->IsMenuOpen(RE::MainMenu::MENU_NAME)));
-	if (DovakarnUpscale::BeginFrame(menu) || menu)
-		upscaling.pendingHistoryReset = true;
+	upscaling.history.Frame(menu, DovakarnUpscale::BeginFrame(menu));
 
 	globals::features::upscaling.ConfigureTAA();
 	func(a_state);
@@ -1788,12 +1780,15 @@ void Upscaling::Main_PostProcessing::thunk(RE::ImageSpaceManager* a_this, uint32
 	auto& upscaling = globals::features::upscaling;
 	auto upscaleMethod = upscaling.GetUpscaleMethod();
 	DovakarnCard::Mark(DovakarnCard::Part::WaterSky);
+	DovakarnCamera::Take();  // Dovakarn: the world is drawn, and nothing has touched the picture yet
 
 	if (upscaling.ShouldUseFrameGenerationThisFrame())
 		upscaling.CopySharedD3D12Resources();
 
 	if (upscaleMethod != UpscaleMethod::kNONE && upscaleMethod != UpscaleMethod::kTAA)
 		upscaling.PerformUpscaling();
+	else
+		upscaling.history.Missed();
 
 	if (upscaleMethod == UpscaleMethod::kDLSS || upscaling.unsharpenedFSR)
 		upscaling.ApplySharpening();

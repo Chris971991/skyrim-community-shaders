@@ -6,6 +6,8 @@
 #include <dxgi1_3.h>
 
 #include "../../Deferred.h"
+#include "../../Dovakarn/MainCamera.h"
+#include "../../DovakarnUpscale.h"
 #include "../../Hooks.h"
 #include "../../State.h"
 #include "../../Util.h"
@@ -341,19 +343,26 @@ bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport)
 	slConstants.cameraNear = *globals::game::cameraNear;
 	slConstants.cameraFar = *globals::game::cameraFar;
 
-	auto viewMatrix = globals::game::frameBufferCached.GetCameraViewInverse().Transpose();
-	auto cameraViewToClip = globals::game::frameBufferCached.GetCameraProjUnjittered().Transpose();
+	// Dovakarn: the main camera's own numbers of this frame and the last (Dovakarn/MainCamera.h). Upstream took them from the last
+	// per-frame buffer, which is a shadow's camera on many frames, and worked the frame before out of its own last call with
+	// sl::recalculateCameraMatrices, which turns the camera's up over (its worlds are left-handed, Skyrim's is not)
+	const auto& camera = DovakarnCamera::Now();
 
 	slConstants.cameraMotionIncluded = sl::Boolean::eTrue;
 	slConstants.cameraPinholeOffset = { 0.f, 0.f };
-	slConstants.cameraRight = { viewMatrix._11, viewMatrix._12, viewMatrix._13 };
-	slConstants.cameraUp = { viewMatrix._21, viewMatrix._22, viewMatrix._23 };
-	slConstants.cameraFwd = { viewMatrix._31, viewMatrix._32, viewMatrix._33 };
-	slConstants.cameraPos = *(sl::float3*)&globals::game::frameBufferCached.GetCameraPosAdjust();
-	slConstants.cameraViewToClip = *(sl::float4x4*)&cameraViewToClip;
+	slConstants.cameraRight = { camera.right[0], camera.right[1], camera.right[2] };
+	slConstants.cameraUp = { camera.up[0], camera.up[1], camera.up[2] };
+	slConstants.cameraFwd = { camera.ahead[0], camera.ahead[1], camera.ahead[2] };
+	slConstants.cameraPos = { camera.at[0], camera.at[1], camera.at[2] };
+	const auto give = [](sl::float4x4& a_to, const float (&a_from)[4][4]) {
+		for (int i = 0; i < 4; ++i)
+			a_to.setRow(i, { a_from[i][0], a_from[i][1], a_from[i][2], a_from[i][3] });
+	};
+	give(slConstants.cameraViewToClip, camera.lens);
+	give(slConstants.clipToCameraView, camera.back);
+	give(slConstants.clipToPrevClip, camera.toBefore);
+	give(slConstants.prevClipToClip, camera.fromBefore);
 	slConstants.depthInverted = sl::Boolean::eFalse;
-
-	recalculateCameraMatrices(slConstants);
 
 	auto& upscaling = globals::features::upscaling;
 	auto jitter = upscaling.jitter;
@@ -371,6 +380,7 @@ bool Streamline::CheckFrameConstants(sl::ViewportHandle p_viewport)
 		logger::error("[Streamline] Could not set constants");
 		return false;
 	}
+	DovakarnUpscale::Told(slConstants.reset == sl::Boolean::eTrue, upscaling.history);
 
 	return true;
 }
@@ -438,7 +448,7 @@ void Streamline::SetDLSSOptions(sl::ViewportHandle p_viewport, uint32_t width)
 	dlssOptions.useAutoExposure = sl::Boolean::eTrue;
 
 	std::optional<sl::DLSSPreset> customPreset;
-	switch (globals::features::upscaling.settings.presetDLSS) {
+	switch (DovakarnUpscale::settings.preset ? DovakarnUpscale::settings.preset : globals::features::upscaling.settings.presetDLSS) {
 	case 1:
 		customPreset = sl::DLSSPreset::ePresetJ;
 		break;
@@ -490,8 +500,10 @@ void Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	const sl::Extent& extentIn, const sl::Extent& extentOut, uint32_t outputWidth)
 {
 	// Minimizing the window shrinks the engine's targets to 8x8, which NGX rejects (upstream #3370)
-	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16)
+	if (extentIn.width < 16 || extentIn.height < 16 || extentOut.width < 16 || extentOut.height < 16) {
+		globals::features::upscaling.history.Missed();
 		return;
+	}
 
 	auto context = globals::d3d::context;
 
@@ -502,8 +514,10 @@ void Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	sl::Resource reactiveMaskRes = { sl::ResourceType::eTex2d, reactiveMask, 0 };
 	sl::Resource transparencyMaskRes = { sl::ResourceType::eTex2d, transparencyMask, 0 };
 
-	if (!CheckFrameConstants(vp))
+	if (!CheckFrameConstants(vp)) {
+		globals::features::upscaling.history.Missed();
 		return;
+	}
 
 	const bool emitPCLMarkers =
 		globals::features::upscaling.settings.reflexUseMarkersToOptimize &&
@@ -554,6 +568,7 @@ void Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 		state->EndPerfEvent();
 
 	if (evalResult != sl::Result::eOk) {
+		globals::features::upscaling.history.Missed();
 		static bool evalErrorLogged = false;
 		if (!evalErrorLogged) {
 			evalErrorLogged = true;
