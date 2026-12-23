@@ -28,14 +28,20 @@ def unpack_rg11b10(a):
 
 
 class Bench:
+    exe = None                                                       # built once, for every bench of this run
+
     def __init__(self):
         self.tmp = tempfile.TemporaryDirectory(); self.dir = pathlib.Path(self.tmp.name); self.lines = []; self.made = {}; self.n = 0
         self.shaders = gather(self.dir / 'Shaders')
+        if Bench.exe:
+            return
+        Bench.home = tempfile.TemporaryDirectory(); home = pathlib.Path(Bench.home.name)
         vs = subprocess.run([r'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe', '-latest', '-products', '*', '-property', 'installationPath'], capture_output=True, text=True, check=True).stdout.strip()
-        (self.dir / 'b.cmd').write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul 2>nul\r\n@cl /nologo /utf-8 /std:c++latest /O2 /EHsc /W4 "{HERE}\\bench.cpp" /Fe:"{self.dir}\\bench.exe" /Fo:"{self.dir}\\\\"\r\n')
-        r = subprocess.run(['cmd', '/c', str(self.dir / 'b.cmd')], capture_output=True, text=True)
+        (home / 'b.cmd').write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul 2>nul\r\n@cl /nologo /utf-8 /std:c++latest /O2 /EHsc /W4 "{HERE}\\bench.cpp" /Fe:"{home}\\bench.exe" /Fo:"{home}\\\\"\r\n')
+        r = subprocess.run(['cmd', '/c', str(home / 'b.cmd')], capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(r.stdout + r.stderr)
+        Bench.exe = str(home / 'bench.exe')
 
     def shader(self, name, file, defines=(), change=()):
         """change: [(old, new)] in that file only, each there exactly once. Returns its count of instructions."""
@@ -104,7 +110,7 @@ class Bench:
     def run(self):
         """Runs what was written down so far. Returns {label: (median, least, nine in ten)} in ms."""
         p = self.dir / 'script.txt'; p.write_text('\n'.join(self.lines), encoding='utf-8')
-        r = subprocess.run([str(self.dir / 'bench.exe'), str(p)], capture_output=True, text=True)
+        r = subprocess.run([Bench.exe, str(p)], capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(r.stdout + r.stderr)
         return {l.split()[1]: tuple(map(float, l.split()[2:])) for l in r.stdout.splitlines() if l.startswith('time ')}

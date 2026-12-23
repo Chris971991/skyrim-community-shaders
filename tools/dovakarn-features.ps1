@@ -50,6 +50,10 @@ foreach ($feature in 'Wind', 'Look', 'Join') {
     "Shaders\$name$feature.hlsl"
   }
 }
+# One shader of ours beside those of an official feature that every player already has (2026-12-23, CardCuts.h)
+New-Item -ItemType Directory -Force (Join-Path $Out 'Shaders\VolumetricShadows') | Out-Null
+Copy-Item (Join-Path $root 'features\Volumetric Shadows\Shaders\VolumetricShadows\DownsampleShadowDovakarn.hlsl') (Join-Path $Out 'Shaders\VolumetricShadows\DownsampleShadowDovakarn.hlsl') -Force
+'Shaders\VolumetricShadows\DownsampleShadowDovakarn.hlsl'
 foreach ($folder in 'FarShade', 'GrassJoin') {
   New-Item -ItemType Directory -Force (Join-Path $Out "Shaders\$folder") | Out-Null
   foreach ($file in Get-ChildItem (Join-Path $root "package\Shaders\$folder") -File) {

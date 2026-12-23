@@ -77,6 +77,15 @@ int main()
 	Check(!SsgiFits(true, true, false, 1, 512, 512, 0) && !SsgiFits(true, true, false, 2, 512, 512, 0), "at half and quarter size: not");
 	Check(!SsgiFits(true, true, false, 0, 256, 512, 0) && !SsgiFits(true, true, false, 0, 512, 512, 0.5f), "with two radii, or more light from afar: not");
 
+	Check(Read(own.c_str(), server.c_str()).softShadowLess, "the soft shadow map: ours without a file");
+	say("SoftShadowLess", "0");
+	Check(!Read(own.c_str(), server.c_str()).softShadowLess, "and off when it is said");
+	on.softShadowLess = true;
+	Check(SoftShadowFits(8192, 8192, 512), "Epic's map of 8192 fits");
+	Check(!SoftShadowFits(4096, 4096, 512) && !SoftShadowFits(8192, 4096, 512) && !SoftShadowFits(16384, 16384, 512), "no other size does");
+	on.softShadowLess = false;
+	Check(!SoftShadowFits(8192, 8192, 512), "off is off");
+
 	on.ssgiFarSlices = 4, on.ssgiFarFrom = 12000;
 	Check(SsgiFar(8).slices == 4 && SsgiFar(8).from == 12000, "far off half of them");
 	Check(SsgiFar(3).slices == 3, "never more than near by");

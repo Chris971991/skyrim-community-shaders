@@ -8,6 +8,7 @@
 //   SsgiLess=1         ; Screen Space GI's light pass is Dovakarn's own (giDovakarn.cs.hlsl): the same picture with less work (0: Community Shaders')
 //   SsgiFarSlices=4    ; and from SsgiFarFrom on it goes down to that many directions a dot, all of them at one and a half times that (0: as near by)
 //   SsgiFarFrom=12000  ; units
+//   SoftShadowLess=1   ; the soft copy of the sun's shadow map (smoke, water, far things) is made from a half and a quarter of the map (0: all of it)
 //   IblOnlyWhenOn=1    ; Image Based Lighting gathers the sky's light each frame only while something reads it (0: always, as Community Shaders does)
 // No game code here: tools/dovakarn-tests/card-cuts.cpp tries it.
 
@@ -23,6 +24,7 @@ namespace DovakarnCardCuts
 		bool ssgiLess = true;
 		int ssgiFarSlices = 4;
 		int ssgiFarFrom = 12000;
+		bool softShadowLess = true;
 
 		bool operator==(const Switches&) const = default;
 	};
@@ -39,6 +41,7 @@ namespace DovakarnCardCuts
 		s.ssgiLess = whole("SsgiLess", 1) != 0;
 		s.ssgiFarSlices = std::clamp(whole("SsgiFarSlices", 4), 0, 64);
 		s.ssgiFarFrom = std::clamp(whole("SsgiFarFrom", 12000), 1000, 50000);
+		s.softShadowLess = whole("SoftShadowLess", 1) != 0;
 		return s;
 	}
 
@@ -69,6 +72,12 @@ namespace DovakarnCardCuts
 	inline bool SsgiFits(bool a_denoiser, bool a_light, bool a_mirrors, int a_resolution, float a_hollowsRadius, float a_lightRadius, float a_fromAfar)
 	{
 		return a_denoiser && a_light && !a_mirrors && a_resolution == 0 && a_hollowsRadius == a_lightRadius && a_fromAfar == 0.0f;
+	}
+
+	// DownsampleShadowDovakarn.hlsl knows one size: a dot of the 512 is 16 x 16 texels. That is Epic's map of 8192; a smaller one costs a quarter at most.
+	inline bool SoftShadowFits(uint32_t a_width, uint32_t a_height, uint32_t a_dots)
+	{
+		return on.softShadowLess && a_width == a_height && a_width == a_dots * 16;
 	}
 
 	struct Distant

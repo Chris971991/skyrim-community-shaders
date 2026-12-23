@@ -519,11 +519,16 @@ What the card really pays (2026-12-23, branch dovakarn/card on top of dovakarn/o
   textures. It fits Epic's settings (denoiser and light on, every dot, one radius); with others, or without the file, the official pass runs.
   SsgiFarSlices=4 (0: as near by) and SsgiFarFrom=12000: far off half as many directions, reached at one and a half times that distance. The mean
   stays, the noise is that of half as far. Fewer steps would have made the hollows lighter.
+  SoftShadowLess=1 (0: as Community Shaders): the soft copy of the sun's shadow map (VolumetricShadows, read by smoke, water and other clear things) is made
+  by features/Volumetric Shadows/Shaders/VolumetricShadows/DownsampleShadowDovakarn.hlsl from a half of the far part's texels and a quarter of the near part's, in whole
+  blocks spread evenly. Only for a map of 8192, Epic's. The official shader reads all of them, and for the near part lets four groups write the
+  same dot: three quarters of the work was thrown away, and which quarter stayed was chance, so the near part came out different every frame.
   IblOnlyWhenOn=1 (0: as Community Shaders): the image based light's two passes run only while something uses them, which is its own switch
   or Effects 11's light shafts.
 - tools/dovakarn-tests/keep-busy.py (needs a graphics card) and card-cuts.py: both with a planted fault for every check.
 - tools/card: the real compute shaders on this PC's graphics card without the game (bench.cpp, bench.py). ssgi-test.py holds our light pass against the
-  official one over a tundra, a town and a far land, with planted faults; ssgi.py and shafts.py say what each pass costs.
+  official one over a tundra, a town and a far land, shade.py the soft shadow map, both with planted faults; ssgi.py and shafts.py say what each
+  pass costs.
 
 Light round the sun (2026-12-23, branch dovakarn/sunlight on top of the look): beams past whatever stands before the sun, its glare, and four
 faint reflections in the lens. Off until a file says so: [Look] SunRays and SunFlare (0 to 2, 1 as built) in CommunityShaders_DovakarnServer.ini,

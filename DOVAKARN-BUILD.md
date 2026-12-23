@@ -58,6 +58,8 @@ meshes\terrain> --out <Data folder>` (Python 3 with numpy and moderngl, texconv;
 Screen Space GI's folder holds one file of our own, `giDovakarn.cs.hlsl` (2026-12-23): the same script copies it with the rest. Without it the
 official light pass runs and the log says so. `python tools/card/ssgi-test.py` holds the two against each other on this PC's graphics card: run it
 after every change of either, and after every update of Community Shaders that touches `gi.cs.hlsl`.
+`DownsampleShadowDovakarn.hlsl` (the soft shadow map) is the one file of ours in the official Volumetric Shadows folder; the script copies it alone.
+Test: `python tools/card/shade.py`.
 
 Joined grass (2026-12-23) is this fork's `RunGrass.hlsl` once more, as `RunGrassJoin.hlsl`, and `package/Shaders/GrassJoin`; the same script
 copies both. If one is missing it stays off and the log says so.

@@ -261,7 +261,7 @@ void State::Reset()
 	DovakarnGrassJoin::Tick();
 	DovakarnSunlight::Tick();
 	if (DovakarnCardCuts::Tick())
-		logger::info("[Dovakarn] SsgiLess={} SsgiFarSlices={} SsgiFarFrom={} IblOnlyWhenOn={}", DovakarnCardCuts::on.ssgiLess, DovakarnCardCuts::on.ssgiFarSlices, DovakarnCardCuts::on.ssgiFarFrom, DovakarnCardCuts::on.iblOnlyWhenOn);
+		logger::info("[Dovakarn] SsgiLess={} SsgiFarSlices={} SsgiFarFrom={} SoftShadowLess={} IblOnlyWhenOn={}", DovakarnCardCuts::on.ssgiLess, DovakarnCardCuts::on.ssgiFarSlices, DovakarnCardCuts::on.ssgiFarFrom, DovakarnCardCuts::on.softShadowLess, DovakarnCardCuts::on.iblOnlyWhenOn);
 
 	// Dovakarn: the pass profiler (GPU timestamp queries, CPU timers, and every frame a sort of 300 samples
 	// four times per pass for its percentiles) is only shown in CS's menu and overlay, so run it only while

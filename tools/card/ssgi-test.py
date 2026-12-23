@@ -1,6 +1,6 @@
 """Dovakarn (2026-12-23): holds our light pass of Screen Space GI (giDovakarn.cs.hlsl) against Community Shaders' own, dot by dot on this PC's graphics
 card, over a tundra, a town and a far land, and then plants faults in ours, each of which has to be found. Offline: no game.
-    python tools/card/ssgi-test.py [--no-faults]"""
+    python tools/card/ssgi-test.py [--no-faults] [a part of a fault's name ...]"""
 import sys
 import numpy as np
 import ssgi
@@ -38,7 +38,7 @@ def wrong(d, official, same, far):
         if where.sum() < 1000:
             continue
         for k, least, word in (('ao', 1.5 / 255, 'hollows'), ('y', 0.004, 'light'), ('c', 0.004, 'colour')):
-            s = share(pic[k], official[k], where, least); m = (pic[k][where].mean() - official[k][where].mean()) / max(np.abs(official[k][where]).mean(), 1e-4) * 100
+            s = share(pic[k], official[k], where, least); m = (pic[k][where][:, 0].mean() - official[k][where][:, 0].mean()) / max(np.abs(official[k][where][:, 0]).mean(), 1e-4) * 100
             if s > 0.3 or abs(m) > 0.4:
                 out.append(f'{name}: {word} differs in {s:.2f} of 100 dots, by {m:+.2f} in 100 on the whole')
     band = off & seen
@@ -53,7 +53,7 @@ def wrong(d, official, same, far):
 
 
 def frames(scene, change=(), repeat=1, sweep=4):
-    return ssgi.light(scene, {'official': {}, 'same': dict(file=OURS, change=change), 'far': dict(file=OURS, change=change, far=[4, FAR])}, repeat=repeat, sweep=sweep)
+    return ssgi.light(scene, {'official': {}, 'same': dict(file=OURS, change=change), 'far': dict(file=OURS, change=change, far=[4, FAR])}, repeat=repeat, sweep=sweep, warm=0)                                     # a first frame: this frame's light alone, nothing kept from before
 
 
 if __name__ == '__main__':
@@ -61,8 +61,11 @@ if __name__ == '__main__':
     for scene in ssgi.SCENES:
         d, t, p = frames(scene, repeat=200); bad = wrong(d, p['official'], p['same'], p['far']); failed += bool(bad); o = t['official'][0]
         print(f"{scene}: {'FAILED ' + '; '.join(bad) if bad else 'the same picture'}. Community Shaders' {o:.3f} ms, ours {t['same'][0]:.3f} ({t['same'][0] / o * 100:.0f} in 100), with fewer directions far off {t['far'][0]:.3f} ({t['far'][0] / o * 100:.0f} in 100)", flush=True)
+    only = [a for a in sys.argv[1:] if not a.startswith('--')]
     if '--no-faults' not in sys.argv and not failed:
         for name, change in FAULTS.items():
+            if only and not any(o in name for o in only):
+                continue
             found = next((f'{s}: {w[0]}' for s in ssgi.SCENES if (w := (lambda r: wrong(r[0], r[2]['official'], r[2]['same'], r[2]['far']))(frames(s, [change])))), None)
             failed += not found; print(('found: ' if found else 'NOT FOUND: ') + name + (f' ({found})' if found else ''), flush=True)
     print(f'{failed} failed'); sys.exit(1 if failed else 0)

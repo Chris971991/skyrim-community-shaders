@@ -20,6 +20,10 @@ FAULTS = {
     'none at all far off': ('wanted > 0.0f && ', ''),
     'nonsense goes through': ('std::clamp(whole("SsgiFarSlices", 4), 0, 64)', 'whole("SsgiFarSlices", 4)'),
     'the distance is not read': ('whole("SsgiFarFrom", 12000)', '12000'),
+    'the soft shadow map of any size': ('a_width == a_dots * 16', '(a_width == a_dots * 16 || true)'),
+    'of one that is no square': ('a_width == a_height &&', '(a_width == a_height || true) &&'),
+    'the soft shadow map cannot be turned off': ('on.softShadowLess && ', ''),
+    'its switch is not read': ('whole("SoftShadowLess", 1)', '1'),
     'off without a file': ('whole("IblOnlyWhenOn", 1)', 'whole("IblOnlyWhenOn", 0)'),
 }
 
