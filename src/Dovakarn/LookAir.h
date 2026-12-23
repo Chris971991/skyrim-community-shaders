@@ -314,12 +314,13 @@ namespace DovakarnLook
 	/**
 	 * @brief A fog that hides everything close by and is white is lit through and through, and lights what stands in it from every side.
 	 *
-	 * The game's fog weathers have the light of a storm (a quarter of white) under a fog of nearly three: the land lay black in it. A thick dark fog,
+	 * The game's fog weathers have the light of a storm (a quarter of white) under a fog of nearly three: the land lay black in it. What stands in such a
+	 * fog has it on every side, so its light is the fog's own, a little less for the ground below: snow then ends as bright as the fog, never brighter. A thick dark fog,
 	 * a storm's, has the light it should have, and so has one whose own light is bright already.
 	 */
 	inline float FogLight(const Moment& m, const Tuning& t)
 	{
-		const float bright = Light(m.fog.farColour), needs = std::clamp(0.68f * bright / std::max(Light(m.ambient), 0.05f), 1.0f, 2.0f);
+		const float bright = Light(m.fog.farColour), needs = std::clamp(0.9f * bright / std::max(Light(m.ambient), 0.05f), 1.0f, 3.0f);
 		return Mix(1, needs, std::clamp(t.fogLight, 0.0f, 1.5f) * Smooth(0.42f, 0.65f, bright) * Smooth(0.5f, 0.9f, m.fog.Hidden(15000)) * (1 - m.hour.night));
 	}
 
