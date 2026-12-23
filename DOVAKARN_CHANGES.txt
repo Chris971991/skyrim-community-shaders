@@ -517,6 +517,8 @@ What the card really pays (2026-12-23, branch dovakarn/card on top of dovakarn/o
   beside the official gi.cs.hlsl, which stays as it is. The same sum with less work a sample (what was worked out twice, once; what lies under
   the surface's own plane or too far off to cover anything, not at all): about a quarter less time, the same picture to the last step of its
   textures. It fits Epic's settings (denoiser and light on, every dot, one radius); with others, or without the file, the official pass runs.
+  A look straight along the line of sight can have a cosine a hair over one, and then a whole direction of that dot turns light or dark, a few
+  dozen dots a frame in both versions; ours keeps it under (3 of 896,853 near dots left over the tundra instead of 42).
   SsgiFarSlices=4 (0: as near by) and SsgiFarFrom=12000: far off half as many directions, reached at one and a half times that distance. The mean
   stays, the noise is that of half as far. Fewer steps would have made the hollows lighter.
   SoftShadowLess=1 (0: as Community Shaders): the soft copy of the sun's shadow map (VolumetricShadows, read by smoke, water and other clear things) is made
