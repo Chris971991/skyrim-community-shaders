@@ -4,10 +4,10 @@
 #include "Utils/ExternalEmittance.h"
 
 #include "Feature.h"
+#include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/CardWatch.h"
 #include "Dovakarn/CardWatchGame.h"
-#include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/Sunlight.h"
 #include "Globals.h"
