@@ -11,6 +11,7 @@
 // buffer is made again when grass goes back to being drawn by the game.
 
 #include "Dovakarn/GrassJoinStore.h"
+#include "Dovakarn/GrassJoinWait.h"
 #include "DovakarnShadows.h"
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -24,7 +25,7 @@ namespace DovakarnGrassJoin
 	{
 		using namespace Rules;
 
-		constexpr uint32_t kWaitFrames = 60;          // so long must the joined shaders have been there for every grass draw
+		constexpr uint32_t kWaitFrames = 60;  // so long after it was switched on nothing is joined yet
 
 		constexpr const wchar_t* kFiles[] = { L"Data/Shaders/RunGrassJoin.hlsl", L"Data/Shaders/GrassJoin/GrassJoin.hlsli" };
 
@@ -116,8 +117,10 @@ namespace DovakarnGrassJoin
 			const void* bundleOf = nullptr;
 			uint32_t left = 0;      // pieces in view the game draws
 			uint32_t joined = 0, gone = 0, tufts = 0, thinned = 0;
-			uint32_t waits = kWaitFrames, notBefore = 0;
+			Patience patience;      // for its shaders
+			uint32_t without = 0;   // draws they were not there for
 			bool never = false;
+			bool crowded = false;   // more pieces than the game's table of fades, for now
 		};
 
 		struct Switches
@@ -147,7 +150,7 @@ namespace DovakarnGrassJoin
 			uint32_t frames = 0;
 			uint64_t shapes = 0, bundled = 0, joined = 0, tufts = 0, thinned = 0, left = 0, gone = 0, copies = 0, waiting = 0;
 			int64_t look = 0, draw = 0, now = 0, worst = 0, since = 0;
-			uint32_t returns = 0;
+			uint32_t returns = 0, crowded = 0;
 			std::unordered_set<const void*> seen;
 		} sums;
 
@@ -363,7 +366,7 @@ namespace DovakarnGrassJoin
 		}
 
 		// Unlike anything we know of grass: the game keeps drawing it
-		const char* Unfit(GameShape* a_shape, std::size_t a_groups)
+		const char* Unfit(GameShape* a_shape)
 		{
 			const auto& geometry = a_shape->GetGeometryRuntimeData();
 			const auto* property = geometry.shaderProperty.get();
@@ -372,8 +375,6 @@ namespace DovakarnGrassJoin
 				return "is not drawn as grass";
 			if ((*reinterpret_cast<const uint64_t*>(&geometry.vertexDesc) >> 2 & 0x3C) != kTuftBytes)
 				return "keeps its tufts another way";
-			if (a_groups > kMostGroups)
-				return "has more pieces than the game's table of fades";
 			return nullptr;
 		}
 
@@ -393,16 +394,25 @@ namespace DovakarnGrassJoin
 					if (!known) {
 						known = std::make_unique<Shape>();
 						known->kind = KindOf(a_shape);
+						known->patience.Seen(frame);
 					}
 					const auto groups = GroupsOf(a_shape);
 					if (!known->never) {
-						if (const char* why = Unfit(a_shape, groups.size())) {
+						if (const char* why = Unfit(a_shape)) {
 							SayOnce(std::format("{} {}: drawn by the game", NameOf(a_shape), why));
 							Return(*known);
 							known->never = true;
 						}
 					}
-					if (known->never) {
+					// Between two places, with the old one's pieces still there: only for as long as it lasts
+					known->crowded = !known->never && groups.size() > kMostGroups;
+					if (known->crowded) {
+						++sums.crowded;
+						if (known->stored)
+							Return(*known);
+						SayOnce(std::format("{} has more pieces than the game's table of fades: drawn by the game until they are fewer", NameOf(a_shape)));
+					}
+					if (known->never || known->crowded) {
 						guard.unlock();
 						func(a_shape, a_process, a_alphaGroup);
 						return;
@@ -455,6 +465,7 @@ namespace DovakarnGrassJoin
 		{
 			ID3D11VertexShader* plain = nullptr;
 			ID3D11VertexShader* joined = nullptr;
+			const char* missing = nullptr;  // in words, for the log
 		};
 
 		// The vertex shader bound now and its twin, or nothing while they are not both there: the game's own shader is bound (effects
@@ -465,19 +476,19 @@ namespace DovakarnGrassJoin
 			auto* cache = globals::shaderCache;
 			const auto* shader = state->currentShader;
 			if (!shader || shader->shaderType.get() != RE::BSShader::Type::Grass || !cache->IsEnabled())
-				return {};
+				return { .missing = "drawn by another kind of shader, or with the effects off" };
 			const auto* plain = cache->GetVertexShader(*shader, state->modifiedVertexDescriptor);
 			if (!plain || !plain->shader)
-				return {};
+				return { .missing = "our own shader for it is not there" };
 			Shaders found;
 			found.plain = reinterpret_cast<ID3D11VertexShader*>(plain->shader);
 			winrt::com_ptr<ID3D11VertexShader> bound;
 			globals::d3d::context->VSGetShader(bound.put(), nullptr, nullptr);
 			if (bound.get() != found.plain)
-				return {};
+				return { .missing = "another shader is bound than ours" };
 			const auto* joined = cache->GetVertexShader(*shader, state->modifiedVertexDescriptor | kJoined);
 			if (!joined || !joined->shader)
-				return {};
+				return { .missing = "its joined shader is not there" };
 			found.joined = reinterpret_cast<ID3D11VertexShader*>(joined->shader);
 			return found;
 		}
@@ -572,7 +583,7 @@ namespace DovakarnGrassJoin
 			{
 				std::lock_guard guard(lock);
 				const auto it = shapes.find(a_shape);
-				if (it == shapes.end() || it->second->never)
+				if (it == shapes.end() || it->second->never || it->second->crowded)
 					return false;
 				Shape& known = *it->second;
 				shaders = FindShaders();
@@ -581,7 +592,6 @@ namespace DovakarnGrassJoin
 					return false;
 				}
 				if (!shaders.joined) {
-					readyFrom = frame + kWaitFrames;
 					if (known.stored) {
 						// Drawn by something else, or our shaders were dropped. Should it go on, it is tried less and less often
 						const auto* by = globals::state->currentShader;
@@ -589,16 +599,19 @@ namespace DovakarnGrassJoin
 							globals::shaderCache->IsEnabled() ? "without our grass shader" : "with the effects off",
 							by ? static_cast<uint32_t>(by->shaderType.get()) : 0u, globals::state->modifiedVertexDescriptor));
 						Return(known);
-						known.notBefore = frame + known.waits;
-						known.waits = std::min(known.waits * 4, 60000u);
+						known.patience.HandedBack(frame);
 					}
+					// Only this type waits: one whose shader never came once kept all others from being joined (Lake Ilinalta, 23/12/2026)
+					known.patience.Missing(frame);
+					if (++known.without == 1200)
+						SayOnce(std::format("{} is still drawn by the game: {} ({:X})", NameOf(a_shape), shaders.missing, globals::state->modifiedVertexDescriptor));
 					sums.waiting += known.inView.size();
 					return false;
 				}
 				// (stored only at the first draw after a look: depth and colour of a piece then always go the same way)
 				const bool looked = known.listed != known.views;
 				if (const Sight sight = SightNow(a_shape); looked || std::memcmp(&sight, &known.sight, sizeof(sight)))
-					MakeList(known, a_shape, sight, looked && frame >= readyFrom && frame >= known.notBefore);
+					MakeList(known, a_shape, sight, looked && frame >= readyFrom && known.patience.Over(frame));
 				bundle = known.runs.empty() ? nullptr : BundleOf(known, a_shape);
 				if (!known.runs.empty() && !(store.List(known.runs, known.place) && store.Bind(known.place, bundle ? bundle->Corners() : 0, switches.thinFrom, switches.thinLeast, switches.thinWider))) {
 					SayOnce("what to draw could not be written for the card: drawn by the game");
@@ -816,10 +829,10 @@ namespace DovakarnGrassJoin
 			logger::info(
 				"[Dovakarn grass] {} frames: {} types, {:.2f} million tufts a frame (both passes; {:.2f} million left out far away); {:.0f} draws ({:.0f} in bundles) for {:.0f} of the game's, {:.0f} left to it, {:.0f} "
 				"wholly faded out and not drawn, {:.0f} waiting for shaders; main thread {:.3f} ms a frame ({:.3f} finding, {:.3f} drawing), worst {:.2f}; store {} of {} MB "
-				"in {} gaps, {} shapes, {} pieces copied, store made anew {} times, {} types handed back",
+				"in {} gaps, {} shapes, {} pieces copied, store made anew {} times, {} types handed back, {:.1f} with too many pieces",
 				sums.frames, sums.seen.size(), a(sums.tufts) / 1e6, a(sums.thinned) / 1e6, a(sums.shapes), a(sums.bundled), a(sums.joined), a(sums.left), a(sums.gone), a(sums.waiting),
 				static_cast<double>(sums.look + sums.draw) * toMs * each, static_cast<double>(sums.look) * toMs * each, static_cast<double>(sums.draw) * toMs * each,
-				static_cast<double>(sums.worst) * toMs, store.Used() / 1024, store.Size() / 1024, store.Gaps(), shapes.size(), sums.copies, store.Moves(), sums.returns);
+				static_cast<double>(sums.worst) * toMs, store.Used() / 1024, store.Size() / 1024, store.Gaps(), shapes.size(), sums.copies, store.Moves(), sums.returns, a(sums.crowded));
 		}
 	}
 

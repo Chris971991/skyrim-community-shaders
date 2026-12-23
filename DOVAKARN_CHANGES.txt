@@ -384,6 +384,11 @@ file says so: [Look] FarShadow (0 to 1) and FarSky (0 to 3) in CommunityShaders_
 - tools/farshade: bake.py makes the maps from generated distant views (.btr and .bto), far.py runs the real shaders on them and draws
   pictures, near.py walks bridges, arches, towns and cliffs for anything wrongly dark.
 
+A shader for every kind that is asked for (2026-12-23, src/ShaderCache.cpp, CompilationSet::Add). A mistake of Community Shaders, still in its version
+2.1: kinds of a shader that differ in their number alone share one compiled text (all of grass but its depth), and once that text was there, a kind
+asked for later was never made and kept Skyrim's own shader until the game ended: grass without wind, colours and joining. It shows after the wind or
+the look is switched while the game runs, and may at a start whose shaders come quickly from the disk. Now each kind gets its own from the same text.
+
 All grass of one type in one draw, and less of it far away (2026-12-23, branch dovakarn/grassjoin on top of the far shade): what grass costs
 the main thread and the graphics card. Off until a file says so: [GrassJoin] Enabled=1 in CommunityShaders_DovakarnServer.ini, or in the player's own file.
 - What it is for: the game keeps one shape for a grass type and 12 x 12 cells, but draws it a quarter of a cell at a time, twice a frame:
@@ -401,6 +406,9 @@ the main thread and the graphics card. Off until a file says so: [GrassJoin] Ena
   land, so a far piece's draw simply ends earlier; each grows out of the ground over some hundreds of units, none comes at once. The same
   spot: about 2.5 ms. ThinFrom=0 gives the game's own picture.
 - Near pieces are drawn first.
+- Every type waits for its own shaders (GrassJoinWait.h, tools/dovakarn-tests/grass-wait.py): one type without them once kept all others from
+  being joined for as long as it stood in view (Lake Ilinalta, 23/12/2026: 53 frames a second). A type that is still drawn by the game after a while is
+  named in the log with the reason. A type with more pieces than the game's table of fades (960, between two places) is the game's only until they are fewer.
 - src/Dovakarn/GrassJoinStore.h and GrassJoinRules.h: the store, the list of what to draw and the sums, with no game code in them.
 - package/Shaders/RunGrass.hlsl: with GRASS_JOIN the vertex shader looks its tuft up in the store (GrassJoin/GrassJoin.hlsli) and then goes
   on as always, wind, feet and fades included. Without GRASS_JOIN it compiles to the same code as before. In a game's folder it is

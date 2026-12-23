@@ -3288,7 +3288,10 @@ namespace SIE
 		std::unique_lock lock(compilationMutex);
 		auto inProgressIt = tasksInProgress.find(task);
 		auto processedIt = processedTasks.find(task);
-		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end() && !globals::shaderCache->GetCompletedShader(task)) {
+		// Dovakarn: a task is one descriptor, a compiled shader one text, and several descriptors can share a text (all of grass but its depth, 0 to 7).
+		// This also asked GetCompletedShader(task) here, so a descriptor first asked for after its text was compiled for another one was never made
+		// and kept Skyrim's own shader until the game ended. Now it gets its own shader from the text that is there already
+		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end()) {
 			LARGE_INTEGER now;
 			QueryPerformanceCounter(&now);
 			auto queuedTask = task;
