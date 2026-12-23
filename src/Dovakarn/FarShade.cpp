@@ -4,6 +4,7 @@
 
 #include "Dovakarn/FarShadeMap.h"
 #include "DovakarnShadows.h"
+#include "Features/Skylighting.h"
 #include "Globals.h"
 #include "State.h"
 #include "Utils/D3D.h"
@@ -453,7 +454,7 @@ namespace DovakarnFarShade
 			skyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SkyCB>(), "DovakarnFarShade::SkyCB");
 		const auto& h = world->head;
 		SkyCB data{};
-		SetSky(data, h, switches.sky, switches.woods, switches.open);
+		SetSky(data, h, switches.sky, switches.woods, switches.open, globals::features::skylighting.settings.MinDiffuseVisibility);
 		skyCB->Update(data);
 
 		ID3D11ShaderResourceView* srvs[3]{ world->heightsSRV.get(), world->treesSRV.get(), world->skySRV.get() };

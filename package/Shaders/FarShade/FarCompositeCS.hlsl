@@ -131,7 +131,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	if (depth < 1.0 && !SharedData::InInterior && !SharedData::HideSky && !SharedData::InMapMenu) {
 #if defined(SKYLIGHTING)
 		float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);
-		float darkest = SharedData::skylightingSettings.MinDiffuseVisibility;
+		float darkest = lerp(SharedData::skylightingSettings.MinDiffuseVisibility, FarShade::Darkest, smoothstep(9000.0, 14000.0, length(positionWS.xyz)));
 #else
 		float farAway = smoothstep(3000.0, 8000.0, length(positionWS.xyz));
 		float darkest = 0.1;

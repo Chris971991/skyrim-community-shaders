@@ -75,7 +75,7 @@ namespace DovakarnFarShade
 		float heightRange[2];
 		float treeRange, skyStrength;
 		float woodStrength, heightMip;
-		float openLift, pad;
+		float openLift, darkest;
 	};
 	static_assert(sizeof(SkyCB) == 48);
 
@@ -117,12 +117,13 @@ namespace DovakarnFarShade
 		a_data.tanSun = std::tan(std::min(high, kPi / 2 - 0.01f));
 		a_data.sinSun = std::sin(high);
 	}
-	inline void SetSky(SkyCB& a_data, const FarMapHead& a_head, float a_strength, float a_woods, float a_open)
+	inline void SetSky(SkyCB& a_data, const FarMapHead& a_head, float a_strength, float a_woods, float a_open, float a_darkest)
 	{
 		SetPlace(a_data, a_head);
 		a_data.skyStrength = a_strength;
 		a_data.woodStrength = a_woods;
 		a_data.openLift = a_open;
+		a_data.darkest = a_darkest;
 		a_data.heightMip = 0;
 	}
 }

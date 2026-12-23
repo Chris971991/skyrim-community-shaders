@@ -379,7 +379,7 @@ SamplerState Lin : register(s0);
 			{ -h.originX / (h.width * h.unitsPerPoint), -h.originY / (h.height * h.unitsPerPoint) } };
 		std::memcpy(feature.data() + vd.StartOffset, &terrain, sizeof(terrain));
 		SkyCB sky{};
-		SetSky(sky, h, n[9], n[8], n[10]);
+		SetSky(sky, h, n[9], n[8], n[10], 0.04f);
 		const auto fb = Constants(feature.data(), static_cast<UINT>(feature.size())), sb = Constants(&sky, sizeof(sky));
 		context->CSSetConstantBuffers(6, 1, fb.GetAddressOf());
 		context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
@@ -429,17 +429,21 @@ SamplerState Lin : register(s0);
 		for (const auto& name : names)
 			defines.push_back({ name.c_str(), "" });
 		std::mt19937 dice(5);
+		std::vector<uint16_t> depths;
 		const auto made = [&](DXGI_FORMAT a_format, UINT a_numbers) {
 			std::vector<uint16_t> data(size_t(w) * t * a_numbers);
 			for (auto& v : data)
 				v = static_cast<uint16_t>(dice() % 65000);  // never 1: that is the sky's depth
+			if (a_numbers == 1)
+				depths = data;
 			return Target(w, t, a_format, data.data(), w * a_numbers * 2);
 		};
 		std::vector<Target> in;
 		for (int i = 0; i < 14; ++i)
 			in.push_back(i == 4 ? made(DXGI_FORMAT_R16_UNORM, 1) : made(DXGI_FORMAT_R16G16B16A16_UNORM, 4));
 		std::vector<std::vector<uint8_t>> seen;
-		for (const char* file : { "DeferredCompositeCS.hlsl", "FarShade/FarCompositeCS.hlsl" }) {
+		// The last one: Skylighting's least light raised near by, as the look does it at noon
+		for (const auto& [file, least] : { std::pair{ "DeferredCompositeCS.hlsl", 0.04f }, std::pair{ "FarShade/FarCompositeCS.hlsl", 0.04f }, std::pair{ "FarShade/FarCompositeCS.hlsl", 0.15f } }) {
 			ComPtr<ID3DBlob> code;
 			const auto before = std::chrono::steady_clock::now();
 			const auto cs = Compile(Text(file), file, defines, &code);
@@ -457,9 +461,11 @@ SamplerState Lin : register(s0);
 			filled.Set("AmbientSHR", red);
 			filled.Set("AmbientSHG", green);
 			filled.Set("AmbientSHB", blue);
+			if (std::ranges::find(names, "SKYLIGHTING") != names.end())
+				filled.Set("skylightingSettings", least, "MinDiffuseVisibility");
 			filled.Bind();
 			SkyCB sky{};
-			SetSky(sky, h, n[9], n[8], n[10]);
+			SetSky(sky, h, n[9], n[8], n[10], 0.04f);
 			const auto sb = Constants(&sky, sizeof(sky));
 			context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
 			std::vector<ID3D11ShaderResourceView*> views;
@@ -485,8 +491,13 @@ SamplerState Lin : register(s0);
 			std::filesystem::remove("composite.tmp");
 			std::printf("%s: %.3f ms, compiled in %.1f s\n", file, Time(60, all), compile);
 		}
-		const auto *a = reinterpret_cast<const float*>(seen[0].data()), *b = reinterpret_cast<const float*>(seen[1].data());
-		size_t other = 0, bad = 0;
+		const auto *a = reinterpret_cast<const float*>(seen[0].data()), *b = reinterpret_cast<const float*>(seen[1].data()), *raised = reinterpret_cast<const float*>(seen[2].data());
+		size_t other = 0, bad = 0, moved[2]{};
+		for (size_t i = 0; i < size_t(w) * t; ++i) {
+			const float x = 2 * (i % w + 0.5f) / w - 1, y = 2 * (i / w + 0.5f) / t - 1, z = depths[i] / 65535.0f, away = std::sqrt(x * x + y * y + z * z) * reach;
+			if (away < 9000 || away > 14050)
+				moved[away > 9000] += std::memcmp(b + i * 4, raised + i * 4, 16) != 0;
+		}
 		double before = 0, after = 0, most = 0;
 		for (size_t i = 0; i < size_t(w) * t; ++i, a += 4, b += 4) {
 			other += std::memcmp(a, b, 16) != 0;
@@ -495,6 +506,7 @@ SamplerState Lin : register(s0);
 			most = std::max({ most, std::abs(double(a[0]) - b[0]), std::abs(double(a[1]) - b[1]), std::abs(double(a[2]) - b[2]) });
 			after += b[0] + b[1] + b[2];
 		}
+		std::printf("more light in the shade near by: %zu dots within 9,000 units change, %zu past 14,000\n", moved[0], moved[1]);
 		std::printf("dots that differ: %.4f%%, by at most %.7f of 255 steps, not a number or below nothing: %zu, light %.3f of the official\n", 100.0 * other / (size_t(w) * t), most * 255, bad, after / before);
 		return 0;
 	}
