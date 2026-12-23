@@ -1,12 +1,12 @@
 # Dovakarn: builds and runs tools/sunlight/sunlight-test.cpp: the light round the sun, its numbers and its real shaders, without the game.
-#   python tools/sunlight/sunlight-test.py [--cost] [--base <commit>]
+#   python tools/sunlight/sunlight-test.py [--cost [part of a card's name]] [--base <commit>]
 # --cost: instead of the checks, what every pass costs on this PC's graphics card. The base is the commit the last pass (ISHDR.hlsl) is held
 # against: without our part in it, it has to be the very same shader.
 import argparse, pathlib, re, subprocess, sys, tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 ap = argparse.ArgumentParser()
-ap.add_argument("--cost", action="store_true")
+ap.add_argument("--cost", nargs="?", const="", metavar="CARD")
 ap.add_argument("--base", default="9ef06a0eb")
 args = ap.parse_args()
 source = (root / "tools/wind/compile.py").read_text()
@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
     shaders = scope["gather"](root, tmp / "Shaders")
     failed = 0
-    if not args.cost:
+    if args.cost is None:
         base = tmp / "commit"
         base.mkdir()
         tar = subprocess.run(["git", "-C", str(root), "archive", args.base, "package/Shaders", "features"], capture_output=True, check=True).stdout
@@ -39,5 +39,5 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit("\n".join((r.stdout + r.stderr).splitlines()[:40]))
     print("\n".join(l for l in r.stdout.splitlines() if "warning" in l), end="")
     sys.stdout.flush()
-    failed |= subprocess.run([str(tmp / "test.exe"), str(shaders), *(["cost"] if args.cost else [])]).returncode
+    failed |= subprocess.run([str(tmp / "test.exe"), str(shaders), *([] if args.cost is None else ["cost", *([args.cost] if args.cost else [])])]).returncode
     sys.exit(failed)

@@ -666,7 +666,20 @@ int main(int count, char** words)
 {
 	shaders = words[1];
 	const bool cost = count > 2 && std::string_view(words[2]) == "cost";
-	if (!StartGpu(!cost))
+	if (cost && count > 3) {  // another card of this PC, by a part of its name
+		ComPtr<IDXGIFactory1> factory;
+		ComPtr<IDXGIAdapter1> card;
+		Must(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "cards");
+		const std::string wanted = words[3];
+		for (UINT i = 0; !device && factory->EnumAdapters1(i, &card) == S_OK; ++i) {
+			DXGI_ADAPTER_DESC1 desc;
+			card->GetDesc1(&desc);
+			if (std::wstring(desc.Description).find(std::wstring(wanted.begin(), wanted.end())) != std::wstring::npos)
+				Must(D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context), "device");
+		}
+		if (!device)
+			return std::printf("FAIL no such card\n"), 2;
+	} else if (!StartGpu(!cost))
 		return std::printf("FAIL no renderer\n"), 2;
 	if (cost)
 		return Costs(), 0;
