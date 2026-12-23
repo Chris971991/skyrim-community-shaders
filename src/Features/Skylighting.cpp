@@ -1,10 +1,10 @@
 #include "Skylighting.h"
 
 #include "Deferred.h"
+#include "DovakarnShadows.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/ShadowRules.h"
 #include "Dovakarn/ShadowSchedule.h"
-#include "DovakarnShadows.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"
