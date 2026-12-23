@@ -5,7 +5,9 @@
 #include "Dovakarn/ShadowStats.h"
 #include "Dovakarn/LeafShadows.h"
 #include "Dovakarn/SunGather.h"
+#include "Dovakarn/ShadowRules.h"
 #include "DovakarnShadows.h"
+#include "Util.h"
 
 // Dovakarn (GPL-3.0, 2026-12-22): shadow maps drawn every Nth frame, and still casters skipped before the engine builds
 // passes for them. All off by default ([Perf], DovakarnShadows.h).
@@ -62,7 +64,6 @@ namespace DovakarnShadows::Schedule
 
 		constexpr uint32_t kSlots = 8;
 		constexpr uint32_t kMaxBit = 8;            // the property's remembered light bits are its low byte
-		constexpr uint32_t kSkylightingWarmUp = 300;  // frames after a reset with skylighting drawn every frame
 
 		// The shapes a light's last gather took in. Filled on the render thread during the gather, read by the main
 		// scene's register jobs after it.
@@ -179,7 +180,7 @@ namespace DovakarnShadows::Schedule
 
 		bool installed = false;
 		bool inMaskPass = false;
-		uint32_t skylightingFrames = 0;
+		Rules::SkyPace skyPace;
 
 		// this light's draw
 		bool noteMoving = false;
@@ -763,20 +764,11 @@ namespace DovakarnShadows::Schedule
 	bool DrawSkylightingThisFrame(bool a_reset)
 	{
 		if (a_reset)
-			skylightingFrames = 0;
-		const uint32_t every = static_cast<uint32_t>(settings.skylightingEvery);
-		if (skylightingFrames < kSkylightingWarmUp) {
-			++skylightingFrames;
-			statSkyDrawn++;
-			return true;
-		}
-		// on the frames between the far cascade's (which draws on multiples)
-		if (every <= 1 || !installed || frame % every == every - 1) {
-			statSkyDrawn++;
-			return true;
-		}
-		statSkyKept++;
-		return false;
+			skyPace.Restart();
+		const auto eye = Util::GetEyePosition();
+		const bool draw = skyPace.Draw(installed ? settings.skylightingEvery : 1, frame, { eye.x, eye.y, eye.z });
+		(draw ? statSkyDrawn : statSkyKept)++;
+		return draw;
 	}
 
 	void LogStats()
@@ -790,6 +782,7 @@ namespace DovakarnShadows::Schedule
 			statSkyDrawn, statSkyKept);
 		SunGather::LogStats();
 		Leaves::LogStats();
+		LogPrePass(statFrames);
 		ResetStats();
 	}
 

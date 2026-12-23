@@ -51,6 +51,44 @@ namespace DovakarnShadows::Rules
 		       Inside(a_now.front, a_now.back, a_frozen.front, a_frozen.back, std::fabs(along) + turn);
 	}
 
+	// Skylighting's height map, 10,000 units wide round the eye: which frames draw it ([Perf] SkylightingEvery). Its probes average what they
+	// are shown, so the frames between are not missed; but ground that comes in at the edge has to have been looked at often enough
+	// by the time one sees it well. So the way since the last drawing counts too: 12 units, which is every 2nd frame at a run and 60 frames a second,
+	// every one at a gallop or in a fall. With SkylightingEven new ground is then lit rightly as soon as with a drawing every frame before
+	// (tools/dovakarn-tests/sky-row.py: light off by 10, 7 and 4 hundredths after 200, 300 and 400 frames, before 4, 9 and 3).
+	class SkyPace
+	{
+	public:
+		static constexpr uint32_t kWarmUp = 300;  // frames after a new place that all draw it
+		static constexpr float kStep = 12.0f, kNewPlace = 1000.0f;
+
+		void Restart() { warm = 0; }
+		// Once a frame, with the eye's place and a frame count (the far shadow map draws on its multiples, this on the frames before)
+		bool Draw(int a_every, uint32_t a_frame, const V3& a_eye)
+		{
+			if (Length(Sub(a_eye, last)) > kNewPlace)
+				warm = 0;  // moved there without a loading screen
+			way += Length(Sub(a_eye, last));
+			last = a_eye;
+			if (warm < kWarmUp)
+				++warm;
+			else if (const auto every = static_cast<uint32_t>(a_every); a_every > 1 && a_frame % every != every - 1 && way < kStep)
+				return false;
+			way = 0;
+			return true;
+		}
+
+	private:
+		V3 last;
+		float way = 0;
+		uint32_t warm = 0;
+	};
+
+	// Which point of its row of directions a drawing of that map takes ([Perf] SkylightingEven). Each drawing covers one quarter of the map, in
+	// turn, so with a new point for each a probe sees every 4th only, and those lie badly: they creep from the horizon to the zenith in 51 steps,
+	// and new ground is lit by one part of the sky first. With one point for all four quarters a probe walks the row as it is meant.
+	inline uint32_t SkyPoint(uint32_t a_drawing, bool a_even) { return a_even ? a_drawing / 4 : a_drawing; }
+
 	// An image of the far map is worth making only when a later frame shows it. Epic's far map reaches 50,000 units out, so a view
 	// that turns quickly is off its ground by the next frame: every frame would make an image, copy it, and throw it away. After an
 	// image no frame has shown, the map is drawn the plain way for 2 frames, then 4, 8 and 16, before the next try.
