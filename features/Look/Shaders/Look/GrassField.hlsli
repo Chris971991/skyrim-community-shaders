@@ -10,7 +10,7 @@
 
 static const float4 kFieldNumbers[24] = {
 	// w3 autumn steppe
-	float4(0.58, 0.56, 0.65, 1.12), float4(0.8, 0.35, 0.9, 0), float4(1.2, 1, 0.6, 0.4), float4(1.07, 1.01, 0.56, 0.9), float4(0.92, 0.55, 0.35, 0.3), float4(1.45, 1.3, 0.95, 0),
+	float4(0.58, 0.56, 0.65, 1.12), float4(0.8, 0.35, 0.9, 0), float4(1.19, 1, 0.66, 0.4), float4(1.06, 1.01, 0.61, 0.9), float4(0.92, 0.56, 0.39, 0.3), float4(1.45, 1.3, 0.95, 0),
 	// d2 russet tundra
 	float4(0.62, 0.45, 0.65, 1.12), float4(0.8, 0.35, 0.9, 0), float4(1.2, 1, 0.58, 0.4), float4(1.09, 1.01, 0.55, 0.9), float4(1, 0.55, 0.32, 0.3), float4(1.45, 1.3, 0.95, 0),
 	// d3 green and gold
@@ -108,11 +108,27 @@ bool IsFlatGrass(float3 vertexColour)
 	return all(abs(vertexColour - kFlatGrass) < 0.5 / 255);
 }
 
-// The same field on them, in the middle of a blade, before the vertex colour is laid on (its blue tint goes, its light stays)
+// How much brighter the real grass is than its flat picture, under the same light on the same ground (drawn both ways and measured: the generator
+// makes its pictures darker than the grass's own). With it, and the light through a blade below, no edge shows where the real grass ends
+static const float3 kRealGrass = 1.12;
+
+// The same field on them, in the middle of a blade, before the vertex colour is laid on: that only marks them, so it is taken out again
 float3 FlatGrassColour(float3 blade, float3 place)
 {
-	float3 hue = FieldColour(blade, FieldAt(place.xy), FieldHash(floor(place.xy / 70)), 0.6);
-	return hue * lerp(1, FieldLight(kFlatGrass) / kFlatGrass, FieldDry(blade)) * (1 + LookField.w);
+	return FieldColour(blade, FieldAt(place.xy), FieldHash(floor(place.xy / 70)), 0.6) * kRealGrass / kFlatGrass * (1 + LookField.w);
+}
+
+// The sun's light through a blade, which RunGrass.hlsl gives the real grass and nothing gave the flat one: what the blade adds to it (its picture,
+// painted, the vertex colour on it), and how much there is of it (`rolloff` as in RunGrass.hlsl)
+float3 FlatGrassThrough(float3 blade, float3 painted)
+{
+	return lerp(painted, FieldLight(painted), FIELD_THROUGH * FieldDry(blade));
+}
+float FlatGrassSoft(float towardsSun, float rolloff)
+{
+	float2 t = float2(saturate((rolloff + towardsSun) / (1 + rolloff)), saturate(towardsSun));
+	float2 bent = t * t * (3 - 2 * t);
+	return saturate(bent.x - bent.y);
 }
 
 #endif  // __GRASSFIELD_HLSLI__
