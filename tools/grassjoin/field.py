@@ -12,7 +12,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 work = root.parents[2]
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
-ap.add_argument("--cache", default=str(work / "local-tools/grass-cache/out/2026-12-13/veryThick/Data/Grass"))
+ap.add_argument("--cache", default=str(work / "local-tools/grass-cache/out/veryThick/Data/Grass"))
 ap.add_argument("--data", default=r"C:\Games\steamapps\common\Skyrim Special Edition - Dovahzul\Data")
 ap.add_argument("--at", default="17000,24500")
 ap.add_argument("--heading", type=float, default=172)

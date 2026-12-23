@@ -213,14 +213,14 @@ int main(int argc, char** argv)
 	std::printf("wholly behind hills: %zu groups, %.2f million tufts\n", hiddenGroups, hiddenTufts / 1e6);
 
 	// ---- shaders ----
-	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr } };
+	const std::vector<D3D_SHADER_MACRO> served{ { "GRASS_LIGHTING", nullptr }, { "WIND", nullptr }, { "GRASS_COLLISION", nullptr }, { "LOOK", nullptr } };
 	auto before = served;
 	before.push_back({ "RENDER_DEPTH", nullptr }), before.push_back({ "DO_ALPHA_TEST", nullptr });
 	const Vs plain = MakeVs(served, false), joined = MakeVs(served, true), plainDepth = MakeVs(before, false), joinedDepth = MakeVs(before, true);
 	const auto layout = MakeLayout(plain);
 	const auto depthPs = Pixel("RunGrass.hlsl", before);
 	auto all = served;
-	for (const char* name : { "DYNAMIC_CUBEMAPS", "CLOUD_SHADOWS", "LIGHT_LIMIT_FIX", "ISL", "LOD_BLENDING", "WETNESS_EFFECTS", "TERRAIN_BLENDING", "TERRAIN_SHADOWS", "SKYLIGHTING", "IBL", "SSS", "SCREEN_SPACE_SHADOWS", "LOOK" })
+	for (const char* name : { "DYNAMIC_CUBEMAPS", "CLOUD_SHADOWS", "LIGHT_LIMIT_FIX", "ISL", "LOD_BLENDING", "WETNESS_EFFECTS", "TERRAIN_BLENDING", "TERRAIN_SHADOWS", "SKYLIGHTING", "IBL", "SSS", "SCREEN_SPACE_SHADOWS" })
 		all.push_back({ name, nullptr });
 	const auto realPs = Pixel("RunGrass.hlsl", all);
 	const auto code = CompileBlob(R"(
@@ -298,6 +298,7 @@ O main(float4 p : SV_POSITION, float3 w : W) { O o; float3 n = normalize(cross(d
 		context->VSSetConstantBuffers(3, 1, cbLand.GetAddressOf()), context->PSSetConstantBuffers(3, 1, cbLand.GetAddressOf());
 		context->IASetInputLayout(nullptr);
 		context->Draw((side - 1) * (side - 1) * 6, 0);
+		context->VSSetConstantBuffers(3, 1, cbLook.GetAddressOf());
 	};
 
 	std::size_t drawnTufts = 0, drawnGroups = 0;
