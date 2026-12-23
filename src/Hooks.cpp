@@ -7,6 +7,7 @@
 #include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/CardWatch.h"
 #include "Dovakarn/CardWatchGame.h"
+#include "Dovakarn/GpuParts.h"
 #include "Dovakarn/ShadowGroups.h"
 #include "Dovakarn/Sunlight.h"
 #include "Globals.h"
@@ -865,6 +866,7 @@ namespace Hooks
 			{
 				CurrentlyDispatchedComputeShader = shader;
 				CurrentComputeShaderTechniqueId = techniqueId;
+				DovakarnShadows::Gpu::NamedScope scope([&] { return std::string(shader && shader->name ? shader->name : "a compute pass of Skyrim's"); });  // Dovakarn: Skyrim's own compute passes by their names
 				func(shader, techniqueId, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
 				CurrentlyDispatchedComputeShader = nullptr;
 				CurrentComputeShaderTechniqueId = 0;

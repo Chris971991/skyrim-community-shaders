@@ -544,3 +544,15 @@ A field is not one colour (2026-12-23, branch dovakarn/grassfield on top of dova
 - Costs, compiled: the lit vertex shader 803 to 988 instructions, the depth pass's 804 to 914, the lit pixel 806 to 898, the depth pixel none.
 - tools/look/look-test.py: wheat, olive and rust by place, green grass untouched, off is off; rosy, violet and yellow flowers, white
   tufts and green leaves keep their colour in every place; each with planted faults.
+
+What the card really pays (2026-12-23, branch dovakarn/card on top of dovakarn/one-4).
+- The card's table (GpuParts) lays its time stamps end to end, so a card that waits for the main thread shows the wait as the cost of whatever part
+  was open. "ImageBasedLighting 2.04 ms" in Windhelm was that: the pass itself takes 0.004 ms. src/Dovakarn/KeepBusy.h: with ShadowStats=1 and
+  [Perf] CardFull=1 the card gets a load of its own at the start of each frame, just large enough that the main thread always waits for the card.
+  The load is left out of the table's rows and total. A test aid only: never served, and no frames a second are read while it is on.
+- Skyrim's own compute passes stand in the table by their names (ISVolumetricLightingGenerateCS and so on). "everything else: people and creatures"
+  with five draws was the light shafts' volume under the name of what the shadow maps drew last.
+- src/Dovakarn/CardCuts.h: work left out because nothing reads its result, each behind a key in [Perf], read while the game runs.
+  IblOnlyWhenOn=1 (0: as Community Shaders): the image based light's two passes run only while something uses them, which is its own switch
+  or Effects 11's light shafts.
+- tools/dovakarn-tests/keep-busy.py (needs a graphics card) and card-cuts.py: both with a planted fault for every check.
