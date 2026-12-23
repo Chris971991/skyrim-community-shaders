@@ -64,6 +64,7 @@ namespace
 			kind.cloudy = flags.any(Flag::kCloudy) ? 1.0f : 0.0f;
 			kind.rain = flags.any(Flag::kRainy) ? 1.0f : 0.0f;
 			kind.snow = flags.any(Flag::kSnow) ? 1.0f : 0.0f;
+			kind.reach = DovakarnLook::ReachWeather(a_weather->GetFormID()) ? 1.0f : 0.0f;  // (Skyrim.esm is always the first file)
 		}
 		return kind;
 	}
@@ -90,10 +91,13 @@ Look::Switches Look::Read()
 	t.curve = number("Curve", 1, 0, 1.5f);
 	t.night = number("Night", 1, 0, 1);
 	t.moon = number("Moon", 1.5f, 0, 3);
+	t.shade = number("Shade", 1, 0, 2);
+	t.fogLight = number("FogLight", 1, 0, 1.5f);
 	t.land = number("Land", 1, 0, 1.5f);
 	t.air = number("Air", 1, 0, 1);
 	t.airThick = number("AirThick", 1, 0, 4);
 	t.airHeight = number("AirHeight", 1, 0.1f, 10);
+	t.airReach = number("AirReach", 1, 0, 1);
 	t.sunGlow = number("SunGlow", 1, 0, 4);
 	t.farLeaves = number("FarLeaves", 1, 0, 2);
 	t.farSharpen = number("FarSharpen", 1, 0, 1);
@@ -119,8 +123,8 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} Land={} Air={} AirThick={} AirHeight={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
-		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.land, t.air, t.airThick, t.airHeight, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} Shade={} FogLight={} Land={} Air={} AirThick={} AirHeight={} AirReach={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
+		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.shade, t.fogLight, t.land, t.air, t.airThick, t.airHeight, t.airReach, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.grade,
 		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade,
 		switches.log);
 }
@@ -300,6 +304,7 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 		moment.fog = game;
 		moment.horizon = ToRgb(a_sky->skyColor[Colour::kHorizon]);
 		moment.skyLower = ToRgb(a_sky->skyColor[Colour::kSkyLower]);
+		moment.ambient = ToRgb(a_sky->skyColor[Colour::kAmbient]);
 		if (a_sky->sun && a_sky->sun->root) {
 			RE::NiPoint3 sun = a_sky->sun->root->local.translate;
 			if (sun.Unitize() > 1e-3f)
@@ -310,7 +315,7 @@ void Look::OnSkyUpdateColors(RE::Sky* a_sky)
 		const auto leaving = a_sky->lastWeather ? KindOf(a_sky->lastWeather) : coming;
 		const float changed = a_sky->lastWeather ? std::clamp(a_sky->currentWeatherPct, 0.0f, 1.0f) : 1.0f;
 		moment.kind = { DovakarnLook::Mix(leaving.cloudy, coming.cloudy, changed), DovakarnLook::Mix(leaving.rain, coming.rain, changed),
-			DovakarnLook::Mix(leaving.snow, coming.snow, changed) };
+			DovakarnLook::Mix(leaving.snow, coming.snow, changed), DovakarnLook::Mix(leaving.reach, coming.reach, changed) };
 
 		if (const auto* climate = a_sky->currentClimate) {
 			const auto& timing = climate->timing;  // tens of minutes
@@ -369,10 +374,10 @@ void Look::Reset()
 		const auto& m = moment;
 		const auto through = [&](float a_distance) { return (1 - DovakarnLook::Through(now, a_distance)[1] * (1 - game.Hidden(DovakarnLook::kStart))) * 100; };
 		logger::info("[Dovakarn look] {}; main thread {:.1f} microseconds each of {} times in {} frames; hour: dawn {:.2f} day {:.2f} dusk {:.2f} night {:.2f}; cloudy {:.2f} "
-					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
+					 "rain {:.2f} snow {:.2f}; day grade {:.2f}; shade at noon {:.2f}; the Reach {:.2f}; fire {:.2f}, sun up {:.2f}; of the sun's light {:.2f}, of the sky's {:.2f}; the game's fog {:.0f} to {:.0f}, power {:.2f}, most {:.2f}, ours for water {:.0f} to {:.0f}, power {:.2f}; "
 					 "green hidden at 25,000 {:.0f}% (game {:.0f}%), 46,000 {:.0f}% ({:.0f}%), 100,000 {:.0f}% ({:.0f}%); horizon {:.2f} {:.2f} {:.2f}; camera at {:.0f}",
 			m.air ? "outside" : "as it was here", cost.updates ? static_cast<double>(cost.ticks) * 1e6 / static_cast<double>(frequency.QuadPart) / cost.updates : 0.0, cost.updates, cost.frames,
-			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.fire[0], now.fire[3], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
+			m.hour.dawn, m.hour.day, m.hour.dusk, m.hour.night, m.kind.cloudy, m.kind.rain, m.kind.snow, now.grade[0], now.mist[3], m.kind.reach, now.fire[0], now.fire[3], land.sun, land.sky, game.from, game.to, game.power, game.most, ours.from,
 			ours.to, ours.power, through(25000), game.Hidden(25000) * 100, through(46000), game.Hidden(46000) * 100, through(100000), game.Hidden(100000) * 100, m.horizon[0],
 			m.horizon[1], m.horizon[2], m.cameraHeight);
 		cost = {};
@@ -437,7 +442,7 @@ void Look::Bind()
 void Look::BeginPicture()
 {
 	Bind();
-	pictureHasDepth = loaded && (now.fire[0] > 0 || now.airColour[3] > 0);
+	pictureHasDepth = loaded && (now.fire[0] > 0 || now.airColour[3] > 0 || now.mist[3] > 0);
 	if (!pictureHasDepth)
 		return;
 	// The engine takes the depth off its targets before it finishes the picture (Main_PostProcessing), so it can be read here; behind an upscaler it is as big as the picture by now.

@@ -189,7 +189,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		if defined(LOOK)
 	float flame = 0, lookDepth = 0;
-	[branch] if ((LookFire.x > 0 || LookAirColour.w > 0) && !isHDR)
+	[branch] if ((LookFire.x > 0 || LookAirColour.w > 0 || LookMist.w > 0) && !isHDR)
 	{
 		uint2 depthSize;
 		SharedData::DepthTexture.GetDimensions(depthSize.x, depthSize.y);
@@ -216,6 +216,10 @@ PS_OUTPUT main(PS_INPUT input)
 
 #		if defined(LOOK)
 	// Before the game's own fades, so a fade to black or white is what it was
+	[branch] if (LookMist.w > 0 && !isHDR)
+	{
+		outputColor = Look::Shade(outputColor, lookDepth);
+	}
 	[branch] if (LookGrade.x > 0 && !isHDR)
 	{
 		outputColor = Look::Grade(outputColor);
