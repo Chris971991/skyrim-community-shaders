@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 
 namespace DovakarnLook
 {
@@ -494,14 +495,16 @@ namespace DovakarnLook
 	 * First what it sees itself. A lantern under the little roof of a market stall sees next to nothing, as a torch deep in a gate does, and yet it
 	 * hangs in a square in full sun and would paint it orange. So a lamp that sees little asks from four points round it too, a few steps out, and the
 	 * second best of them counts: open sky on two sides means a roof no bigger than a stall's, with its back to a house or not; on one side alone it is
-	 * the mouth of an arch, and on none a hall, a gate or a narrow street. A point behind a wall counts as dark.
+	 * the mouth of an arch, and on none a hall, a gate or a narrow street. A point behind a wall counts as dark; behind a counter or a crate, which a
+	 * second ray a step higher up clears, it does not: the lantern on the ground behind a trading post's counter is in no cellar.
 	 */
 	struct SkyLook
 	{
-		static constexpr int kSides = 4, kWays = kSkyRays + kSides, kRays = kWays + kSides * kSkyRays / 2;
+		static constexpr int kSides = 4, kUp = kSkyRays + kSides, kWays = kUp + 1 + kSides, kRays = kWays + kSides * kSkyRays / 2;
 		static constexpr float kClear = 40;     // a ray starts this far from the flame: past its own bowl or bracket
 		static constexpr float kFar = 2500;     // and ends here: a wall further off hides next to no sky
 		static constexpr float kAside = 160;    // how far out the four points are: past the edge of a stall's roof, and still in the arch of a town's gate
+		static constexpr float kOver = 70;      // a step higher up: over a counter, and still under the roof a lantern hangs from
 		static constexpr float kEnough = 0.6f;  // who sees this much stands in the open anyway
 
 		struct Ray
@@ -512,7 +515,8 @@ namespace DovakarnLook
 
 		int ray = 0, open = 0, counted = 0;
 		std::array<int, kSides> asideOpen{}, asideCounted{};
-		std::array<bool, kSides> shut{};
+		std::array<bool, kSides> shut{}, low{};  // low: only at the lamp's own height
+		bool lid = false;                        // right above the lamp
 
 		static Rgb Side(int number)
 		{
@@ -527,9 +531,15 @@ namespace DovakarnLook
 			if (ray < kSkyRays)
 				return { {}, SkyRay(ray), kClear, kFar };
 			const Rgb side = Side(ray);
-			if (ray < kWays)
+			if (ray < kUp)
 				return { {}, side, kClear, kAside };
-			return { { side[0] * kAside, side[1] * kAside, 0 }, SkyRay((ray - kWays) / kSides * 2 + ray % 2), 0, kFar };  // (half of the directions from each)
+			if (ray == kUp)
+				return { {}, { 0, 0, 1 }, 10, kOver };
+			const int number = (ray - kUp - 1) % kSides;
+			const Rgb out = Side(number);
+			if (ray < kWays)
+				return { { 0, 0, kOver }, out, 0, kAside };
+			return { { out[0] * kAside, out[1] * kAside, low[number] ? kOver : 0 }, SkyRay((ray - kWays) / kSides * 2 + number % 2), 0, kFar };  // (half of the directions from each)
 		}
 
 		/** @brief What the ray met. a_counts: false for what moves about, people and clutter, which says nothing either way. */
@@ -537,12 +547,29 @@ namespace DovakarnLook
 		{
 			if (ray < kSkyRays)
 				counted += a_counts, open += a_counts && a_open;
-			else if (ray < kWays)
+			else if (ray < kUp)
 				shut[ray % kSides] = a_counts && !a_open;
-			else
-				asideCounted[ray % kSides] += a_counts, asideOpen[ray % kSides] += a_counts && a_open;
-			for (++ray; ray >= kWays && ray < kRays && shut[ray % kSides];)
-				++ray;
+			else if (ray == kUp)
+				lid = a_counts && !a_open;
+			else {
+				const int number = (ray - kUp - 1) % kSides;
+				if (ray >= kWays)
+					asideCounted[number] += a_counts, asideOpen[number] += a_counts && a_open;
+				else if (!a_counts || a_open)
+					shut[number] = false, low[number] = true;
+			}
+			while (++ray < kRays && !Needed()) {}
+		}
+
+		/** @brief Over a counter only where one is in the way and nothing is right above; behind a wall not at all. */
+		bool Needed() const
+		{
+			if (ray < kUp)
+				return true;
+			if (ray == kUp)
+				return std::ranges::any_of(shut, std::identity{});
+			const bool behind = shut[(ray - kUp - 1) % kSides];
+			return ray < kWays ? behind && !lid : !behind;
 		}
 
 		/** @brief The share. a_round: how far the four points count, 0 (what it sees itself) to 1. a_before: the answer where nothing said anything. */

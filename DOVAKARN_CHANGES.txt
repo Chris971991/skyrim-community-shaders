@@ -710,9 +710,11 @@ the night needs, and Windhelm's forge painted its yard orange at noon. Part of t
   the strongest is in the sun), DayFireReach=130 (how far it reaches then, in units), DayFireShade=0.2 (the share of sky up to which a place is dark
   enough for all of a lamp's light), DayFireRound=1 (0 to 1, below). Log=1 says how many were taken down, the strongest by number, and what it costs.
 - 2026-12-24, branch dovakarn/farlamps: a lamp that sees little sky itself asks from four points round it too, 160 units out (SkyLook in LookAir.h, at
-  most 36 more rays), and the second best of them counts. The lantern under a market stall's little roof took its roof for a dark arch and painted the
+  most 41 more rays), and the second best of them counts. The lantern under a market stall's little roof took its roof for a dark arch and painted the
   sunny square round it orange at noon; now it gives way as a lamp on a post does. A torch in a gate's arch, a hall, or a stall in the deep shade between
-  cliffs keeps all of its light. tools/look/look-test.py: seven places built of boxes, with three planted faults.
+  cliffs keeps all of its light. A side that something blocks at the lamp's own height is tried once more from 70 units higher, unless something is
+  right above the lamp: the lantern low behind a trading post's counter stands in no cellar. tools/look/look-test.py: nine places built of boxes, with
+  five planted faults.
 - tools/look/look-test.py: the rule over every strength, reach, share of sky, weather and minute of the day, with six planted faults.
 
 Wood, windows and the moon by night (2026-12-23, branch dovakarn/dayfire). Part of the look. At 23:00 planks, shingles and bark came out violet, and the

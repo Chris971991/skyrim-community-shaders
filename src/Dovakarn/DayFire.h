@@ -9,7 +9,8 @@
 // night and indoors. The flames themselves, their glow pictures and their colour stay.
 //
 // How much sky a lamp sees is found with 16 rays upwards from it, looked at again now and then. One that sees little asks from four points round it as
-// well (SkyLook in LookAir.h): the lantern under a market stall's little roof hangs in a sunny square and gives way, a torch in a gate's arch does not.
+// well (SkyLook in LookAir.h): the lantern under a market stall's little roof, or low behind its counter, stands in a sunny square and
+// gives way, a torch in a gate's arch does not.
 // Every player's game has the same walls, lamps, hour and weather, so all of them see the same light.
 //
 // What does what by day:
