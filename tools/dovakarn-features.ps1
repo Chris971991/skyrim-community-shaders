@@ -12,8 +12,10 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # the wind in them, copied under names of their own (last lines here; why: DOVAKARN-BUILD.md).
 # Look (2026-12-23): Dovakarn's own (day grade, air past 12,000 units, far trees and snow, grass by day, the sky's dither). Seven
 # of this fork's shaders carry it under names of their own too; which file goes under which names: $ours, below.
-# FarShade (2026-12-23): Dovakarn's own (shade and sky light of the far world). Its three shaders lie in package\Shaders\FarShade; its
+# FarShade (2026-12-23): Dovakarn's own (shade and sky light of the far world). Its shaders lie in package\Shaders\FarShade; its
 # maps (textures\dovakarn\farshade\<World>.<128|64>.far) are baked from the distant views the server serves: tools\farshade\bake.py.
+# The far lamps' two (2026-12-24, FarLamps.h) lie there too; their files (<World>.lamps, beside the maps) come out of the load order:
+# tools\farshade\lamps.py.
 # Joined grass (2026-12-23): Dovakarn's own (GrassJoin.h). RunGrass.hlsl under one more name, and package\Shaders\GrassJoin.
 # The ground's relief (2026-12-23): Dovakarn's own (GroundDepth.h). Lighting.hlsl under one more name, and package\Shaders\Ground. The height
 # pictures come with the mod they belong to, not from here.

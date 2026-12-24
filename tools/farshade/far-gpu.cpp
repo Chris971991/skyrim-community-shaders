@@ -6,13 +6,16 @@
 //   far-gpu <Shaders> composite <map.far> <numbers.f32> <width> <height> <reach> <defines,...>
 //      the official composite and ours on the same made-up targets, every dot within 1.7 x reach units of the camera: the time of
 //      both, and how many dots differ
+//   far-gpu <Shaders> lamps ...   see Lamps() below
 // numbers.f32: sun x y z, camera x y, end of real shadows, softness, strength, woods, sky strength, open lift
+#include "../../src/Dovakarn/FarLampsMap.h"
 #include "../../src/Dovakarn/FarShadeMap.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -265,6 +268,288 @@ struct Filled
 	}
 };
 
+// far-gpu <Shaders> lamps <map.far> <numbers.f32> <World.lamps> <here> <view.bin> <p.f32> <out> [defines,... or LISTONLY]
+//   the composite on a view whose dots are given (lamps-test.py writes it), with the lamps FarLamps.cpp would hand to it, and then the points.
+//   Writes <out>.lit (the composite), <out>.points (the same with the points on it), <out>.lamps (every burning lamp: number, light, 1 / reach squared; LISTONLY: nothing else)
+struct Seen
+{
+	uint32_t size[2];
+	float viewProj[16], viewProjInverse[16], viewInverse[16], proj[16], camera[4];
+};
+struct How
+{
+	float seconds, hour[4], start, end;
+	float share;      // 1: as in the game, less what it burns itself; 0: every lamp in full
+	float points, night, least, fog[4], ambient[3];
+	float cellCount;  // then x, y of each loaded cell
+};
+
+int Lamps(char** argv, int argc, const Map& map, const std::vector<float>& n)
+{
+	namespace fl = DovakarnFarLamps;
+	const auto bytes = Bytes<uint8_t>(argv[5]);
+	fl::File file;
+	if (!file.Read(bytes.data(), bytes.size())) {
+		std::printf("FAIL %s is not a whole file of lamps\n", argv[5]);
+		return 2;
+	}
+	const auto view = Bytes<uint8_t>(argv[7]);
+	Seen see{};
+	std::memcpy(&see, view.data(), sizeof(see));
+	const UINT w = see.size[0], t = see.size[1];
+	const auto pf = Bytes<float>(argv[8]);
+	How how{};
+	std::memcpy(&how, pf.data(), sizeof(how));
+	const float* cells = pf.data() + sizeof(how) / 4;
+	const std::string out = argv[9];
+	std::vector<std::string> names;
+	for (std::string rest = argc > 10 ? argv[10] : ""; !rest.empty();) {
+		const auto cut = rest.find(',');
+		names.push_back(rest.substr(0, cut));
+		rest = cut == std::string::npos ? "" : rest.substr(cut + 1);
+	}
+	std::vector<D3D_SHADER_MACRO> defines;
+	for (const auto& name : names)
+		defines.push_back({ name.c_str(), "" });
+
+	const int here = file.World(argv[6]);
+	const auto burning = fl::Choose(file.lamps, file.head.lampTwins, here), shown = fl::Choose(file.points, file.head.pointTwins, here);
+	fl::Grid grid;
+	grid.Build(file.lamps, burning);
+	std::vector<fl::LampPlace> places;
+	std::vector<fl::LampLight> lights;
+	std::vector<std::array<float, 3>> tints;
+	for (const auto& region : file.regions) {
+		float tint[3];
+		fl::ByHour(region, how.hour, tint);
+		tints.push_back({ tint[0], tint[1], tint[2] });
+	}
+	const auto loaded = [&](const float* a_at) {
+		for (int i = 0; i < int(how.cellCount); ++i)
+			if (cells[i * 2] == std::floor(a_at[0] / 4096) && cells[i * 2 + 1] == std::floor(a_at[1] / 4096))
+				return true;
+		return false;
+	};
+	std::ofstream told(out + ".lamps", std::ios::binary);
+	for (const auto i : burning) {
+		const auto& l = file.lamps[i];
+		float square = 0;
+		for (int k = 0; k < 3; ++k)
+			square += (l.at[k] - see.camera[k]) * (l.at[k] - see.camera[k]);
+		float share = 1;
+		if (how.share > 0) {
+			if (l.world == here && loaded(l.at))
+				share -= fl::NearShare(square, l.reach, how.start, how.end, l.flags & fl::kNeverFades);
+			share *= fl::Flicker(l, how.seconds, std::sqrt(square));
+		}
+		const float white[3]{ 1, 1, 1 };
+		float tint[3];
+		std::copy_n(l.region == 0xFFFF ? white : tints[l.region].data(), 3, tint);
+		places.push_back({ { l.at[0], l.at[1], l.at[2] }, l.reach });
+		lights.push_back(share > 0 ? fl::Shine(l, share, tint, 1, 1) : fl::LampLight{});
+		const float number = float(i);
+		told.write(reinterpret_cast<const char*>(&number), 4).write(reinterpret_cast<const char*>(&lights.back()), 16);
+	}
+	told.close();
+	std::printf("%zu lamps burn of %zu, %zu points, %u x %u squares, at most %u in one, %u left out\n", burning.size(), file.lamps.size(), shown.size(), grid.width, grid.height, grid.most, grid.over);
+
+	if (!names.empty() && names[0] == "LISTONLY")
+		return 0;
+
+	const auto typed = [&](const void* a_data, size_t a_bytes, DXGI_FORMAT a_format, UINT a_stride) {
+		const bool structured = a_format == DXGI_FORMAT_UNKNOWN;
+		D3D11_BUFFER_DESC d{ UINT(a_bytes), D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, structured ? UINT(D3D11_RESOURCE_MISC_BUFFER_STRUCTURED) : 0, structured ? a_stride : 0 };
+		D3D11_SUBRESOURCE_DATA init{ a_data, 0, 0 };
+		ComPtr<ID3D11Buffer> b;
+		Must(device->CreateBuffer(&d, &init, &b), "lamps");
+		D3D11_SHADER_RESOURCE_VIEW_DESC v{};
+		v.Format = a_format;
+		v.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		v.Buffer.NumElements = UINT(a_bytes / a_stride);
+		ComPtr<ID3D11ShaderResourceView> srv;
+		Must(device->CreateShaderResourceView(b.Get(), &v, &srv), "lamps view");
+		return srv;
+	};
+	const auto squares = typed(grid.squares.data(), grid.squares.size() * 4, DXGI_FORMAT_R32_UINT, 4), list = typed(grid.list.data(), grid.list.size() * 4, DXGI_FORMAT_R32_UINT, 4);
+	const auto place = typed(places.data(), places.size() * 16, DXGI_FORMAT_R32G32B32A32_FLOAT, 16), light = typed(lights.data(), lights.size() * 16, DXGI_FORMAT_R32G32B32A32_FLOAT, 16);
+
+	// The view's dots: depth, then normal and smoothness, albedo, the light so far, the sky's part of it
+	const auto* dots = reinterpret_cast<const float*>(view.data() + sizeof(see));
+	const size_t count = size_t(w) * t;
+	Target depth(w, t, DXGI_FORMAT_R32_FLOAT, dots, w * 4), normals(w, t, DXGI_FORMAT_R32G32B32A32_FLOAT, dots + count, w * 16), albedo(w, t, DXGI_FORMAT_R32G32B32A32_FLOAT, dots + count * 5, w * 16),
+		masks(w, t, DXGI_FORMAT_R32G32B32A32_FLOAT, dots + count * 13, w * 16), vanilla(w, t, DXGI_FORMAT_R16G16B16A16_FLOAT), motion(w, t, DXGI_FORMAT_R16G16_FLOAT);
+	ComPtr<ID3DBlob> code;
+	const auto cs = Compile(Text("FarShade/FarCompositeCS.hlsl"), "FarCompositeCS", defines, &code);
+	Filled filled(code.Get());
+	const float dim[4]{ float(w), float(t), 1.0f / w, 1.0f / t }, one[4]{ 1, 1, 1, 1 };
+	const auto whole = [](const float* a) { std::array<float, 16> m; std::copy_n(a, 16, m.data()); return m; };
+	filled.Set("CameraViewProjInverse", whole(see.viewProjInverse));
+	filled.Set("CameraViewInverse", whole(see.viewInverse));
+	filled.Set("CameraPosAdjust", see.camera);
+	filled.Set("BufferDim", dim);
+	filled.Set("DynamicResolutionParams2", one);
+	const float red[4]{ how.ambient[0], 0, 0, 0 }, green[4]{ how.ambient[1], 0, 0, 0 }, blue[4]{ how.ambient[2], 0, 0, 0 };
+	filled.Set("AmbientSHR", red);
+	filled.Set("AmbientSHG", green);
+	filled.Set("AmbientSHB", blue);
+	if (std::ranges::find(names, "SKYLIGHTING") != names.end())
+		filled.Set("skylightingSettings", how.night > 0 ? 0.04f + (how.least - 0.04f) * how.night : 0.04f, "MinDiffuseVisibility");  // the look's own, whether the lamps are on or not
+	filled.Bind();
+	float strength = n[9], darkest = 0.04f;
+	if (pf[7] >= 0)  // (below 0: the far sky as it was before the lamps)
+		AtNight(strength, darkest, how.least, how.night);
+	SkyCB sky{};
+	SetSky(sky, map.head, strength, n[8], n[10], darkest);
+	const auto sb = Constants(&sky, sizeof(sky));
+	context->CSSetConstantBuffers(7, 1, sb.GetAddressOf());
+	ID3D11ShaderResourceView* views[14]{ nullptr, albedo.srv.Get(), normals.srv.Get(), masks.srv.Get(), depth.srv.Get() };
+	context->CSSetShaderResources(0, 14, views);
+	ID3D11ShaderResourceView* maps[3]{ map.heights.Get(), map.trees.Get(), map.sky.Get() };
+	context->CSSetShaderResources(20, 3, maps);
+	context->CSSetShader(cs.Get(), nullptr, 0);
+	const auto draw = [&](bool a_lamps, const std::string& a_to, int a_times = 0) {
+		fl::LampsCB lcb;
+		ID3D11ShaderResourceView* ours[4]{};
+		lcb.night = how.night;
+		if (a_lamps) {
+			lcb.origin[0] = grid.origin[0], lcb.origin[1] = grid.origin[1];
+			lcb.size[0] = grid.width, lcb.size[1] = grid.height;
+			ours[0] = squares.Get(), ours[1] = list.Get(), ours[2] = place.Get(), ours[3] = light.Get();
+		}
+		const auto lb = Constants(&lcb, sizeof(lcb));
+		context->CSSetConstantBuffers(8, 1, lb.GetAddressOf());
+		context->CSSetShaderResources(23, 4, ours);
+		Target main(w, t, DXGI_FORMAT_R32G32B32A32_FLOAT, dots + count * 9, w * 16);
+		ID3D11UnorderedAccessView* uavs[3]{ main.uav.Get(), vanilla.uav.Get(), motion.uav.Get() };
+		context->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
+		const auto all = [&] { context->Dispatch((w + 7) / 8, (t + 7) / 8, 1); };
+		all();
+		if (!a_to.empty())
+			main.Save(a_to.c_str(), 16);
+		const double took = a_times ? Time(a_times, all) : 0;
+		ID3D11UnorderedAccessView* no[3]{};
+		context->CSSetUnorderedAccessViews(0, 3, no, nullptr);
+		return took;
+	};
+	draw(true, out + ".lit");
+	draw(false, out + ".dark");
+	std::vector<double> with, more;  // turn about, so what else the card does falls on both alike
+	for (int i = 0; i < 21; ++i) {
+		const double a = draw(false, "", 9), b = draw(true, "", 9);
+		with.push_back(b), more.push_back(b - a);
+	}
+	std::ranges::sort(with), std::ranges::sort(more);
+	std::printf("the composite with the lamps: %.4f ms, %.4f of it theirs\n", with[10], more[10]);
+
+	// The points, on what the composite left
+	const auto shader = [&](const char* a_define, const char* a_kind) {
+		const auto text = Text("FarShade/FarLampPoints.hlsl");
+		D3D_SHADER_MACRO m[2]{ { a_define, "" }, { nullptr, nullptr } };
+		Include include;
+		ComPtr<ID3DBlob> made, errors;
+		if (FAILED(D3DCompile(text.data(), text.size(), "FarLampPoints", m, &include, "main", a_kind, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &made, &errors))) {
+			std::printf("FAIL FarLampPoints: %s\n", static_cast<const char*>(errors->GetBufferPointer()));
+			std::exit(2);
+		}
+		return made;
+	};
+	const auto vsCode = shader("VSHADER", "vs_5_0"), psCode = shader("PSHADER", "ps_5_0");
+	ComPtr<ID3D11VertexShader> vs;
+	ComPtr<ID3D11PixelShader> ps;
+	Must(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, &vs), "points vs");
+	Must(device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, &ps), "points ps");
+	std::vector<fl::PointLight> alight;
+	for (const auto i : shown) {
+		const auto& p = file.points[i];
+		float burns = 1, amount = 0.3f;
+		if (p.lamp >= 0) {
+			const auto& l = file.lamps[p.lamp];
+			amount = l.amount;
+			if (l.region != 0xFFFF)
+				burns = std::max({ tints[l.region][0], tints[l.region][1], tints[l.region][2] });
+		}
+		if (burns < 0.02f)
+			continue;
+		fl::PointLight a{ { p.at[0], p.at[1], p.at[2] }, p.size, { p.colour[0] * burns, p.colour[1] * burns, p.colour[2] * burns } };
+		a.full = p.world == here ? 7000.0f : 3000.0f;
+		a.amount = amount;
+		fl::OwnTime(p.form, p.plugin, a.phase, a.beat);
+		alight.push_back(a);
+	}
+	D3D11_TEXTURE2D_DESC td{ w, t, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0 }, dd = td;
+	ComPtr<ID3D11Texture2D> glow, z;
+	ComPtr<ID3D11RenderTargetView> rtv;
+	ComPtr<ID3D11DepthStencilView> dsv;
+	Must(device->CreateTexture2D(&td, nullptr, &glow), "glow");
+	Must(device->CreateRenderTargetView(glow.Get(), nullptr, &rtv), "glow view");
+	dd.Format = DXGI_FORMAT_D32_FLOAT;
+	dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+	D3D11_SUBRESOURCE_DATA zi{ dots, w * 4, 0 };
+	Must(device->CreateTexture2D(&dd, &zi, &z), "depth");
+	Must(device->CreateDepthStencilView(z.Get(), nullptr, &dsv), "depth view");
+	Filled seen(vsCode.Get());
+	seen.Set("CameraViewProj", whole(see.viewProj));
+	seen.Set("CameraProj", whole(see.proj));
+	seen.Set("CameraPosAdjust", see.camera);
+	fl::PointsCB pcb;
+	pcb.strength = how.points;
+	pcb.seconds = how.seconds;
+	pcb.dot = 2.0f / t;
+	std::copy_n(how.fog, 4, pcb.fog);
+	std::vector<ComPtr<ID3D11Buffer>> kept;
+	for (const auto& b : seen.buffers) {
+		kept.push_back(b.slot == 0 ? Constants(&pcb, sizeof(pcb)) : Constants(b.bytes.data(), UINT(b.bytes.size())));
+		context->VSSetConstantBuffers(b.slot, 1, kept.back().GetAddressOf());
+	}
+	const float black[4]{};
+	context->ClearRenderTargetView(rtv.Get(), black);
+	if (!alight.empty()) {
+		const auto points = typed(alight.data(), alight.size() * sizeof(fl::PointLight), DXGI_FORMAT_UNKNOWN, sizeof(fl::PointLight));
+		D3D11_BLEND_DESC bd{};
+		bd.RenderTarget[0] = { TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, 7 };
+		D3D11_DEPTH_STENCIL_DESC ds{};
+		ds.DepthEnable = TRUE;
+		ds.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+		D3D11_RASTERIZER_DESC rd{};
+		rd.FillMode = D3D11_FILL_SOLID;
+		rd.CullMode = D3D11_CULL_NONE;
+		rd.DepthClipEnable = TRUE;
+		ComPtr<ID3D11BlendState> blend;
+		ComPtr<ID3D11DepthStencilState> behind;
+		ComPtr<ID3D11RasterizerState> raster;
+		device->CreateBlendState(&bd, &blend);
+		device->CreateDepthStencilState(&ds, &behind);
+		device->CreateRasterizerState(&rd, &raster);
+		D3D11_VIEWPORT port{ 0, 0, float(w), float(t), 0, 1 };
+		context->RSSetViewports(1, &port);
+		context->RSSetState(raster.Get());
+		context->OMSetBlendState(blend.Get(), nullptr, 0xFFFFFFFF);
+		context->OMSetDepthStencilState(behind.Get(), 0);
+		context->OMSetRenderTargets(1, rtv.GetAddressOf(), dsv.Get());
+		context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+		context->VSSetShaderResources(0, 1, points.GetAddressOf());
+		context->VSSetShader(vs.Get(), nullptr, 0);
+		context->PSSetShader(ps.Get(), nullptr, 0);
+		const auto go = [&] { context->DrawInstanced(4, UINT(alight.size()), 0, 0); };
+		go();
+		ComPtr<ID3D11Texture2D> s;
+		auto sd = td;
+		sd.Usage = D3D11_USAGE_STAGING;
+		sd.BindFlags = 0;
+		sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		Must(device->CreateTexture2D(&sd, nullptr, &s), "staging");
+		context->CopyResource(s.Get(), glow.Get());
+		D3D11_MAPPED_SUBRESOURCE m{};
+		Must(context->Map(s.Get(), 0, D3D11_MAP_READ, 0, &m), "read back");
+		std::ofstream file2(out + ".points", std::ios::binary);
+		for (UINT y = 0; y < t; ++y)
+			file2.write(static_cast<const char*>(m.pData) + size_t(y) * m.RowPitch, std::streamsize(w) * 8);
+		context->Unmap(s.Get(), 0);
+		std::printf("%zu points: %.4f ms\n", alight.size(), Time(200, go));
+	}
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	if (argc < 6)
@@ -283,6 +568,8 @@ int main(int argc, char** argv)
 	ID3D11SamplerState* samplers[2]{ linear.Get(), linear.Get() };
 	context->CSSetSamplers(0, 2, samplers);
 
+	if (mode == "lamps" && argc > 9)
+		return Lamps(argv, argc, map, n);
 	if (mode == "shadow") {
 		ShadowCB cb{};
 		SetMap(cb, h);

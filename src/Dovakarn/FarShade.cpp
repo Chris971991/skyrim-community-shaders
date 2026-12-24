@@ -2,8 +2,10 @@
 
 // Dovakarn fork of Community Shaders 1.8.3 (GPL-3.0): see Dovakarn/FarShade.h for what this is and its switches.
 
+#include "Dovakarn/FarLamps.h"
 #include "Dovakarn/FarShadeMap.h"
 #include "DovakarnShadows.h"
+#include "Features/Look.h"
 #include "Features/Skylighting.h"
 #include "Globals.h"
 #include "State.h"
@@ -452,12 +454,18 @@ namespace DovakarnFarShade
 		auto* context = globals::d3d::context;
 		if (!skyCB)
 			skyCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SkyCB>(), "DovakarnFarShade::SkyCB");
-		const auto& h = world->head;
 		SkyCB data{};
-		SetSky(data, h, switches.sky, switches.woods, switches.open, globals::features::skylighting.settings.MinDiffuseVisibility);
+		ID3D11ShaderResourceView* srvs[3]{};
+		if (skyActive) {  // (the composite also runs for the lamps alone: a strength of 0 leaves the sky's light as it is)
+			const float asSet = globals::features::skylighting.settings.MinDiffuseVisibility;
+			float strength = switches.sky, darkest = asSet;
+			AtNight(strength, darkest, globals::features::look.LeastSkyLight(asSet), DovakarnFarLamps::Night());
+			SetSky(data, world->head, strength, switches.woods, switches.open, darkest);
+			srvs[0] = world->heightsSRV.get();
+			srvs[1] = world->treesSRV.get();
+			srvs[2] = world->skySRV.get();
+		}
 		skyCB->Update(data);
-
-		ID3D11ShaderResourceView* srvs[3]{ world->heightsSRV.get(), world->treesSRV.get(), world->skySRV.get() };
 		ID3D11SamplerState* sampler = Linear();
 		ID3D11Buffer* buffer = skyCB->CB();
 		context->CSSetShaderResources(20, 3, srvs);

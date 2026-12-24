@@ -32,6 +32,7 @@
 #include "Features/Look.h"
 #include "Features/Wind.h"
 #include "Dovakarn/FarOnce.h"
+#include "Dovakarn/FarLamps.h"
 #include "Dovakarn/FarShade.h"
 #include "Dovakarn/GrassJoin.h"
 #include "Dovakarn/GroundDepth.h"
@@ -260,6 +261,7 @@ void State::Reset()
 	globals::features::wind.PollSwitches();
 	globals::features::look.PollSwitches();
 	DovakarnFarShade::Tick();
+	DovakarnFarLamps::Tick();
 	DovakarnGrassJoin::Tick();
 	DovakarnGroundDepth::Tick();
 	DovakarnSunlight::Tick();

@@ -117,6 +117,13 @@ namespace DovakarnFarShade
 		a_data.tanSun = std::tan(std::min(high, kPi / 2 - 0.01f));
 		a_data.sinSun = std::sin(high);
 	}
+	// At night the far world keeps as much of the sky's light as the near one: a_strength and a_darkest are tuned for the shade of a day, and the least that
+	// Skylighting leaves a place near by at night (a_least) is far more than a_darkest. a_night: how much of night it is, 0 with FarLamps off
+	inline void AtNight(float& a_strength, float& a_darkest, float a_least, float a_night)
+	{
+		a_strength += (std::min(a_strength, 1.0f) - a_strength) * a_night;
+		a_darkest += (std::max(a_least, a_darkest) - a_darkest) * a_night;
+	}
 	inline void SetSky(SkyCB& a_data, const FarMapHead& a_head, float a_strength, float a_woods, float a_open, float a_darkest)
 	{
 		SetPlace(a_data, a_head);

@@ -55,7 +55,13 @@ AMD's own upscaler (2026-12-23, `[Upscale] Fsr4=1`, off): needs `amd_fidelityfx_
 2.4.0 (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, MIT) in `Data\Shaders\Upscaling\FSR4`. They are not in this source and not in what we serve.
 `python tools/dovakarn-tests/fsr12.py` tests the way there and back without them (`CARD=RTX` or `CARD=Radeon` in front: on that card of the PC).
 
-The far shade (2026-12-23) is three compute shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
+The far lamps (2026-12-24) are two more shaders in that folder and one small file for each outside world, `Data\textures\dovakarn\farshade\<World>.lamps`,
+0.5 MB in all, the same for every graphics preset. They are read out of the load order as it stands, not out of the distant views: make them again whenever a
+plugin adds, moves or removes a lamp: `python tools/farshade/lamps.py --out <Data folder>` (one to three minutes; `--count` only counts). Tests:
+`python tools/farshade/lamps-test.py --lamps <...>/Tamriel.lamps --map <...>/Tamriel.128.far`; every town at night, without and with:
+`python tools/farshade/lamps-view.py --data <Data folder> --map <...>/Tamriel.128.far --out <picture.jpg>`.
+
+The far shade (2026-12-23) is three shaders of our own, copied by the same script to `Shaders\FarShade`, and one map for each
 outside world, `Data\textures\dovakarn\farshade\<World>.<128|64>.far`. The maps are baked from the distant views players get, so bake
 them again whenever those are generated again: `python tools/farshade/bake.py --objects <DynDOLOD's meshes\terrain> --land <xLODGen's
 meshes\terrain> --out <Data folder>` (Python 3 with numpy and moderngl, texconv; about 2 minutes for Tamriel on an RTX 4090).

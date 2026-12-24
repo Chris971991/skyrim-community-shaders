@@ -3,6 +3,7 @@
 #include <DirectXTex.h>
 #include <pystring/pystring.h>
 
+#include "Dovakarn/FarLamps.h"
 #include "Dovakarn/FarShade.h"
 #include "I18n/I18n.h"
 #include "State.h"
@@ -69,6 +70,7 @@ void TerrainShadows::DrawSettings()
 void TerrainShadows::ClearShaderCache()
 {
 	DovakarnFarShade::ClearShaderCache();
+	DovakarnFarLamps::ClearShaderCache();
 	if (shadowUpdateProgram) {
 		shadowUpdateProgram->Release();
 		shadowUpdateProgram = nullptr;

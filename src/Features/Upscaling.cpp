@@ -3,6 +3,7 @@
 #include "../I18n/I18n.h"
 #include "Deferred.h"
 #include "Dovakarn/CardWatch.h"
+#include "Dovakarn/FarLamps.h"
 #include "Dovakarn/Flies.h"
 #include "Dovakarn/MainCamera.h"
 #include "DovakarnFrameGen.h"
@@ -586,6 +587,7 @@ void Upscaling::PostPostLoad()
 	stl::detour_thunk<BSImageSpace_Init_FXAA>(REL::RelocationID(98974, 105626));
 
 	DovakarnFlies::Install();  // Dovakarn: looks what the game's effects add to the picture, for FSR
+	DovakarnFarLamps::Install();  // after it, so that FSR does not take a lamp far off for something that flies
 
 	logger::info("[Upscaling] Installed hooks");
 }

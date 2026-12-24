@@ -1,7 +1,7 @@
 
-// Dovakarn: Community Shaders' DeferredCompositeCS.hlsl (1.8.3, GPL-3.0) with one thing added, marked "Dovakarn": past the reach of
-// Skylighting the sky's own light is taken down where mountains and trees stand in its way (FarShade.hlsli). Used only while
-// [Look] FarSky is above 0; at 0 the official file is what runs.
+// Dovakarn: Community Shaders' DeferredCompositeCS.hlsl (1.8.3, GPL-3.0) with two things added, marked "Dovakarn": past the reach of
+// Skylighting the sky's own light is taken down where mountains and trees stand in its way (FarShade.hlsli), and the light of lamps too far
+// away for the game to burn is added (FarLamps.hlsli). Used only while [Look] FarSky or FarLamps is above 0; at 0 the official file is what runs.
 #include "Common/BRDF.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
@@ -42,6 +42,7 @@ SamplerState LinearSampler : register(s0);
 #endif
 
 #include "FarShade/FarShade.hlsli"
+#include "FarShade/FarLamps.hlsli"
 
 #if defined(SSGI)
 Texture2D<float4> SsgiAoTexture : register(t10);
@@ -125,10 +126,19 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
 	float3 normalWS = normalize(mul(FrameBuffer::CameraViewInverse, float4(normalVS, 0)).xyz);
 
+	// Dovakarn: the lamps the game does not burn now, as Lighting.hlsl would have summed them into this very colour
+	if (FarLamps::LampsSquares.x > 0 && depth < 1.0 && !SharedData::InInterior && !SharedData::InMapMenu) {
+		float3 lamps = FarLamps::Light(positionWS.xyz, FrameBuffer::CameraPosAdjust.xyz, normalWS);
+		if (any(lamps > 0.0)) {
+			diffuseColor += Color::PointLight(lamps) * albedo;
+			linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
+		}
+	}
+
 	// Dovakarn: how much sky this place sees, 1 for all that is near
 	float farSky = 1.0;
 	float farSkyUp = 1.0;
-	if (depth < 1.0 && !SharedData::InInterior && !SharedData::HideSky && !SharedData::InMapMenu) {
+	if (FarShade::SkyStrength > 0.0 && depth < 1.0 && !SharedData::InInterior && !SharedData::HideSky && !SharedData::InMapMenu) {
 #if defined(SKYLIGHTING)
 		float farAway = 1.0 - Skylighting::GetFadeOutFactor(positionWS.xyz);
 		float darkest = lerp(SharedData::skylightingSettings.MinDiffuseVisibility, FarShade::Darkest, smoothstep(9000.0, 14000.0, length(positionWS.xyz)));
@@ -208,7 +218,10 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
 		linDiffuseColor *= sqrt(multiBounceSSGIAo);
 		diffuseColor = Color::IrradianceToGamma(linDiffuseColor);
-		diffuseColor += Color::IrradianceToGamma(Color::IrradianceToLinear(directionalAmbientColor) * multiBounceSSGIAo * (farSky < 1.0 ? MultiBounceAO(linAlbedo, farSky) : 1.0));  // Dovakarn: farSky
+		float3 farSkyLeft = farSky < 1.0 ? MultiBounceAO(linAlbedo, farSky) : 1.0;  // Dovakarn; at night with the lamps on by the albedo Skylighting takes near by
+		[branch] if (FarLamps::LampsNight > 0.0 && farSky < 1.0)
+			farSkyLeft = MultiBounceAO(lerp(linAlbedo, albedo, FarLamps::LampsNight), farSky);
+		diffuseColor += Color::IrradianceToGamma(Color::IrradianceToLinear(directionalAmbientColor) * multiBounceSSGIAo * farSkyLeft);  // Dovakarn: farSky
 		linDiffuseColor = Color::IrradianceToLinear(diffuseColor);
 	}
 

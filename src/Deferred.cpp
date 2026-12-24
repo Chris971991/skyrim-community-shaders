@@ -17,6 +17,7 @@
 #include "Features/CSEditor.h"
 
 #include "Dovakarn/CardWatch.h"
+#include "Dovakarn/FarLamps.h"
 #include "Dovakarn/FarShade.h"
 #include "Dovakarn/GpuParts.h"
 #include "Hooks.h"
@@ -355,8 +356,8 @@ void Deferred::DeferredPasses()
 	{
 		TracyD3D11Zone(globals::state->tracyCtx, "Deferred Composite");
 
-		// Dovakarn: the sky's light on the far world (Dovakarn/FarShade.h)
-		auto* farShade = !interior && DovakarnFarShade::SkyActive() ? GetComputeFarComposite() : nullptr;
+		// Dovakarn: the sky's light on the far world (Dovakarn/FarShade.h) and its lamps (Dovakarn/FarLamps.h)
+		auto* farShade = !interior && (DovakarnFarShade::SkyActive() || DovakarnFarLamps::Active()) ? GetComputeFarComposite() : nullptr;
 
 		ID3D11ShaderResourceView* srvs[16]{
 			specular.SRV,                                                                                    // t0  SpecularTexture
@@ -387,7 +388,7 @@ void Deferred::DeferredPasses()
 
 		auto shader = interior ? GetComputeMainCompositeInterior() : farShade ? farShade : GetComputeMainComposite();
 		if (farShade)
-			DovakarnFarShade::BindSky();
+			DovakarnFarShade::BindSky(), DovakarnFarLamps::Bind();
 		context->CSSetShader(shader, nullptr, 0);
 
 		{
@@ -397,7 +398,7 @@ void Deferred::DeferredPasses()
 			globals::profiler->EndPass();
 		}
 		if (farShade)
-			DovakarnFarShade::UnbindSky();
+			DovakarnFarShade::UnbindSky(), DovakarnFarLamps::Unbind();
 	}
 
 	// Clear
