@@ -57,7 +57,7 @@ namespace DovakarnWind
 	template <class Body>
 	std::uint32_t CarryAlong(const std::vector<Body*>& a_jumped, float a_seconds)
 	{
-		std::vector<Body*> carried, next;
+		std::vector<Body*> brought, next;
 		std::uint32_t count = 0;
 		for (Body* held : a_jumped) {
 			const btTransform from = held->getWorldTransform(), to = After(from, held->getLinearVelocity(), held->getAngularVelocity(), a_seconds);
@@ -70,10 +70,10 @@ namespace DovakarnWind
 				for (int i = 0; i < body->getNumConstraintRefs(); ++i) {
 					auto* joint = body->getConstraintRef(i);
 					Body* other = &joint->getRigidBodyA() == body ? &joint->getRigidBodyB() : &joint->getRigidBodyA();
-					if (other->isStaticOrKinematicObject() || std::ranges::find(carried, other) != carried.end())
+					if (other->isStaticOrKinematicObject() || std::ranges::find(brought, other) != brought.end())
 						continue;
 					LayDown(*other, way * other->getWorldTransform());
-					carried.push_back(other);
+					brought.push_back(other);
 					next.push_back(other);
 					++count;
 				}
