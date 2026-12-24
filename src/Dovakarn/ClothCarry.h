@@ -12,6 +12,11 @@
 // between is drawn once with every bone it moves (cloth, legs, spine) still at the old place. So in that one picture the whole body stands
 // as its animation has it, the cloth in the shape it was made in (StandUp); from the next on it hangs as it was carried.
 //
+// And cloth does not stretch (HoldTogether, 2026-12-25). Bullet works the joints of a cloak out in sixteen goes, and a hard gust, or a cloak
+// caught behind an arm or a leg, is more than they can take back: in a thunderstorm one was pulled to 2.35 times its length for a tenth of a
+// second, one of somebody who stepped back into it to 2.47. So after every step, before anything of it is drawn, whatever came apart is
+// brought back to its joint, from the shoulders down to the hem.
+//
 // Only what Bullet's headers hold is called, and only the members the test's own bodies have too (tools/wind/carry-test.cpp).
 
 #include <LinearMath/btTransform.h>
@@ -25,6 +30,8 @@ namespace DovakarnWind
 {
 	inline constexpr float kJumpFar = 64;     // units in one step
 	inline constexpr float kJumpFast = 4000;  // ...and units a second: a dragon in a dive does 2,500
+	inline constexpr float kMostGap = 0.25f;  // of its own length that a piece of cloth may come off its joint. As it hangs and blows: up to 0.2
+	inline constexpr float kThinCloth = 0.2f;  // a cloak's bones weigh 0.05. What is heavier is no cloth, and has springs of its own
 
 	// Whether a body the game moves is not carried there but put there. After a hitch somebody who runs looks as if they were: their cloth
 	// comes along as it hung, which does no harm
@@ -81,6 +88,53 @@ namespace DovakarnWind
 					next.push_back(other);
 					++count;
 				}
+			}
+		}
+		return count;
+	}
+
+	// A joint that lets two pieces turn on each other and never part: where it sits on the one and on the other
+	struct Pin
+	{
+		bool holds = false;
+		btVector3 onA{ 0, 0, 0 }, onB{ 0, 0, 0 };
+	};
+
+	// Everything thin that hangs on this body by such joints, no further off them than kMostGap, and no longer on its way apart. a_pinOf
+	// tells a joint's Pin. How many had come apart
+	template <class Body, class PinOf>
+	std::uint32_t HoldTogether(Body& a_held, PinOf&& a_pinOf)
+	{
+		std::vector<Body*> seen, next(1, &a_held);
+		std::uint32_t count = 0;
+		while (!next.empty()) {
+			Body* body = next.back();
+			next.pop_back();
+			for (int i = 0; i < body->getNumConstraintRefs(); ++i) {
+				auto* joint = body->getConstraintRef(i);
+				const bool isA = &joint->getRigidBodyA() == body;
+				Body* other = isA ? &joint->getRigidBodyB() : &joint->getRigidBodyA();
+				if (other->isStaticOrKinematicObject() || !(other->getInvMass() * kThinCloth >= 1) || std::ranges::find(seen, other) != seen.end())
+					continue;
+				const Pin pin = a_pinOf(*joint);
+				if (!pin.holds)
+					continue;
+				seen.push_back(other);
+				next.push_back(other);
+				btTransform at = other->getWorldTransform();
+				const btVector3 apart = at * (isA ? pin.onB : pin.onA) - body->getWorldTransform() * (isA ? pin.onA : pin.onB);
+				const float gap = apart.length(), most = kMostGap * (pin.onA.length() + pin.onB.length());
+				if (!std::isfinite(gap) || !(most > 0) || gap <= most * 1.001f)
+					continue;
+				at.setOrigin(at.getOrigin() - apart * (1 - most / gap));
+				other->setWorldTransform(at);
+				other->setInterpolationWorldTransform(at);
+				const btVector3 away = apart / gap;
+				if (const float parting = (other->getLinearVelocity() - body->getLinearVelocity()).dot(away); parting > 0) {
+					other->setLinearVelocity(other->getLinearVelocity() - away * parting);
+					other->setInterpolationLinearVelocity(other->getLinearVelocity());
+				}
+				++count;
 			}
 		}
 		return count;

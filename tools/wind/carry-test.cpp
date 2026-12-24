@@ -1,5 +1,5 @@
-// Dovakarn: cloth comes along with a body that is put down somewhere else (src/Dovakarn/ClothCarry.h), with bodies of our own in place of
-// Bullet's, which need its library. Run by tools/wind/cloth-test.py.
+// Dovakarn: cloth comes along with a body that is put down somewhere else, and does not stretch (src/Dovakarn/ClothCarry.h), with bodies of
+// our own in place of Bullet's, which need its library. Run by tools/wind/cloth-test.py.
 #include "../../src/Dovakarn/ClothCarry.h"
 
 #include <cstdio>
@@ -19,17 +19,20 @@ struct Body;
 struct Joint
 {
 	Body *a, *b;
+	Pin pin;
 	Body& getRigidBodyA() { return *a; }
 	Body& getRigidBodyB() { return *b; }
 };
 struct Body
 {
 	bool moved = false;  // by the game, and not by the cloth's own physics
+	float mass = 0.05f;
 	btTransform at = btTransform::getIdentity(), before = btTransform::getIdentity();
 	btVector3 velocity{ 0, 0, 0 }, turning{ 0, 0, 0 }, velocityBefore{ 9, 9, 9 }, turningBefore{ 9, 9, 9 };
 	std::vector<Joint*> joints;
 
 	bool isStaticOrKinematicObject() const { return moved; }
+	float getInvMass() const { return moved ? 0 : 1 / mass; }
 	const btTransform& getWorldTransform() const { return at; }
 	const btVector3& getLinearVelocity() const { return velocity; }
 	const btVector3& getAngularVelocity() const { return turning; }
@@ -59,9 +62,10 @@ struct Person
 		body.at.setOrigin({ x, y, z });
 		return &body;
 	}
-	void Join(Body* a, Body* b)
+	// (a cloak's joints sit in the middle of the lower piece; the hems are tied to one another with room to give)
+	void Join(Body* a, Body* b, bool holds = true)
 	{
-		auto* joint = joints.emplace_back(std::make_unique<Joint>(Joint{ a, b })).get();
+		auto* joint = joints.emplace_back(std::make_unique<Joint>(Joint{ a, b, { holds, { 0, 0, 0 }, b->at.inverse() * a->at.getOrigin() } })).get();
 		a->joints.push_back(joint), b->joints.push_back(joint);
 	}
 	explicit Person(float x, float y)
@@ -75,7 +79,7 @@ struct Person
 				Join(cloth[row][i], i ? cloth[row][i - 1] : shoulders[row]);
 			}
 		}
-		Join(cloth[1][4], cloth[0][4]), Join(cloth[1][4], cloth[2][4]);
+		Join(cloth[1][4], cloth[0][4], false), Join(cloth[1][4], cloth[2][4], false);
 	}
 	// The game puts them there within this step, turned by so much, as hdtSMP64 tells its bodies
 	void Put(const btVector3& to, float turn, float seconds)
@@ -95,6 +99,22 @@ struct Person
 			if (body->moved && Jumps(body->velocity, seconds))
 				jumped.push_back(body.get());
 		return jumped;
+	}
+	std::uint32_t Hold()
+	{
+		std::uint32_t count = 0;
+		for (auto* held : shoulders)
+			count += HoldTogether(*held, [](Joint& joint) { return joint.pin; });
+		return count;
+	}
+	// The most any piece is longer than it was made, 1 is not at all
+	float Stretch() const
+	{
+		float most = 0;
+		for (auto& joint : joints)
+			if (joint->pin.holds)
+				most = std::max(most, (joint->a->at.getOrigin() - joint->b->at.getOrigin()).length() / joint->pin.onB.length());
+		return most;
 	}
 	float Longest() const
 	{
@@ -182,6 +202,41 @@ int main()
 		person.shoulders[0]->velocity = { std::nanf(""), 0, 0 };
 		Check(person.Jumped(step).size() == 3, "a body that is nowhere is left alone");
 	}
-	std::printf("cloth carried along: %d checks, %d failed\n", ran, failed);
+
+	{
+		Person person(1000, 2000);
+		person.cloth[1][2]->at.getOrigin() += btVector3(2, 2, 0);
+		const auto hem = person.cloth[1][4]->at.getOrigin();
+		Check(person.Hold() == 0 && person.cloth[1][4]->at.getOrigin() == hem && person.cloth[1][4]->velocity.z() == -20, "cloth that hangs and blows as it should is not touched", person.Stretch());
+	}
+	for (const btVector3 pull : { btVector3(40, 0, 0), btVector3(0, -60, 25), btVector3(9, 300, -30) }) {
+		// A gust or an arm has the lower half of one row, faster the lower
+		Person person(1000, 2000);
+		for (int i = 2; i < 5; ++i) {
+			person.cloth[0][i]->at.getOrigin() += pull * static_cast<float>(i - 1);
+			person.cloth[0][i]->velocity = pull * (10.0f * static_cast<float>(i - 1));
+		}
+		const auto other = person.cloth[2][4]->at.getOrigin();
+		const float before = person.Stretch();
+		Check(person.Hold() == 3, "each piece that came off its joint is brought back, once");
+		Check(before > 1.6f && person.Stretch() <= 1 + kMostGap + 1e-3f, "...and nothing is longer than cloth may get", person.Stretch(), 1 + kMostGap);
+		const btVector3 apart = person.cloth[0][3]->at.getOrigin() - person.cloth[0][2]->at * person.cloth[0][3]->joints[0]->pin.onB;
+		Check(apart.dot(pull) > 0, "...still blown the same way", apart.dot(pull));
+		Check((person.cloth[0][3]->velocity - person.cloth[0][2]->velocity).dot(apart) < 0.5f, "...and no longer on its way apart", (person.cloth[0][3]->velocity - person.cloth[0][2]->velocity).dot(apart), 0.5);
+		Check((person.cloth[0][4]->before.getOrigin() - person.cloth[0][4]->at.getOrigin()).length() == 0, "...in both places Bullet keeps");
+		Check(person.cloth[2][4]->at.getOrigin() == other, "the row beside it hangs as it hung");
+		Check(person.Hold() == 0, "and it stays so");
+	}
+	{
+		Person person(0, 0);
+		auto* belly = person.Add(false, 0, 40, 80);  // (a man's, on springs)
+		belly->mass = 1;
+		person.Join(belly, person.leg);
+		belly->at.getOrigin() += btVector3(0, 90, 0);
+		person.cloth[1][4]->at.setOrigin({ std::nanf(""), 0, 0 });
+		std::uint32_t count = HoldTogether(*person.leg, [](Joint& joint) { return joint.pin; }) + person.Hold();
+		Check(count == 0 && belly->at.getOrigin().y() == 130, "what is heavy is no cloth, and a piece that is nowhere is left alone", count);
+	}
+	std::printf("cloth carried along and held together: %d checks, %d failed\n", ran, failed);
 	return failed ? 1 : 0;
 }

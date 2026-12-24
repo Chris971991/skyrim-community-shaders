@@ -394,12 +394,15 @@ Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Pa
   The interface is declared anew, function by function in its order; any version but 2 with Bullet 3.24 is refused with a line in the log.
 - src/Dovakarn/ClothWind.h: how hard, with no game code in it: the shader's gusts (features/Wind/Shaders/Wind/Wind.hlsli) worked out for
   one place. tools/wind/cloth-test.py runs it without the game, against the shader's own numbers.
-- extern/bullet3-headers: 14 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body. Nothing of
+- extern/bullet3-headers: 20 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body and of a joint. Nothing of
   Bullet's is compiled or linked beside what is inline in them.
 - [Wind] Cloth in CommunityShaders_DovakarnServer.ini: how hard gusts push cloth, 0 to 3, 1 when not named, 0 is not at all.
 - src/Dovakarn/ClothCarry.h (2026-12-24): somebody who is put somewhere else without a loading screen takes their cloth along, in the step
   of the physics and in the one picture before it (DovakarnClothWind::BeforeDrawing, called from ShadowSchedule.cpp just before the
   gathering). With [Wind] Log=1 every such picture gets a line. tools/wind/carry-test.cpp.
+- src/Dovakarn/ClothCarry.h, HoldTogether (2026-12-25): cloth does not stretch. After each step of the physics a piece that came more than a
+  quarter of its length off its joint is brought back to it, from the shoulders down (a second listener on hdtSMP64, after its step). A hard gust
+  or an arm in the way pulled a cloak to 2.35 times its length for a tenth of a second. Thin cloth with joints that give no room only.
 
 A lamp with no light left (2026-12-24, branch dovakarn/farlamps). Upstream issue 3468: a crash in fights among many lamps.
 - src/Features/InverseSquareLighting.cpp BSLight_GetLuminance, src/Features/LightLimitFix.cpp IsValidLight: a lamp still listed whose light

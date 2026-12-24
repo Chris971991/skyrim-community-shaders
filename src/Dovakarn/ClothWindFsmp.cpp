@@ -5,7 +5,7 @@
 #	define BT_USE_SSE_IN_API
 #endif
 #pragma warning(push, 0)
-#include <BulletDynamics/ConstraintSolver/btTypedConstraint.h>  // extern/bullet3-headers
+#include <BulletDynamics/ConstraintSolver/btGeneric6DofSpring2Constraint.h>  // extern/bullet3-headers
 #include <BulletDynamics/Dynamics/btRigidBody.h>
 #pragma warning(pop)
 
@@ -66,6 +66,7 @@ namespace
 
 	std::atomic<std::uint32_t> steps = 0, pushed = 0, strongest = 0;  // for the log: steps with wind in them, bodies pushed, most force
 	std::atomic<std::uint32_t> jumps = 0, carried = 0;                 // ...bodies that were put somewhere else, pieces of cloth that came along
+	std::atomic<std::uint32_t> broughtBack = 0;                        // ...times a piece had come off its joint
 	std::uint32_t frames = 0;
 
 	// Where everybody near stood when they were last drawn, in the order the game lists them
@@ -156,6 +157,32 @@ namespace
 		}
 	} listener;
 
+	// How hdtSMP64's joint holds: a cloak's has no room to give along any side but at the hem, where the rows are tied loosely
+	DovakarnWind::Pin PinOf(btTypedConstraint& a_joint)
+	{
+		if (a_joint.getConstraintType() != D6_SPRING_2_CONSTRAINT_TYPE || !a_joint.isEnabled())
+			return {};
+		auto& joint = static_cast<btGeneric6DofSpring2Constraint&>(a_joint);
+		btVector3 least, most;
+		joint.getLinearLowerLimit(least);
+		joint.getLinearUpperLimit(most);
+		return { least.fuzzyZero() && most.fuzzyZero(), joint.getFrameOffsetA().getOrigin(), joint.getFrameOffsetB().getOrigin() };
+	}
+
+	// Called on hdtSMP64's worker while it holds its own lock, just after a step and before its cloth is written into anybody. Nothing may throw.
+	struct AfterListener : hdt::IPostStepListener
+	{
+		RE::BSEventNotifyControl ProcessEvent(const hdt::PostStepEvent* a_event, RE::BSTEventSource<hdt::PostStepEvent>*) noexcept override
+		{
+			if (!a_event)
+				return RE::BSEventNotifyControl::kContinue;
+			for (int i = 0; i < a_event->objects.size(); ++i)
+				if (btRigidBody* body = btRigidBody::upcast(a_event->objects[i]); body && body->isKinematicObject() && body->getNumConstraintRefs())
+					broughtBack += DovakarnWind::HoldTogether(*body, PinOf);
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	} afterListener;
+
 	void OnMessage(SKSE::MessagingInterface::Message* a_message)
 	{
 		if (!a_message || a_message->type != hdt::PluginInterface::kStartup || !a_message->data)
@@ -168,6 +195,7 @@ namespace
 			return;
 		}
 		fsmp->addListener(&listener);
+		fsmp->addListener(&afterListener);
 		listening = true;
 		logger::info("[Dovakarn wind] gusts push cloth too (hdtSMP64's interface {}.{}.{})", is.major, is.minor, is.patch);
 	}
@@ -196,6 +224,8 @@ void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_str
 		frames = 0;
 		if (const auto count = carried.exchange(0))
 			logger::info("[Dovakarn wind] cloth: {} pieces came along with {} parts of a body that was put somewhere else", count, jumps.exchange(0));
+		if (const auto count = broughtBack.exchange(0))
+			logger::info("[Dovakarn wind] cloth: a piece was brought back to its joint {} times", count);
 		if (const auto count = steps.exchange(0))
 			logger::info("[Dovakarn wind] cloth: gusts pushed {} bodies in {} steps, at most with {}; {} people near, the first of them open to {:.2f} of the weather",
 				pushed.exchange(0), count, strongest.exchange(0), a_wearers.size(), a_wearers.empty() ? 1.0f : a_wearers.front().open);
