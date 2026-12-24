@@ -35,7 +35,7 @@
 //   Flame       fire and what it lights stay orange when they are bright; the game's curve made cream and white of them. While the sun is down,
 //               and indoors, all that has a flame's colour within 14,000 units; by day only the fires themselves; nothing while a low sun is orange too
 //   DayFire     lamps and fires out of doors give way to daylight: a glow close round the flames in the sun, all of their light in a dark arch, at night
-//               and indoors. Three numbers with it (Dovakarn/DayFire.h): DayFireGlow, DayFireReach and DayFireShade
+//               and indoors. Four numbers with it (Dovakarn/DayFire.h): DayFireGlow, DayFireReach, DayFireShade and DayFireRound
 //   FarWater    water past 8,192 units is what it is near by: a mirror along its surface, dark from above. The game's shader makes a full mirror of all
 //               of it (a flag in the frame's numbers, FrameParams.w, that Skyrim leaves at 0), so from a hill every lake and river was a flat pale patch.
 //               Not on the world map, whose water keeps the mirror's blue
@@ -47,7 +47,7 @@
 //   Data\SKSE\Plugins\CommunityShaders_DovakarnServer.ini  the server's, the same for everyone
 //   Enabled=0      ; 1: on. Off is the picture as it was, to the bit
 //   Curve=1 Night=1 Moon=1.5 NightSky=1.7 Shade=1 DeepShade=1 FogLight=1 Land=1 Air=1 AirThick=1 AirHeight=1 AirReach=1 SunGlow=1 FarLeaves=1 FarSharpen=1 FarSnow=1 Grass=1 Sky=1 Clouds=1 Mist=1 FarWater=1 Grade=0
-//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1 DayFire=1 DayFireGlow=0.35 DayFireReach=130 DayFireShade=0.2
+//   Field=1 FieldKind=1 FieldTall=1 FieldSpare=0 Flame=1 DayFire=1 DayFireGlow=0.35 DayFireReach=130 DayFireShade=0.2 DayFireRound=1
 // The same keys in Data\SKSE\Plugins\CommunityShaders_Dovakarn.ini (the player's own) win, for a trial; there also
 //   Log=1          ; debug: every 600 frames, the moment, the numbers and what they cost the main thread
 // Both are read again when one changes (DovakarnShadows::Poll); Enabled then drops the compiled shaders of the types it changes.

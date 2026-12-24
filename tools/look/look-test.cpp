@@ -726,6 +726,87 @@ static std::string DayFireWrong(const std::vector<Case>& cases, const LampRule& 
 	return "";
 }
 
+/** A wall, a roof, the ground: a box, in units from the lamp. */
+struct Box
+{
+	Rgb low, high;
+};
+using SkyRule = std::function<float(const SkyLook&)>;
+
+/** The share of the sky a lamp counts with (src/Dovakarn/DayFire.cpp asks the game's collision; here the walls are a list of boxes). */
+static float SkyOf(const std::vector<Box>& walls, const SkyRule& rule, float* own = nullptr, int* rays = nullptr, const std::function<bool(const SkyLook::Ray&)>& passer = {})
+{
+	SkyLook look;
+	int asked = 0;
+	for (; !look.Done(); ++asked) {
+		const auto ray = look.Next();
+		const auto hit = [&](const Box& box) {
+			float in = ray.start, out = ray.end;
+			for (int k = 0; k < 3; ++k) {
+				const float way = std::abs(ray.along[k]) < 1e-6f ? 1e-6f : ray.along[k];
+				const float a = (box.low[k] - ray.from[k]) / way, b = (box.high[k] - ray.from[k]) / way;
+				in = std::max(in, std::min(a, b)), out = std::min(out, std::max(a, b));
+			}
+			return in <= out;
+		};
+		const bool counts = !passer || !passer(ray);
+		look.Hear(counts, counts && std::none_of(walls.begin(), walls.end(), hit));
+	}
+	if (own)
+		*own = look.Sky(0, 1);
+	if (rays)
+		*rays = asked;
+	return rule(look);
+}
+
+/** Which lamps stand in the dark: a stall's lantern in an open square does not, a torch in a gate, a hall and a narrow street does. */
+static std::string RoundWrong(const SkyRule& rule = [](const SkyLook& look) { return look.Sky(1, 1); }, bool talk = false)
+{
+	constexpr float kLong = 5000;
+	const Tuning t;
+	const Box ground{ { -kLong, -kLong, -160 }, { kLong, kLong, -150 } }, roof{ { -130, -90, 60 }, { 130, 90, 75 } };  // a stall's roof, over its lantern
+	const Box house{ { -600, 95, -150 }, { 600, 700, 700 } };                                                         // the house it backs on to
+	struct Place
+	{
+		const char* name;
+		std::vector<Box> walls;
+		float least, most;  // of a lantern's light that is left at noon
+	};
+	const std::vector<Place> places{
+		{ "a post in an open square", { ground }, 0, 0.25f },
+		{ "a stall in an open square", { ground, roof }, 0, 0.5f },
+		{ "a stall with its back to a house", { ground, roof, house }, 0, 0.6f },
+		{ "a stall between two cliffs", { ground, roof, { { -kLong, 200, -150 }, { kLong, 900, 2400 } }, { { -kLong, -900, -150 }, { kLong, -320, 2400 } } }, 0.9f, 1 },
+		{ "a torch in a gate", { ground, { { -165, -350, -150 }, { -20, 350, 900 } }, { { 280, -350, -150 }, { 420, 350, 900 } }, { { -165, -350, 160 }, { 420, 350, 900 } } }, 0.97f, 1 },
+		{ "a torch in the mouth of a gate", { ground, { { -165, -80, -150 }, { -20, 620, 900 } }, { { 280, -80, -150 }, { 420, 620, 900 } }, { { -165, -80, 160 }, { 420, 620, 900 } } }, 0.6f, 1 },
+		{ "a room", { ground, { { -300, -300, 200 }, { 300, 300, 260 } }, { { -300, -300, -150 }, { -250, 300, 260 } }, { { 250, -300, -150 }, { 300, 300, 260 } }, { { -300, 250, -150 }, { 300, 300, 260 } }, { { -300, -300, -150 }, { 300, -250, 260 } } }, 1, 1 },
+	};
+	std::string wrong;
+	for (const auto& place : places) {
+		float own = 0;
+		int rays = 0;
+		const float sky = SkyOf(place.walls, rule, &own, &rays), kept = LampByDay(1.2f, 300, sky, 1, t).strength;
+		if (talk)
+			std::printf("     %-34s sees %3.0f%% itself, %3.0f%% with what is round it: %3.0f%% of its light is left at noon (%d rays)\n", place.name, own * 100, sky * 100, kept * 100, rays);
+		if (rays > SkyLook::kRays || (own >= SkyLook::kEnough && rays != kSkyRays))
+			return Text("%s: %d rays", place.name, rays);
+		if (sky < own - 1e-4f)
+			return Text("%s: what is round a lamp makes it stronger", place.name);
+		if ((kept < place.least || kept > place.most) && wrong.empty())
+			wrong = Text("%s keeps %.0f%% of its light at noon", place.name, kept * 100);
+	}
+	if (!wrong.empty())
+		return wrong;
+	// Off is what the lamp sees itself; people in the way say nothing, and where nothing says anything the last answer stays
+	const std::vector<Box> stall{ ground, roof };
+	float own = 0;
+	if (SkyOf(stall, [](const SkyLook& look) { return look.Sky(0, 1); }, &own) != own)
+		return "off is not what the lamp sees itself";
+	if (SkyOf(stall, [](const SkyLook& look) { return look.Sky(1, 0.37f); }, nullptr, nullptr, [](const auto&) { return true; }) != 0.37f)
+		return "a crowd round a lamp changes its light";
+	return "";
+}
+
 static std::string NightWrong(const Fault& fault = {}, bool talk = false)
 {
 	// The function itself over what a night holds: olive grass, grey rock, moonlit snow, a lit window, the light of a fire on a wall, a star, blue sky,
@@ -1596,6 +1677,10 @@ int main(int count, char** words)
 	caught("a storm as bright as the sun", day(LampByDay, [](float sunUp, const Rgb& sun) { return Light(sun) > 0 ? sunUp : 0.0f; }));
 	caught("all lamps cut off at one strength", day([](float strength, float reach, float sky, float daylight, const Tuning& t) { auto left = LampByDay(strength, reach, sky, daylight, t); left.strength *= strength > 2 ? 0.3f : 1; return left; }));
 	caught("a switch that does nothing", day([](float strength, float reach, float sky, float daylight, Tuning t) { t.dayFire = 1; return LampByDay(strength, reach, sky, daylight, t); }));
+	good("which lamps stand in the dark: a gate's, a hall's and one between cliffs do, a stall's lantern in an open square does not; people say nothing", RoundWrong([](const SkyLook& look) { return look.Sky(1, 1); }, true));
+	caught("a stall's roof taken for an arch", RoundWrong([](const SkyLook& look) { return look.Sky(0, 1); }));
+	caught("the way out through a wall", RoundWrong([](SkyLook look) { for (int side = 0; side < SkyLook::kSides; ++side) if (look.shut[side]) look.asideCounted[side] = look.asideOpen[side] = 8; return look.Sky(1, 1); }));
+	caught("one open side taken for a square", RoundWrong([](const SkyLook& look) { float most = look.Sky(0, 1); for (int side = 0; side < SkyLook::kSides; ++side) if (look.asideCounted[side]) most = std::max(most, static_cast<float>(look.asideOpen[side]) / look.asideCounted[side]); return most; }));
 	good("a white fog's light has the fog's colour and the brightness it had; every other weather and every night to the bit, FogLight=0 too",
 		FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return land.Sky(c); }, true));
 	caught("a birch violet in the fog", FogColourWrong(cases, [](const LandLight& land, const Rgb& c) { return Rgb{ c[0] * land.sky, c[1] * land.sky, c[2] * land.sky }; }));

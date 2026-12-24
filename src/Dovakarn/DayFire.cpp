@@ -12,15 +12,13 @@
 
 namespace
 {
-	constexpr float kClear = 40;       // a ray starts this far from the flame: past its own bowl or bracket
-	constexpr float kFar = 2500;       // and ends here: a wall further off hides next to no sky
 	constexpr float kMoved = 48;       // a lamp that moved this far is looked at again (a torch in a hand)
 	constexpr float kElsewhere = 512;  // this far, and it is another lamp at the same address
 	constexpr float kAgain = 8;        // seconds after which one that stands still may be looked at again: walls come in after lamps, gates open
 	constexpr float kHurry = 40;       // one that moved is due this many times sooner
 	constexpr float kFollows = 0.4f;   // seconds a change of the sky takes
 	constexpr uint32_t kForget = 3600;  // frames
-	constexpr int kFirstRays = 4, kRays = 1;  // a frame, for a lamp nobody has looked at yet, and for any other
+	constexpr int kFirstRays = 8, kRays = 1;  // a frame, for a lamp nobody has looked at yet, and for any other
 
 	struct Lamp
 	{
@@ -28,6 +26,7 @@ namespace
 		RE::FormID record = 0, owner = 0;
 		uint32_t seen = 0;
 		float sky = 1, towards = 1;  // the share of open sky; until it has been looked at the lamp stands in the open
+		float own = 1;               // what it sees of it itself, for the log
 		float since = 0;             // seconds since the last look
 		bool looked = false, moved = false, spell = false;
 		float strength = 0, reach = 0;  // as the game has it, for the log
@@ -43,7 +42,7 @@ namespace
 	{
 		const void* id = nullptr;
 		RE::NiPoint3 from;
-		int ray = 0, open = 0, counted = 0;
+		DovakarnLook::SkyLook look;
 	} asking;
 
 	struct Told
@@ -80,9 +79,9 @@ namespace
 	/** @brief One ray for the lamp being looked at. What moves (people, clutter) says nothing either way; what is no wall hides no sky. */
 	void Ask(RE::TES& a_tes)
 	{
-		const auto way = DovakarnLook::SkyRay(asking.ray++);
-		const RE::NiPoint3 along{ way[0], way[1], way[2] };
-		const RE::NiPoint3 from = asking.from + along * kClear, to = asking.from + along * kFar;
+		const auto ray = asking.look.Next();
+		const RE::NiPoint3 along{ ray.along[0], ray.along[1], ray.along[2] }, start = asking.from + RE::NiPoint3{ ray.from[0], ray.from[1], ray.from[2] };
+		const RE::NiPoint3 from = start + along * ray.start, to = start + along * ray.end;
 		const float scale = RE::bhkWorld::GetWorldScale();
 		RE::bhkPickData pick{};
 		pick.rayInput.from = RE::hkVector4(from.x * scale, from.y * scale, from.z * scale, 0.0f);
@@ -97,7 +96,7 @@ namespace
 		case RE::COL_LAYER::kTransparent:
 		case RE::COL_LAYER::kTerrain:
 		case RE::COL_LAYER::kGround:
-			++asking.counted;
+			asking.look.Hear(true, false);
 			break;
 		case RE::COL_LAYER::kClutter:
 		case RE::COL_LAYER::kWeapon:
@@ -106,9 +105,10 @@ namespace
 		case RE::COL_LAYER::kBipedNoCC:
 		case RE::COL_LAYER::kCharController:
 		case RE::COL_LAYER::kDeadBip:
+			asking.look.Hear(false, false);
 			break;
 		default:
-			++asking.counted, ++asking.open;
+			asking.look.Hear(true, true);
 		}
 	}
 
@@ -177,7 +177,7 @@ namespace
 		std::partial_sort(strongest.begin(), strongest.begin() + count, strongest.end(), [](const Lamp* a, const Lamp* b) { return a->strength > b->strength; });
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto& l = *strongest[i];
-			names += fmt::format("; {:08X} sees {:.0f}% of the sky: {:.2f} to {:.2f}, reach {:.0f} to {:.0f}", l.owner, l.sky * 100, l.strength, l.strength * l.left.strength, l.reach, l.reach * l.left.reach);
+			names += fmt::format("; {:08X} sees {:.0f}% of the sky, {:.0f}% with what is round it: {:.2f} to {:.2f}, reach {:.0f} to {:.0f}", l.owner, l.own * 100, l.sky * 100, l.strength, l.strength * l.left.strength, l.reach, l.reach * l.left.reach);
 		}
 		logger::info("[Dovakarn look] fires by day: daylight {:.2f}, {} lights here, {} turned down, {} in the dark keep theirs, {} are spells; {} still to look at, {} looks and {} rays in {} frames, "
 					 "{:.1f} microseconds a frame, worst {:.1f}{}",
@@ -239,12 +239,12 @@ namespace DovakarnDayFire
 			return;
 		}
 		auto& lamp = found->second;
-		for (int i = lamp.looked ? kRays : kFirstRays; i > 0 && asking.ray < DovakarnLook::kSkyRays; --i)
+		for (int i = lamp.looked ? kRays : kFirstRays; i > 0 && !asking.look.Done(); --i)
 			Ask(*tes);
-		if (asking.ray < DovakarnLook::kSkyRays)
+		if (!asking.look.Done())
 			return;
-		if (asking.counted)
-			lamp.towards = static_cast<float>(asking.open) / asking.counted;
+		lamp.towards = asking.look.Sky(globals::features::look.Numbers().dayFireRound, lamp.towards);
+		lamp.own = asking.look.Sky(0, lamp.own);
 		if (!lamp.looked)
 			lamp.sky = lamp.towards;
 		lamp.looked = true;

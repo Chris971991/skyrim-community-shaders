@@ -8,8 +8,9 @@
 // daylight it stands against (LampByDay in LookAir.h, no game code in it): a glow close round the flames in the sun, all of it in a dark arch, at
 // night and indoors. The flames themselves, their glow pictures and their colour stay.
 //
-// How much sky a lamp sees is found with 16 rays upwards from it, looked at again now and then. Every player's game has the same walls, lamps, hour
-// and weather, so all of them see the same light.
+// How much sky a lamp sees is found with 16 rays upwards from it, looked at again now and then. One that sees little asks from four points round it as
+// well (SkyLook in LookAir.h): the lantern under a market stall's little roof hangs in a sunny square and gives way, a torch in a gate's arch does not.
+// Every player's game has the same walls, lamps, hour and weather, so all of them see the same light.
 //
 // What does what by day:
 //   lamps, torches on walls, braziers, forges, hearths, camp fires   give way, by the sky they see
@@ -27,6 +28,7 @@
 //   DayFireGlow=0.35   ; 0.05 to 4: how bright the strongest is in full sun (a torch by night is about 1 to 2, a forge 4)
 //   DayFireReach=130   ; 20 to 2000 units: how far it reaches then (70 are a metre)
 //   DayFireShade=0.2  ; 0 to 0.9: the share of open sky up to which a place is dark enough for all of a lamp's light
+//   DayFireRound=1    ; 0 to 1: how far the sky round a lamp counts when it sees little of it itself
 // Needs the look on ([Look] Enabled). With Log=1 a line every 600 frames says how many were taken down, and the strongest ones by name.
 
 #include "Features/LightLimitFix.h"

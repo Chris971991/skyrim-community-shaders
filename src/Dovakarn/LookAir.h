@@ -62,6 +62,7 @@ namespace DovakarnLook
 		float dayFireGlow = 0.35f;   // ... the strongest is this bright in full sun; a plain torch by night is 1 and a bit
 		float dayFireReach = 130;    // ... and reaches this far, in units: an arm's length or two
 		float dayFireShade = 0.2f;   // ... but not where so little of the sky is seen, or less: there it is dark, and they keep all of their light
+		float dayFireRound = 1;      // ... and the sky round one that sees little of it itself counts as well: a stall's roof is no arch
 		float eye = 0;         // by day a view that is dark all over is seen brighter, as an eye that has been in a wood for a minute sees it: the most light it gains
 		float eyeFrom = 0.12f; // ... where that starts: how light the whole view is, as the game's own eye sees it (1 is white)
 		float eyeFull = 0.05f; // ... and where it has all of it
@@ -468,11 +469,11 @@ namespace DovakarnLook
 	 * No light is switched, none ever gets brighter, and a stronger one stays the stronger one.
 	 * @param strength As the game has it: its fade times the strongest of its three colours.
 	 * @param reach In units.
-	 * @param sky The share of the open sky that is seen from where it burns.
+	 * @param sky The share of the open sky that is seen from where it burns and round it (SkyLook).
 	 */
 	inline LampLeft LampByDay(float strength, float reach, float sky, float daylight, const Tuning& t)
 	{
-		constexpr float kOpen = 0.6f;  // a lamp on an open wall sees half of the sky
+		constexpr float kOpen = 0.6f;  // a lamp on an open wall sees half of the sky (SkyLook::kEnough)
 		const float day = std::clamp(t.dayFire, 0.0f, 1.0f) * daylight * Smooth(t.dayFireShade, std::max(kOpen, t.dayFireShade + 0.1f), sky);
 		if (day <= 0)
 			return {};
@@ -486,6 +487,78 @@ namespace DovakarnLook
 		const float flat = (number + 0.5f) / kSkyRays, round = number * 2.399963f;
 		return { std::sqrt(flat) * std::cos(round), std::sqrt(flat) * std::sin(round), std::sqrt(1 - flat) };
 	}
+
+	/**
+	 * @brief How much of the sky a lamp counts with, asked one ray at a time.
+	 *
+	 * First what it sees itself. A lantern under the little roof of a market stall sees next to nothing, as a torch deep in a gate does, and yet it
+	 * hangs in a square in full sun and would paint it orange. So a lamp that sees little asks from four points round it too, a few steps out, and the
+	 * second best of them counts: open sky on two sides means a roof no bigger than a stall's, with its back to a house or not; on one side alone it is
+	 * the mouth of an arch, and on none a hall, a gate or a narrow street. A point behind a wall counts as dark.
+	 */
+	struct SkyLook
+	{
+		static constexpr int kSides = 4, kWays = kSkyRays + kSides, kRays = kWays + kSides * kSkyRays / 2;
+		static constexpr float kClear = 40;     // a ray starts this far from the flame: past its own bowl or bracket
+		static constexpr float kFar = 2500;     // and ends here: a wall further off hides next to no sky
+		static constexpr float kAside = 160;    // how far out the four points are: past the edge of a stall's roof, and still in the arch of a town's gate
+		static constexpr float kEnough = 0.6f;  // who sees this much stands in the open anyway
+
+		struct Ray
+		{
+			Rgb from, along;  // from the lamp
+			float start, end;
+		};
+
+		int ray = 0, open = 0, counted = 0;
+		std::array<int, kSides> asideOpen{}, asideCounted{};
+		std::array<bool, kSides> shut{};
+
+		static Rgb Side(int number)
+		{
+			constexpr float kTurn = 1.5707963f;
+			return { std::cos((number % kSides) * kTurn), std::sin((number % kSides) * kTurn), 0 };
+		}
+
+		bool Done() const { return ray >= kRays || (ray == kSkyRays && (!counted || open >= kEnough * counted)); }
+
+		Ray Next() const
+		{
+			if (ray < kSkyRays)
+				return { {}, SkyRay(ray), kClear, kFar };
+			const Rgb side = Side(ray);
+			if (ray < kWays)
+				return { {}, side, kClear, kAside };
+			return { { side[0] * kAside, side[1] * kAside, 0 }, SkyRay((ray - kWays) / kSides * 2 + ray % 2), 0, kFar };  // (half of the directions from each)
+		}
+
+		/** @brief What the ray met. a_counts: false for what moves about, people and clutter, which says nothing either way. */
+		void Hear(bool a_counts, bool a_open)
+		{
+			if (ray < kSkyRays)
+				counted += a_counts, open += a_counts && a_open;
+			else if (ray < kWays)
+				shut[ray % kSides] = a_counts && !a_open;
+			else
+				asideCounted[ray % kSides] += a_counts, asideOpen[ray % kSides] += a_counts && a_open;
+			for (++ray; ray >= kWays && ray < kRays && shut[ray % kSides];)
+				++ray;
+		}
+
+		/** @brief The share. a_round: how far the four points count, 0 (what it sees itself) to 1. a_before: the answer where nothing said anything. */
+		float Sky(float a_round, float a_before) const
+		{
+			if (!counted)
+				return a_before;
+			const float own = static_cast<float>(open) / counted;
+			float most = 0, second = 0;
+			for (int side = 0; side < kSides; ++side) {
+				const float seen = asideCounted[side] ? static_cast<float>(asideOpen[side]) / asideCounted[side] : 0;
+				second = std::max(second, std::min(most, seen)), most = std::max(most, seen);
+			}
+			return Mix(own, std::max(own, second), std::clamp(a_round, 0.0f, 1.0f));
+		}
+	};
 
 	inline GpuLook Fill(const Moment& m, const Tuning& t)
 	{
