@@ -374,7 +374,7 @@ void LightLimitFix::Prepass()
 
 bool LightLimitFix::IsValidLight(RE::BSLight* a_light)
 {
-	return a_light && !a_light->light->GetFlags().any(RE::NiAVObject::Flag::kHidden);
+	return a_light && a_light->light && !a_light->light->GetFlags().any(RE::NiAVObject::Flag::kHidden);  // Dovakarn: or a lamp with no light left
 }
 
 bool LightLimitFix::IsGlobalLight(RE::BSLight* a_light)

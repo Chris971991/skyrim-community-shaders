@@ -98,6 +98,10 @@ float InverseSquareLighting::GetAttenuation(const float distance, const float ra
 float InverseSquareLighting::BSLight_GetLuminance::thunk(RE::BSLight* bsLight, RE::NiPoint3* targetPosition, RE::NiLight* refLight)
 {
 	auto* niLight = bsLight->light.get();
+	// Dovakarn: a lamp taken down while its shadow scene still lists it has no light left (upstream issue 3468, a crash at 0x110 in fights
+	// among many lamps). It lights nothing; Skyrim's own function would read the same empty light
+	if (!niLight)
+		return 0.0f;
 	const auto runtimeData = ISLCommon::RuntimeLightDataExt::Get(niLight);
 
 	if (refLight == niLight || runtimeData->flags.any(LightLimitFix::LightFlags::Disabled))

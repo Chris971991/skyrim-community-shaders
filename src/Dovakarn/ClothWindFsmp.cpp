@@ -68,6 +68,32 @@ namespace
 	std::atomic<std::uint32_t> jumps = 0, carried = 0;                 // ...bodies that were put somewhere else, pieces of cloth that came along
 	std::uint32_t frames = 0;
 
+	// Where everybody near stood when they were last drawn, in the order the game lists them
+	struct Drawn
+	{
+		RE::FormID id;
+		std::uint32_t picture;
+		RE::NiPoint3 at;
+	};
+	std::vector<Drawn> drawn;
+	std::uint32_t picture = 0;
+	bool listening = false, tells = false;
+
+	// How far the farthest piece of somebody's cloth is from them, 0 without any (hdtSMP64 names the bones it brings to a body so)
+	float FarthestCloth(RE::NiNode& a_node, const RE::NiPoint3& a_from)
+	{
+		float most = 0;
+		for (auto& child : a_node.GetChildren()) {
+			if (!child)
+				continue;
+			if (std::string_view(child->name).starts_with("hdtSSEPhysics_AutoRename_Armor_"))
+				most = std::max(most, child->world.translate.GetDistance(a_from));
+			if (auto* node = child->AsNode())
+				most = std::max(most, FarthestCloth(*node, a_from));
+		}
+		return most;
+	}
+
 	// Whoever is put down somewhere else takes their cloth along (ClothCarry.h). The bodies the game moves know by now where they go, and
 	// nothing of the step has been reckoned yet
 	void Carry(const hdt::PreStepEvent& a_event) noexcept
@@ -142,6 +168,7 @@ namespace
 			return;
 		}
 		fsmp->addListener(&listener);
+		listening = true;
 		logger::info("[Dovakarn wind] gusts push cloth too (hdtSMP64's interface {}.{}.{})", is.major, is.minor, is.patch);
 	}
 }
@@ -163,6 +190,7 @@ void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_str
 		std::copy_n(a_wearers.begin(), peopleCount, people.begin());
 	}
 	blowing.store(any, std::memory_order_release);
+	tells = a_log;
 
 	if (a_log && ++frames >= 600) {
 		frames = 0;
@@ -172,6 +200,44 @@ void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_str
 			logger::info("[Dovakarn wind] cloth: gusts pushed {} bodies in {} steps, at most with {}; {} people near, the first of them open to {:.2f} of the weather",
 				pushed.exchange(0), count, strongest.exchange(0), a_wearers.size(), a_wearers.empty() ? 1.0f : a_wearers.front().open);
 	}
+}
+
+void DovakarnClothWind::BeforeDrawing()
+{
+	const float* seconds = globals::game::deltaTime;
+	if (!listening || !seconds || !(*seconds > 0))
+		return;
+	++picture;
+	std::size_t next = 0;
+	const auto look = [&](RE::Actor* a_actor) {
+		auto* body = a_actor && a_actor->Is3DLoaded() ? a_actor->Get3D(false) : nullptr;
+		auto* root = body ? body->AsNode() : nullptr;
+		if (!root)
+			return;
+		const auto id = a_actor->GetFormID();
+		const auto at = root->world.translate;
+		auto known = next < drawn.size() && drawn[next].id == id ? drawn.begin() + next : std::ranges::find(drawn, id, &Drawn::id);
+		if (known == drawn.end())
+			known = drawn.insert(drawn.end(), { id, 0, at });
+		next = static_cast<std::size_t>(known - drawn.begin()) + 1;
+		const auto way = at - known->at;
+		const bool jumped = known->picture + 1 == picture && DovakarnWind::Jumps(btVector3(way.x, way.y, way.z) / *seconds, *seconds);
+		known->picture = picture;
+		known->at = at;
+		if (!jumped)
+			return;
+		const float before = FarthestCloth(*root, at);
+		if (before == 0)
+			return;
+		DovakarnWind::StandUp(*root);
+		if (tells)
+			logger::info("[Dovakarn wind] cloth: {:08X} is drawn {:.0f} units from where they were a frame ago; their cloth was {:.0f} units from them and is {:.0f}", id, way.Length(), before, FarthestCloth(*root, at));
+	};
+	look(globals::game::player);
+	if (const auto* lists = RE::ProcessLists::GetSingleton())
+		for (const auto& handle : lists->highActorHandles)
+			look(handle.get().get());
+	std::erase_if(drawn, [](const Drawn& a_drawn) { return a_drawn.picture != picture; });
 }
 
 void DovakarnClothWind::Clear()

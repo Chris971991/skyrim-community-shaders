@@ -105,9 +105,43 @@ struct Person
 	}
 };
 
+// A body as the game draws it: parts on parts, each with its own place on the one before
+struct Place
+{
+	btTransform at = btTransform::getIdentity();
+	Place operator*(const Place& o) const { return { at * o.at }; }
+};
+struct Part
+{
+	Place local, world;
+	bool node = true;
+	std::vector<std::unique_ptr<Part>> children;
+
+	std::vector<std::unique_ptr<Part>>& GetChildren() { return children; }
+	Part* AsNode() { return node ? this : nullptr; }
+	Part* Add(const btVector3& at, bool isNode = true)
+	{
+		auto& part = *children.emplace_back(std::make_unique<Part>());
+		part.local.at.setOrigin(at), part.node = isNode;
+		return &part;
+	}
+};
+
 int main()
 {
 	const float step = 1 / 60.0f;
+
+	{
+		Part body;
+		body.world.at = btTransform(btQuaternion({ 0, 0, 1 }, 1.5708f), { 5000, 100, 40 });
+		Part *hips = body.Add({ 0, 0, 70 }), *spine = hips->Add({ 0, 0, 40 }), *cloth = spine->Add({ 0, -10, 0 }), *hem = cloth->Add({ 0, -5, -80 }), *skin = body.Add({ 0, 0, 0 }, false);
+		body.children.emplace_back();  // (the game leaves holes where something was taken off)
+		for (auto* part : { hips, spine, cloth, hem })
+			part->world.at.setOrigin({ 1000, 100, 100 });
+		StandUp(body);
+		Check((hem->world.at.getOrigin() - btVector3(5015, 100, 70)).length() < 0.1f, "in the picture of a jump the cloth is on the body, behind the way it faces", hem->world.at.getOrigin().x(), 5015);
+		Check((spine->world.at.getOrigin() - btVector3(5000, 100, 150)).length() < 0.1f && (skin->world.at.getOrigin() - btVector3(5000, 100, 40)).length() < 0.1f, "...and so is all else of it");
+	}
 
 	{
 		Person person(1000, 2000), neighbour(1030, 2010);

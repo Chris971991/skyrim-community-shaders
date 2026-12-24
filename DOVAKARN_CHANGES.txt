@@ -397,6 +397,13 @@ Gusts push cloth (2026-12-23, branch dovakarn/capes on top of dovakarn/wind). Pa
 - extern/bullet3-headers: 14 header files of Bullet 3.24, unchanged (zlib licence, LICENSE.txt), for the layout of a body. Nothing of
   Bullet's is compiled or linked beside what is inline in them.
 - [Wind] Cloth in CommunityShaders_DovakarnServer.ini: how hard gusts push cloth, 0 to 3, 1 when not named, 0 is not at all.
+- src/Dovakarn/ClothCarry.h (2026-12-24): somebody who is put somewhere else without a loading screen takes their cloth along, in the step
+  of the physics and in the one picture before it (DovakarnClothWind::BeforeDrawing, called from ShadowSchedule.cpp just before the
+  gathering). With [Wind] Log=1 every such picture gets a line. tools/wind/carry-test.cpp.
+
+A lamp with no light left (2026-12-24, branch dovakarn/farlamps). Upstream issue 3468: a crash in fights among many lamps.
+- src/Features/InverseSquareLighting.cpp BSLight_GetLuminance, src/Features/LightLimitFix.cpp IsValidLight: a lamp still listed whose light
+  is already gone lights nothing, where both read through the empty pointer. The picture is unchanged.
 
 The look (2026-12-23, branch dovakarn/wind). Served; one switch for everyone in the server's file. It changes the picture, on purpose,
 when it is on. Off, every picture is the one of before, to the bit: also when it was on a moment ago.

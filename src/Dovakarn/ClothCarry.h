@@ -8,6 +8,10 @@
 // then hung through their legs for good (24/12/2026). So everything that hangs on a body that jumps goes the same way in the same moment,
 // as it hung, and at rest.
 //
+// hdtSMP64 works a frame's cloth out after that frame's drawing, and writes it just before the next one's. Somebody who is put elsewhere in
+// between is drawn once with every bone it moves (cloth, legs, spine) still at the old place. So in that one picture the whole body stands
+// as its animation has it, the cloth in the shape it was made in (StandUp); from the next on it hangs as it was carried.
+//
 // Only what Bullet's headers hold is called, and only the members the test's own bodies have too (tools/wind/carry-test.cpp).
 
 #include <LinearMath/btTransform.h>
@@ -80,5 +84,18 @@ namespace DovakarnWind
 			}
 		}
 		return count;
+	}
+
+	// Every part under this one where the parts it hangs on put it, whatever was written into it since
+	template <class Node>
+	void StandUp(Node& a_node)
+	{
+		for (auto& child : a_node.GetChildren()) {
+			if (!child)
+				continue;
+			child->world = a_node.world * child->local;
+			if (auto* node = child->AsNode())
+				StandUp(*node);
+		}
 	}
 }

@@ -20,6 +20,10 @@ namespace DovakarnClothWind
 	 *  push and keep off their legs (the first kMostWearers). A strength of 0 does neither. */
 	void Publish(const DovakarnWind::GpuWind& a_wind, float a_strength, std::span<const DovakarnWind::Wearer> a_wearers, bool a_log);
 
+	/** @brief Main thread, just before a frame is drawn: whoever was put somewhere else since the last one is drawn whole there, with
+	 *  their cloth (ClothCarry.h, StandUp). */
+	void BeforeDrawing();
+
 	/** @brief The wind was turned off. */
 	void Clear();
 }

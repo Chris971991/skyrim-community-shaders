@@ -1,5 +1,6 @@
 #include "Dovakarn/ShadowSchedule.h"
 
+#include "Dovakarn/ClothWindFsmp.h"
 #include "Dovakarn/FarCascadeCache.h"
 #include "Dovakarn/ShadowGather.h"
 #include "Dovakarn/ShadowGroups.h"
@@ -722,6 +723,7 @@ namespace DovakarnShadows::Schedule
 				if (++frame == 0)
 					frame = 1;
 				PollSettings();
+				DovakarnClothWind::BeforeDrawing();
 				Groups::FrameStart();
 				SunGather::FrameStart();
 				if (Groups::active)
