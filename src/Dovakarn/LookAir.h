@@ -62,6 +62,10 @@ namespace DovakarnLook
 		float dayFireGlow = 0.35f;   // ... the strongest is this bright in full sun; a plain torch by night is 1 and a bit
 		float dayFireReach = 130;    // ... and reaches this far, in units: an arm's length or two
 		float dayFireShade = 0.2f;   // ... but not where so little of the sky is seen, or less: there it is dark, and they keep all of their light
+		float eye = 0;         // by day a view that is dark all over is seen brighter, as an eye that has been in a wood for a minute sees it: the most light it gains
+		float eyeFrom = 0.12f; // ... where that starts: how light the whole view is, as the game's own eye sees it (1 is white)
+		float eyeFull = 0.05f; // ... and where it has all of it
+		float eyeShow = 0;     // 1: the picture's left edge shows that number (a check)
 	};
 
 	/** @brief The game's fog: nothing up to `from`, then a power curve to `to`, never more than `most`. */
@@ -155,8 +159,9 @@ namespace DovakarnLook
 		float parts[4]{};                   // light through far leaves, the edge of far snow, the sky's dither, grass
 		float field[4]{};                   // Tuning::field and what follows it, at any hour and in any place: a field must not jump
 		float fire[4]{};                    // how far fire keeps its colour, device depth where that starts to fade, 1 / the depth from there to where it is gone, 1: the sun is up
+		float eye[4]{ 0, 0, 1, 0 };         // the most light a view that is dark all over gains, how light it is where that starts, 1 / the way to where it has all of it, 1: show it
 	};
-	static_assert(sizeof(GpuLook) == 15 * 16);
+	static_assert(sizeof(GpuLook) == 16 * 16);
 
 	/** @brief Our air at the camera's height, per unit, for red, green and blue. */
 	inline Rgb Rate(const Moment& m, const Tuning& t)
@@ -495,7 +500,10 @@ namespace DovakarnLook
 			g.parts[3] = std::clamp(t.grass, 0.0f, 1.5f) * (m.hour.day + 0.5f * (m.hour.night + m.hour.dawn + m.hour.dusk));
 			g.airColour[3] = std::clamp(t.night, 0.0f, 1.0f) * m.hour.night;
 			g.mist[3] = NoonShade(m, t);
+			// (dawn and dusk are meant to be dim, and so is the night)
+			g.eye[0] = std::clamp(t.eye, 0.0f, 3.0f) * m.hour.day;
 		}
+		g.eye[1] = t.eyeFrom, g.eye[2] = 1 / std::max(t.eyeFrom - t.eyeFull, 1e-3f), g.eye[3] = t.eyeShow;
 		g.parts[2] = std::clamp(t.sky, 0.0f, 1.0f);
 		g.field[0] = std::clamp(t.field, 0.0f, 1.0f), g.field[1] = t.fieldKind, g.field[2] = t.fieldTall, g.field[3] = t.fieldSpare;
 		g.glow[3] = std::clamp(t.clouds, 0.0f, 1.0f);

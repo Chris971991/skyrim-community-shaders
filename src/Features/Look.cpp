@@ -119,6 +119,10 @@ Look::Switches Look::Read()
 	t.dayFireGlow = number("DayFireGlow", 0.35f, 0.05f, 4);
 	t.dayFireReach = number("DayFireReach", 130, 20, 2000);
 	t.dayFireShade = number("DayFireShade", 0.2f, 0, 0.9f);
+	t.eye = number("Eye", 0, 0, 3);
+	t.eyeFrom = number("EyeFrom", 0.12f, 0, 4);
+	t.eyeFull = number("EyeFull", 0.05f, 0, 4);
+	t.eyeShow = number("EyeShow", 0, 0, 1);
 	return read;
 }
 
@@ -126,9 +130,9 @@ void Look::Take(const Switches& a_switches)
 {
 	switches = a_switches;
 	const auto& t = switches.tuning;
-	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} NightSky={} Shade={} DeepShade={} FogLight={} Land={} Air={} AirThick={} AirHeight={} AirReach={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} FarWater={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Log={}",
+	logger::info("[Dovakarn look] {}: Curve={} Night={} Moon={} NightSky={} Shade={} DeepShade={} FogLight={} Land={} Air={} AirThick={} AirHeight={} AirReach={} SunGlow={} FarLeaves={} FarSharpen={} FarSnow={} Grass={} Sky={} Clouds={} Mist={} FarWater={} Grade={} Field={} FieldKind={} FieldTall={} FieldSpare={} Flame={} DayFire={} DayFireGlow={} DayFireReach={} DayFireShade={} Eye={} EyeFrom={} EyeFull={} Log={}",
 		switches.enabled ? "on" : "installed, off", t.curve, t.night, t.moon, t.nightSky, t.shade, t.deepShade, t.fogLight, t.land, t.air, t.airThick, t.airHeight, t.airReach, t.sunGlow, t.farLeaves, t.farSharpen, t.farSnow, t.grass, t.sky, t.clouds, t.mist, t.farWater, t.grade,
-		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade,
+		t.field, t.fieldKind, t.fieldTall, t.fieldSpare, t.flame, t.dayFire, t.dayFireGlow, t.dayFireReach, t.dayFireShade, t.eye, t.eyeFrom, t.eyeFull,
 		switches.log);
 }
 

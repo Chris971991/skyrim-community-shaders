@@ -30,6 +30,7 @@ cbuffer LookPerFrame : register(LOOK_SLOT)
 	float4 LookParts : packoffset(c12);     // light through far leaves, the edge of far snow, the sky's dither, grass
 	float4 LookField : packoffset(c13);     // how far one stretch of grass differs from the next, the kind of it, its height, one to spare
 	float4 LookFire : packoffset(c14);      // how far fire keeps its colour, device depth where that starts to fade, 1 / the way to where it is gone, 1: the sun is up
+	float4 LookEye : packoffset(c15);       // by day: the most light a view that is dark all over gains, how light it is where that starts, 1 / the way to where it has all of it, 1: show it
 };
 
 namespace Look
@@ -58,6 +59,15 @@ namespace Look
 	{
 		float dark = saturate(1 - Color::RGBToLuminance(colour) / 0.22), near = depth > 0 ? 1 - saturate((depth - LookFire.y) * LookFire.z) : 0;
 		return colour * (1 + LookMist.w * near * dark * dark);
+	}
+
+	// An eye that has been in a wood for a minute sees it bright. The game's own eye stops long before that: a view that is dark all over by day (a
+	// wood, a ravine) gains light, what is near white in it does not, and a view with sky or sunlit land in it stays to the bit. The number is the
+	// game's own, which follows the view over a second or two
+	float3 Eye(float3 colour, float view)
+	{
+		float dark = saturate((LookEye.y - view) * LookEye.z), strongest = max(colour.x, max(colour.y, colour.z));
+		return colour * (1 + LookEye.x * dark * dark * (3 - 2 * dark) * (1 - smoothstep(0.35, 1, strongest)));
 	}
 
 	// By moonlight an eye sees next to no red: what is dim turns blue, as bright as it was. What a lamp lights has less green than red and no more

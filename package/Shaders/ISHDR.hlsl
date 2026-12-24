@@ -220,6 +220,10 @@ PS_OUTPUT main(PS_INPUT input)
 	{
 		outputColor = Look::Shade(outputColor, lookDepth);
 	}
+	[branch] if (LookEye.x > 0 && !isHDR)
+	{
+		outputColor = Look::Eye(outputColor, avgValue.x);
+	}
 	[branch] if (LookGrade.x > 0 && !isHDR)
 	{
 		outputColor = Look::Grade(outputColor);
@@ -229,6 +233,10 @@ PS_OUTPUT main(PS_INPUT input)
 		outputColor = Look::Night(outputColor, lookDepth);
 	}
 	outputColor = Look::FlameTop(outputColor, flame);
+	[branch] if (LookEye.w > 0 && input.TexCoord.x < 0.04)  // (a check: the view's own light, and what the game's eye makes of it)
+	{
+		outputColor = input.TexCoord.y < 0.5 ? avgValue.x : avgValue.y;
+	}
 #		endif
 
 #		if defined(FADE)

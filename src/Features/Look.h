@@ -30,6 +30,8 @@
 //   Mist        the mist round far mountains keeps its own light: it had the haze of a level look and went blue
 //   Field       a field of grass is not of one colour and height all over (Shaders/GrassField); FieldKind which way, FieldTall how much of the
 //               height, FieldSpare one more number for a trial
+//   Eye         by day a view that is dark all over (a wood, a ravine) is seen brighter, as an eye that has been there for a minute sees it: the
+//               most light it gains; EyeFrom and EyeFull how light the view is where that starts and where it has all of it; EyeShow=1 shows the number
 //   Flame       fire and what it lights stay orange when they are bright; the game's curve made cream and white of them. While the sun is down,
 //               and indoors, all that has a flame's colour within 14,000 units; by day only the fires themselves; nothing while a low sun is orange too
 //   DayFire     lamps and fires out of doors give way to daylight: a glow close round the flames in the sun, all of their light in a dark arch, at night

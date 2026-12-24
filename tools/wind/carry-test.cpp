@@ -1,0 +1,153 @@
+// Dovakarn: cloth comes along with a body that is put down somewhere else (src/Dovakarn/ClothCarry.h), with bodies of our own in place of
+// Bullet's, which need its library. Run by tools/wind/cloth-test.py.
+#include "../../src/Dovakarn/ClothCarry.h"
+
+#include <cstdio>
+#include <memory>
+
+using namespace DovakarnWind;
+
+static int failed = 0, ran = 0;
+static void Check(bool ok, const char* what, double value = 0, double limit = 0)
+{
+	++ran;
+	if (!ok)
+		++failed, std::printf("FAILED: %s (%g, limit %g)\n", what, value, limit);
+}
+
+struct Body;
+struct Joint
+{
+	Body *a, *b;
+	Body& getRigidBodyA() { return *a; }
+	Body& getRigidBodyB() { return *b; }
+};
+struct Body
+{
+	bool moved = false;  // by the game, and not by the cloth's own physics
+	btTransform at = btTransform::getIdentity(), before = btTransform::getIdentity();
+	btVector3 velocity{ 0, 0, 0 }, turning{ 0, 0, 0 }, velocityBefore{ 9, 9, 9 }, turningBefore{ 9, 9, 9 };
+	std::vector<Joint*> joints;
+
+	bool isStaticOrKinematicObject() const { return moved; }
+	const btTransform& getWorldTransform() const { return at; }
+	const btVector3& getLinearVelocity() const { return velocity; }
+	const btVector3& getAngularVelocity() const { return turning; }
+	void setWorldTransform(const btTransform& t) { at = t; }
+	void setInterpolationWorldTransform(const btTransform& t) { before = t; }
+	void setLinearVelocity(const btVector3& v) { velocity = v; }
+	void setAngularVelocity(const btVector3& v) { turning = v; }
+	void setInterpolationLinearVelocity(const btVector3& v) { velocityBefore = v; }
+	void setInterpolationAngularVelocity(const btVector3& v) { turningBefore = v; }
+	int getNumConstraintRefs() const { return static_cast<int>(joints.size()); }
+	Joint* getConstraintRef(int i) { return joints[i]; }
+};
+
+// Somebody with a cloak of three rows of six, the hems joined to one another and the top row held by the shoulders
+struct Person
+{
+	std::vector<std::unique_ptr<Body>> bodies;
+	std::vector<std::unique_ptr<Joint>> joints;
+	Body* shoulders[3];
+	Body* cloth[3][5];
+	Body* leg;
+
+	Body* Add(bool moved, float x, float y, float z)
+	{
+		auto& body = *bodies.emplace_back(std::make_unique<Body>());
+		body.moved = moved;
+		body.at.setOrigin({ x, y, z });
+		return &body;
+	}
+	void Join(Body* a, Body* b)
+	{
+		auto* joint = joints.emplace_back(std::make_unique<Joint>(Joint{ a, b })).get();
+		a->joints.push_back(joint), b->joints.push_back(joint);
+	}
+	explicit Person(float x, float y)
+	{
+		leg = Add(true, x, y, 30);
+		for (int row = 0; row < 3; ++row) {
+			shoulders[row] = Add(true, x + 15.0f * (row - 1), y - 8, 110);
+			for (int i = 0; i < 5; ++i) {
+				cloth[row][i] = Add(false, x + 15.0f * (row - 1), y - 12 - 2.0f * i, 92 - 18.0f * i);
+				cloth[row][i]->velocity = { 0, 0, -20 };
+				Join(cloth[row][i], i ? cloth[row][i - 1] : shoulders[row]);
+			}
+		}
+		Join(cloth[1][4], cloth[0][4]), Join(cloth[1][4], cloth[2][4]);
+	}
+	// The game puts them there within this step, turned by so much, as hdtSMP64 tells its bodies
+	void Put(const btVector3& to, float turn, float seconds)
+	{
+		const btQuaternion turned({ 0, 0, 1 }, turn);
+		const btVector3 feet = leg->at.getOrigin() * btVector3(1, 1, 0);
+		for (auto& body : bodies)
+			if (body->moved) {
+				body->velocity = (quatRotate(turned, body->at.getOrigin() - feet) + to - body->at.getOrigin()) / seconds;
+				body->turning = btVector3(0, 0, turn) / seconds;
+			}
+	}
+	std::vector<Body*> Jumped(float seconds) const
+	{
+		std::vector<Body*> jumped;
+		for (auto& body : bodies)
+			if (body->moved && Jumps(body->velocity, seconds))
+				jumped.push_back(body.get());
+		return jumped;
+	}
+	float Longest() const
+	{
+		float most = 0;
+		for (auto& joint : joints)
+			most = std::max(most, (joint->a->at.getOrigin() - joint->b->at.getOrigin()).length());
+		return most;
+	}
+};
+
+int main()
+{
+	const float step = 1 / 60.0f;
+
+	{
+		Person person(1000, 2000), neighbour(1030, 2010);
+		const float before = person.Longest();
+		person.Put({ 1000, 3200, 40 }, 0, step);
+		const auto jumped = person.Jumped(step);
+		Check(jumped.size() == 4, "everything the game moves on somebody who is put down elsewhere counts as a jump", static_cast<double>(jumped.size()), 4);
+		const auto hung = CarryAlong(jumped, step);
+		Check(hung == 15, "the whole cloak comes along, each piece once", hung, 15);
+		Check(std::abs(person.Longest() - before) < 0.01f, "...no longer than it was", person.Longest(), before);
+		const auto hem = person.cloth[1][4]->at.getOrigin();
+		Check((hem - btVector3(1000, 3180, 60)).length() < 0.01f, "...and hangs where it hung", (hem - btVector3(1000, 3180, 60)).length(), 0.01);
+		Check(person.cloth[1][4]->velocity.length() == 0 && person.shoulders[0]->velocity.length() == 0 && person.cloth[0][0]->velocityBefore.length() == 0, "...at rest");
+		Check((person.cloth[2][3]->before.getOrigin() - person.cloth[2][3]->at.getOrigin()).length() == 0, "...in both places Bullet keeps");
+		Check((neighbour.cloth[1][4]->at.getOrigin() - btVector3(1030, 1990, 20)).length() < 0.01f && neighbour.cloth[1][4]->velocity.length() > 0, "whoever stands beside them keeps their own");
+		Check(person.Jumped(step).empty(), "the next step is none");
+	}
+	for (const float turn : { 0.5f, 1.5708f, 3.0f }) {
+		Person person(-500, 300);
+		const float before = person.Longest();
+		person.Put({ -9000, 12000, -2000 }, turn, step);
+		CarryAlong(person.Jumped(step), step);
+		const btVector3 feet(-9000, 12000, -2000), hem = person.cloth[1][4]->at.getOrigin() - feet;
+		const btVector3 meant = quatRotate(btQuaternion({ 0, 0, 1 }, turn), btVector3(0, -20, 20));
+		Check((hem - meant).length() < 0.1f, "put down facing another way the cloak is still behind them", (hem - meant).length(), 0.1);
+		Check(std::abs(person.Longest() - before) < 0.05f, "...as long as it was", person.Longest(), before);
+	}
+	{
+		Person person(0, 0);
+		person.Put({ 0, 500 * step, 0 }, 0.2f, step);
+		Check(person.Jumped(step).empty(), "a sprint is no jump");
+		person.Put({ 0, 2500 * step, 0 }, 0, step);
+		Check(person.Jumped(step).empty(), "nor a dragon's dive");
+		person.Put({ 0, 30, 0 }, 0, 1 / 200.0f);
+		Check(person.Jumped(1 / 200.0f).empty(), "nor a small correction, however fast");
+		person.Put({ 0, 130, 0 }, 0, step);
+		Check(person.Jumped(step).size() == 4, "a correction of two steps' length is one");
+		person.shoulders[0]->velocity = { std::nanf(""), 0, 0 };
+		Check(person.Jumped(step).size() == 3, "a body that is nowhere is left alone");
+	}
+	std::printf("cloth carried along: %d checks, %d failed\n", ran, failed);
+	return failed ? 1 : 0;
+}

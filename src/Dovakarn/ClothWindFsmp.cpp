@@ -5,8 +5,11 @@
 #	define BT_USE_SSE_IN_API
 #endif
 #pragma warning(push, 0)
-#include <BulletDynamics/Dynamics/btRigidBody.h>  // extern/bullet3-headers
+#include <BulletDynamics/ConstraintSolver/btTypedConstraint.h>  // extern/bullet3-headers
+#include <BulletDynamics/Dynamics/btRigidBody.h>
 #pragma warning(pop)
+
+#include "ClothCarry.h"
 
 #include <array>
 #include <atomic>
@@ -62,14 +65,33 @@ namespace
 	std::atomic<bool> blowing = false;
 
 	std::atomic<std::uint32_t> steps = 0, pushed = 0, strongest = 0;  // for the log: steps with wind in them, bodies pushed, most force
+	std::atomic<std::uint32_t> jumps = 0, carried = 0;                 // ...bodies that were put somewhere else, pieces of cloth that came along
 	std::uint32_t frames = 0;
 
-	// Called on hdtSMP64's worker while it holds its own lock, just before a step. Forces are all it may change, and nothing may throw.
+	// Whoever is put down somewhere else takes their cloth along (ClothCarry.h). The bodies the game moves know by now where they go, and
+	// nothing of the step has been reckoned yet
+	void Carry(const hdt::PreStepEvent& a_event) noexcept
+	{
+		static std::vector<btRigidBody*> jumped;  // one worker, one step at a time
+		jumped.clear();
+		for (int i = 0; i < a_event.objects.size(); ++i)
+			if (btRigidBody* body = btRigidBody::upcast(a_event.objects[i]); body && body->isKinematicObject() && DovakarnWind::Jumps(body->getLinearVelocity(), a_event.timeStep))
+				jumped.push_back(body);
+		if (jumped.empty())
+			return;
+		carried += DovakarnWind::CarryAlong(jumped, a_event.timeStep);
+		jumps += static_cast<std::uint32_t>(jumped.size());
+	}
+
+	// Called on hdtSMP64's worker while it holds its own lock, just before a step. Nothing may throw.
 	struct Listener : hdt::IPreStepListener
 	{
 		RE::BSEventNotifyControl ProcessEvent(const hdt::PreStepEvent* a_event, RE::BSTEventSource<hdt::PreStepEvent>*) noexcept override
 		{
-			if (!a_event || !blowing.load(std::memory_order_acquire))
+			if (!a_event)
+				return RE::BSEventNotifyControl::kContinue;
+			Carry(*a_event);
+			if (!blowing.load(std::memory_order_acquire))
 				return RE::BSEventNotifyControl::kContinue;
 			DovakarnWind::GpuWind wind;
 			std::array<DovakarnWind::Wearer, DovakarnWind::kMostWearers> wearers;
@@ -144,6 +166,8 @@ void DovakarnClothWind::Publish(const DovakarnWind::GpuWind& a_wind, float a_str
 
 	if (a_log && ++frames >= 600) {
 		frames = 0;
+		if (const auto count = carried.exchange(0))
+			logger::info("[Dovakarn wind] cloth: {} pieces came along with {} parts of a body that was put somewhere else", count, jumps.exchange(0));
 		if (const auto count = steps.exchange(0))
 			logger::info("[Dovakarn wind] cloth: gusts pushed {} bodies in {} steps, at most with {}; {} people near, the first of them open to {:.2f} of the weather",
 				pushed.exchange(0), count, strongest.exchange(0), a_wearers.size(), a_wearers.empty() ? 1.0f : a_wearers.front().open);

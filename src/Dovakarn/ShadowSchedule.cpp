@@ -138,6 +138,8 @@ namespace DovakarnShadows::Schedule
 			RE::NiMatrix3 rotate{};
 			float radius = 0;
 			uint64_t signature = 0;
+			std::vector<std::pair<const void*, uint64_t>> seen;  // only with ShadowStats: each shape of the last draw and where it stood
+			std::string why;                                     // ... and the first one that kept this map from counting as still
 		};
 		// Never destroyed: the lights they hold belong to the engine, whose memory is gone when the game exits.
 		std::array<LocalSlot, kSlots>& slots = *new std::array<LocalSlot, kSlots>();
@@ -187,6 +189,36 @@ namespace DovakarnShadows::Schedule
 		bool noteMoving = false;
 		uint64_t noteSignature = 0;
 		uint32_t notePasses = 0;
+		uint32_t noteMovers = 0;  // only with ShadowStats, as the two below
+		const RE::BSGeometry* noteMover = nullptr;
+		std::vector<std::pair<const RE::BSGeometry*, uint64_t>> noteSeen;
+
+		std::string NameOf(const RE::BSGeometry* a_geometry)
+		{
+			std::string name = a_geometry && a_geometry->name.c_str() ? a_geometry->name.c_str() : "?";
+			for (const RE::NiNode* up = a_geometry ? a_geometry->parent : nullptr; up; up = up->parent)
+				if (up->GetUserData()) {
+					name += std::format(" of {:08X}", up->GetUserData()->GetFormID());
+					break;
+				}
+			return name;
+		}
+
+		// Why this draw does not count as still, in words for the log
+		std::string WhyNotStill(const LocalSlot& a_slot)
+		{
+			if (noteMover)
+				return std::format("{} of {} shapes can move by themselves, the first {} ({})", noteMovers, notePasses, NameOf(noteMover),
+					noteMover->GetGeometryRuntimeData().skinInstance ? "skinned" : "sways");
+			uint32_t changed = 0;
+			const RE::BSGeometry* first = nullptr;
+			for (const auto& [shape, hash] : noteSeen)
+				if (std::ranges::find(a_slot.seen, std::pair<const void*, uint64_t>{ shape, hash }) == a_slot.seen.end()) {
+					first = first ? first : shape;
+					changed++;
+				}
+			return std::format("{} of {} shapes stood elsewhere or were new, the first {}; {} the time before", changed, noteSeen.size(), NameOf(first), a_slot.seen.size());
+		}
 
 		// statistics since the last log
 		uint64_t statFrames = 0, statFarKept = 0, statFarTurned = 0, statFarEarly = 0, statFarSmall = 0, statLocalKept = 0, statLocalDrawn = 0, statSkyDrawn = 0, statSkyKept = 0;
@@ -625,7 +657,9 @@ namespace DovakarnShadows::Schedule
 				if (noting) {
 					noteMoving = false;
 					noteSignature = 0;
-					notePasses = 0;
+					notePasses = noteMovers = 0;
+					noteMover = nullptr;
+					noteSeen.clear();
 					notingPasses = true;
 				}
 				const int64_t start = Groups::active ? Groups::Ticks() : 0;
@@ -646,6 +680,11 @@ namespace DovakarnShadows::Schedule
 					}
 					const uint64_t signature = MixHash(noteSignature, notePasses);
 					slot->still = noting && wasDrawn && !noteMoving && signature == slot->signature;
+					if (Groups::active && noting) {
+						if (!slot->still)
+							slot->why = WhyNotStill(*slot);
+						slot->seen.assign(noteSeen.begin(), noteSeen.end());
+					}
 					slot->signature = signature;
 					statLocalDrawn++;
 				}
@@ -800,11 +839,13 @@ namespace DovakarnShadows::Schedule
 			return;
 		auto* geometry = a_pass->geometry;
 		notePasses++;
-		if (noteMoving)
+		if (noteMoving && !Groups::active)
 			return;
 		if (geometry->GetGeometryRuntimeData().skinInstance ||
 			(a_pass->shaderProperty && a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim))) {
 			noteMoving = true;
+			noteMovers++;
+			noteMover = noteMover ? noteMover : geometry;
 			return;
 		}
 		static_assert(sizeof(RE::NiTransform) == 0x34);
@@ -814,6 +855,8 @@ namespace DovakarnShadows::Schedule
 		for (const auto w : words)
 			h = MixHash(h, w);
 		noteSignature += h;  // the order passes come in does not matter
+		if (Groups::active)
+			noteSeen.emplace_back(geometry, h);
 	}
 
 	bool DrawSkylightingThisFrame(bool a_reset)
@@ -835,6 +878,11 @@ namespace DovakarnShadows::Schedule
 					 "local maps drawn {}, kept {} (drawn because: new or other place {}, moved {}, radius changed {}, due {}, someone came in {}, not keepable {}); skylighting drawn {}, kept {}",
 			statFrames, statFarKept, statFarTurned, statFarEarly / f, statFarSmall / f, statLocalDrawn, statLocalKept, statRedraw[0], statRedraw[1], statRedraw[2], statRedraw[3], statRedraw[5], statRedraw[4],
 			statSkyDrawn, statSkyKept);
+		for (auto& slot : slots)
+			if (slot.light && !slot.why.empty()) {
+				logger::info("[Dovakarn shadows] the lamp at ({:.0f}, {:.0f}, {:.0f}) was last drawn with something moving: {}", slot.pos.x, slot.pos.y, slot.pos.z, slot.why);
+				slot.why.clear();
+			}
 		SunGather::LogStats();
 		Leaves::LogStats();
 		LogPrePass(statFrames);
