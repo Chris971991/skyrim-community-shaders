@@ -26,7 +26,8 @@ OF_FLAME = 300           # units: the lamp this near a flame is that flame's own
 HANGS = 400              # units: further than this from everything the distant view draws, a point of light hangs in the air
 REMOVED = -25000         # units: the game's own way to take a thing out of the world is to put it 30,000 units under it
 TOGETHER = 48            # units: the candles of one stand are one point of light
-SIZES = {'fire': 1.0, 'forge': 1.0, 'torch': .7, 'candle': .5}
+SIZES = {'fire': 1.0, 'forge': 1.0, 'torch': .7, 'candle': .5, 'window': .45}
+PANE, SOFT = 3.7, .7     # a window light reaches 3.7 x its window's height (local-tools/lodgen, windows_plan.py); its point is softer than a flame's
 COLOURS = {'fire': (1, .56, .15), 'forge': (1, .51, .11), 'torch': (1, .57, .16), 'candle': (1, .64, .23)}     # a flame without a lamp: fire.py's own
 
 
@@ -88,6 +89,8 @@ def read(a):
         lamps[w.place(r)].append(dict(key=k, at=r['pos'][:3], reach=reach, light=[c / 255 * strength for c in z['colour']], amount=min(z['amount'], .6) if moving else 0, period=z['period'] if moving else 0,
                                       hours=hours, plugin=name(k), window=z['id'].startswith('DovaWindowLight'),
                                       flags=(NEVER_FADES if r['fl'] & 0x10000 else 0) | (ROAD if listed(k) else 0) | (WINDOW if z['id'].startswith('DovaWindowLight') else 0) | (SHADOW if z['flags'] & 0x1C00 else 0)))
+        # A lit window shows from afar as a flame does: most far models have dark panes, the College's towers all of them
+        if z['id'].startswith('DovaWindowLight'): points[w.place(r)].append(dict(key=k, at=r['pos'][:3], kind='window', plugin=name(k), road=False, many=1, high=reach / PANE))
     for k in lamps_plan.standing_flames(w):
         r = w.R[k]; b = w.base(r); nif = b['nif'].split('\\')[-1]
         if r['world'] is None or r['pos'][2] < REMOVED or fire.ORB.search(b['id'] + b['nif']): continue
@@ -133,7 +136,7 @@ def pack(root, worlds, lamps, points, far=()):
     P.sort(key=lambda p: (p['at'][1] // 1024, p['at'][0] // 1024, p['key']))
     plugins = sorted({x['plugin'] for x in L + P}); regions = sorted({l['hours'] for l in L if l['hours']})
     lt = twins([l['world'] for l in L], [l['at'] for l in L]) if L else []; pt = twins([p['world'] for p in P], [p['at'] for p in P]) if P else []
-    trees = {}
+    trees = {}; own = {(l['world'], l['key']): n for n, l in enumerate(L)}
     for i in range(len(worlds)):
         ids = [n for n, l in enumerate(L) if l['world'] == i and not l['window']]
         if ids: trees[i] = cKDTree([L[n]['at'] for n in ids]), ids
@@ -144,13 +147,14 @@ def pack(root, worlds, lamps, points, far=()):
                                plugins.index(l['plugin']), l['flags'], 0, 0, 0, t))
     lone = 0
     for p, t in zip(P, pt):
-        lamp = -1
-        if p['world'] in trees:
+        lamp = -1; window = p['kind'] == 'window'; size = p['high'] / 140 if window else SIZES[p['kind']]
+        if window: lamp = own[p['world'], p['key']]
+        elif p['world'] in trees:
             d, n = trees[p['world']][0].query(p['at'])
             if d <= OF_FLAME: lamp = trees[p['world']][1][n]
         lone += lamp < 0
-        light = L[lamp]['light'] if lamp >= 0 else COLOURS[p['kind']]; most = max(light)
-        out.append(struct.pack(POINT, *p['at'], SIZES[p['kind']] * min(p['many'], 6) ** .5, *[x / most for x in light], lamp, p['key'] & 0xFFFFFF, plugins.index(p['plugin']), p['world'], ROAD if p['road'] else 0, 0, t))
+        light = L[lamp]['light'] if lamp >= 0 else COLOURS[p['kind']]; most = max(light) / (SOFT if window else 1)
+        out.append(struct.pack(POINT, *p['at'], size * min(p['many'], 6) ** .5, *[x / most for x in light], lamp, p['key'] & 0xFFFFFF, plugins.index(p['plugin']), p['world'], ROAD if p['road'] else 0, 0, t))
     return b''.join(out), L, P, dict(twins=sum(t >= 0 for t in lt), regions=len(regions), lone=lone, air=int(air.sum()))
 
 

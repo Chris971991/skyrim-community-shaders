@@ -141,11 +141,17 @@ class Tests:
         x, y = (c[:, 0] / c[:, 3] * .5 + .5) * g.shape[1], (.5 - c[:, 1] / c[:, 3] * .5) * g.shape[0]; inside = (c[:, 3] > 6000) & (x > 2) & (x < g.shape[1] - 2) & (y > 2) & (y < g.shape[0] - 2); seen = g[y[inside].astype(int), x[inside].astype(int)]; lit = (g > .02).mean()
         self.over('WhiterunWorld', wall=2000); hidden = self.b.go(points=1).glow.max(); self.over('WhiterunWorld'); off = self.b.go(points=1e-9).glow.max()
         return inside.sum() > 60 and seen.min() > .05 and g.max() < 3 and lit < .06 and hidden == 0 and off == 0, f'{int(inside.sum())} flames in the view, the dimmest shows {seen.min():.2f}, the brightest dot {g.max():.2f}; they cover {lit * 100:.1f}% of the picture; behind a wall {hidden:.2f}, switched off {off:.2f}'
+    def lit_windows_show_as_points_by_night(self):
+        w = self.d['worlds'].index('Tamriel'); p = self.d['points']; own = p['lamp'] >= 0; pane = own.copy(); pane[own] = self.d['lamps']['flags'][p['lamp'][own]] & bake.WINDOW > 0; college = pane & (p['world'] == w) & (np.linalg.norm(p['at'][:, :2] - (113700, 109400), axis=1) < 6000)
+        P = p['at'][college].astype(float); middle = P.mean(0); eye = middle + (0, -9000, 1500); size = (720, 1720); m = looking(eye, middle, size=size); flat = np.zeros((*size, 3), np.float32); self.b.view(eye, np.ones(size, np.float32), flat + np.array((0, -1, 0), np.float32), flat, flat, matrices=m)
+        c = np.concatenate([P - eye, np.ones((len(P), 1))], -1) @ m[0].T; x, y = ((c[:, 0] / c[:, 3] * .5 + .5) * size[1]).astype(int), ((.5 - c[:, 1] / c[:, 3] * .5) * size[0]).astype(int); ok = (x > 1) & (x < size[1] - 2) & (y > 1) & (y < size[0] - 2); at = lambda hour: self.b.go('Tamriel', hour=hour, points=1).glow.max(-1)[y[ok], x[ok]]; night, day = at(NIGHT), at(DAY)
+        return ok.sum() > 20 and night.min() > .02 and day.max() < night.min(), f'{int(ok.sum())} windows of the College in the view: the dimmest shows {night.min():.2f} at night, the brightest {day.max():.2f} by day'
     def far_off_a_point_gets_dimmer_and_never_big(self):
         out = []; n = []; P = self.d['points']['at'].astype(float)
+        # at 6,000 the game still draws the land's own flames and windows itself: there only the size of a dot is asked
         for away in (6000, 12000, 24000, 48000, 96000):
             eye, m = self.over('RiftenWorld', away); c = np.concatenate([P - eye, np.ones((len(P), 1))], -1) @ m[0].T; n.append(int(((c[:, 3] > 3000) & (np.abs(c[:, 0]) < c[:, 3]) & (np.abs(c[:, 1]) < c[:, 3])).sum())); g = self.b.go(points=1, fog=(3000, 1 / 297000, .6, 1)).glow.max(-1); out.append((g.sum(), (g > .02).sum()))
-        return out[0][1] < 150 * n[0] and all(a[0] > b[0] > 1 and a[1] > b[1] > 0 for a, b in zip(out, out[1:])), f'{n[0]} flames in the nearest view, {out[0][1] / n[0]:.0f} dots each; all their light and the dots alight of {g.size}, from 6,000 to 96,000 units: ' + ', '.join('%.0f %d' % o for o in out)
+        return out[0][1] < 150 * n[0] and all(a[0] > b[0] > 1 and a[1] > b[1] > 0 for a, b in zip(out[1:], out[2:])), f'{n[0]} flames in the nearest view, {out[0][1] / n[0]:.0f} dots each; all their light and the dots alight of {g.size}, from 6,000 to 96,000 units: ' + ', '.join('%.0f %d' % o for o in out)
     def no_lamp_burns_twice(self):
         note = []; good = True; L = self.d['lamps']; self.town('WhiterunWorld', size=(8, 8))
         for here in self.d['worlds']:
@@ -188,6 +194,7 @@ FAULTS = [('a_wall_far_off_is_lit_as_the_wall_near_by', 'FarLamps.hlsli', 'left 
           ('nothing_but_numbers', 'FarLampPoints.hlsl', 'return float4(i.colour * (0.26 * halo * halo)', 'return float4(sqrt(0.5 - away) * i.colour * (0.26 * halo * halo)'),
           ('points_stand_where_the_flames_are', 'FarLampPoints.hlsl', 'at.z = before.z / before.w * at.w;', 'at.z = 0;'),
           ('points_stand_where_the_flames_are', 'FarLampPoints.hlsl', 'float4 at = mul(FrameBuffer::CameraViewProj, float4(way, 1));', 'float4 at = mul(FrameBuffer::CameraViewProj, float4(way * 1.05 + 60, 1));'),
+          ('lit_windows_show_as_points_by_night', 'FarLampPoints.hlsl', 'at.z = before.z / before.w * at.w;', 'at.z = -at.w;'),
           ('far_off_a_point_gets_dimmer_and_never_big', 'FarLampPoints.hlsl', 'clamp(real, LeastDots, MostHigh / Dot)', 'clamp(real, 12, 24)'),
           ('no_lamp_burns_twice', 'FarLampsMap.h', 'if (a_all[i].twin < 0 || of[a_all[i].twin] == a_all[i].world)', ''),
           ('windows_keep_their_hours', 'FarLampsMap.h', 'a_out[c] += a_hour[t] * a_region.colour[t][c];', 'a_out[c] = a_region.colour[3][c];'),

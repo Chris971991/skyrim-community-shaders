@@ -758,7 +758,7 @@ and FarLampPoints (0 to 2) in CommunityShaders_DovakarnServer.ini, or in the pla
 - What it is for: the game burns a lamp only while its cell is loaded and it is near, and never one of a walled town seen from outside, because the town is a
   world of its own. From the road Whiterun, Solitude and Windhelm were black shapes at night.
 - Where the lamps are: textures\dovakarn\farshade\<World>.lamps, made by tools/farshade/lamps.py out of the load order as it stands (place, reach, colour, flicker,
-  by which region's hours it is lit, and a point for every flame and lantern). Run it again whenever a plugin adds or moves a lamp. Tamriel's file holds the walled
+  by which region's hours it is lit, and a point for every flame, lantern and lit window). Run it again whenever a plugin adds or moves a lamp. Tamriel's file holds the walled
   towns' lamps too; a lamp that stands in both worlds burns once. src/Dovakarn/FarLampsMap.h is the format, and every sum the plugin and the tests share.
 - src/Dovakarn/FarLamps.*: reads the file of the world the player is in (on a thread of its own), works out what each lamp gives now, and hands the lamps to our copy
   of the deferred composite. A lamp of a loaded cell gives exactly what the game's own fade (fLightLODStartFade and the way after it, SkyrimSE 1.6.1170, 0x141508eb0)
@@ -768,8 +768,10 @@ and FarLampPoints (0 to 2) in CommunityShaders_DovakarnServer.ini, or in the pla
   A place without lamps costs one read. Deferred.cpp runs our composite while FarSky or FarLamps is on.
 - The night's own dark: FarSky and its floor (Darkest) are tuned for the shade of a day. At night a far wall that saw little sky kept a third to a half of what the
   same wall keeps near by. With FarLamps on it now gets Skylighting's own sum at night (AtNight in src/Dovakarn/FarShadeMap.h, LampsNight in the composite).
-- package/Shaders/FarShade/FarLampPoints.hlsl: a small warm point with a soft edge at every flame and lantern from 7,000 units on (3,000 for a town that is another
+- package/Shaders/FarShade/FarLampPoints.hlsl: a small warm point with a soft edge at every flame, lantern and lit window from 7,000 units on (3,000 for a town that is another
   world), one draw after the game's own effects, behind what stands in front, never under 1.6 dots nor over 3 hundredths of the picture's height.
+- A lit window's point is as big as the window, softer than a flame's, and keeps the window's own hours. Most far models have dark panes: the College of Winterhold
+  had not one light at night (24/12/2026).
 - tools/farshade/lamps-test.py: the real shaders and the real file against sums of its own, with a planted fault for every check; lamps-view.py draws every town at
   night without and with. Limits: water far off and True PBR surfaces take the light a little differently from near by, and a lamp under a roof gives way to the day
   as one in the open does.
