@@ -25,6 +25,10 @@ FAULTS = {
     'a crash of AMD\'s is ours': ('Ask(in.ffx.Dispatch, &in.context, &desc.header)', 'in.ffx.Dispatch(&in.context, &desc.header)'),
     'what crashed is asked to clean up': ('in.context = nullptr;  // never', '// never'),
     'the context is lost': ('in.ffx.DestroyContext(&in.context, nullptr);', '(void)0;'),
+    'any card is a Radeon': ('if (desc.VendorId == a_maker)', 'if (a_maker)'),
+    'no card is a Radeon': ('if (desc.VendorId == a_maker)', 'if (!a_maker)'),
+    'an old FSR goes the long way': ('std::atoi(in.what.c_str()) < 4', 'std::atoi(in.what.c_str()) < 1'),
+    'a broken file is the card\'s fault': ('const bool card = in.notForThisCard;', 'const bool card = true;'),
     'the shader stays bound': ('context->CSSetShader(nullptr, nullptr, 0);', ''),
     'a kind of motion is taken for another': ('return a_shared.format == desc.Format || in.Share(a_shared, desc.Format);', 'return a_shared.on11 || in.Share(a_shared, desc.Format);'),
 }

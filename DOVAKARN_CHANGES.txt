@@ -787,3 +787,8 @@ and FarLampPoints (0 to 2) in CommunityShaders_DovakarnServer.ini, or in the pla
 - tools/farshade/lamps-test.py: the real shaders and the real file against sums of its own, with a planted fault for every check; lamps-view.py draws every town at
   night without and with. Limits: water far off and True PBR surfaces take the light a little differently from near by, and a lamp under a roof gives way to the day
   as one in the open does.
+
+AMD's FSR 4 for Radeon cards (2026-12-25, branch dovakarn/farlamps). [Upscale] Fsr4=1 now means: AMD's own signed DLL draws when the card the game runs on is a
+Radeon (maker 0x1002) and AMD's DLL has FSR 4 or later for it. Any other card keeps the FSR 3.1 that is built in, and nothing of AMD's is even loaded there; a
+Radeon with an FSR 3 in AMD's DLL keeps the built-in one too, for the way through DirectX 12 would cost it time and give it the same picture. Fsr4=2: any card and
+any version, for tests. The log says which it is. src/Dovakarn/FsrDx12.*, tools/dovakarn-tests/fsr12.py.

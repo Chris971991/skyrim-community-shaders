@@ -20,7 +20,7 @@ namespace
 	ID3D12Device* device = nullptr;
 	Kept kept[3];  // depth, motion, flies
 	ffxDispatchDescUpscale last{};
-	int fail = 0, alive = 0;
+	int fail = 0, alive = 0, made = 0;
 	uint32_t builtFor = 0, flags = 0;
 
 	void Turn(ID3D12GraphicsCommandList* a_list, ID3D12Resource* a_what, D3D12_RESOURCE_STATES a_from, D3D12_RESOURCE_STATES a_to)
@@ -39,11 +39,12 @@ namespace
 }
 
 extern "C" {
-__declspec(dllexport) void FakeFail(int a_how) { fail = a_how; }  // 1: the context is refused; 2: the picture is; 3: it crashes
+__declspec(dllexport) void FakeFail(int a_how) { fail = a_how; }  // 1: the context is refused; 2: the picture is; 3: it crashes; 4: it has only an old one
 __declspec(dllexport) const ffxDispatchDescUpscale* FakeLast() { return &last; }
 __declspec(dllexport) uint32_t FakeBuiltFor() { return builtFor; }
 __declspec(dllexport) uint32_t FakeFlags() { return flags; }
 __declspec(dllexport) int FakeAlive() { return alive; }
+__declspec(dllexport) int FakeMade() { return made; }
 
 // The bytes at a dot of the depth (0), the motion (1) or the mask (2) that came with the last picture
 __declspec(dllexport) bool FakeSaw(int a_which, UINT a_x, UINT a_y, void* a_to, UINT a_bytes)
@@ -71,7 +72,7 @@ __declspec(dllexport) ffxReturnCode_t ffxCreateContext(ffxContext* a_context, ff
 			flags = reinterpret_cast<ffxCreateContextDescUpscale*>(h)->flags;
 	}
 	*a_context = &last;
-	++alive;
+	++alive, ++made;
 	return device ? FFX_API_RETURN_OK : FFX_API_RETURN_ERROR_PARAMETER;
 }
 
@@ -92,7 +93,7 @@ __declspec(dllexport) ffxReturnCode_t ffxConfigure(ffxContext*, const ffxConfigu
 __declspec(dllexport) ffxReturnCode_t ffxQuery(ffxContext*, ffxQueryDescHeader* a_desc)
 {
 	if (a_desc->type == FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION) {
-		reinterpret_cast<ffxQueryGetProviderVersion*>(a_desc)->versionName = "9.8.7";
+		reinterpret_cast<ffxQueryGetProviderVersion*>(a_desc)->versionName = fail == 4 ? "3.2.1" : "9.8.7";
 		return FFX_API_RETURN_OK;
 	}
 	if (a_desc->type == FFX_API_QUERY_DESC_TYPE_GET_VERSIONS) {

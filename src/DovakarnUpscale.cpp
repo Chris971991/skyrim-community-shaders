@@ -113,10 +113,10 @@ namespace DovakarnUpscale
 		settings.fsrLens = shared("FsrLens", 1.0f, 0.0f, 1.0f) != 0.0f;
 		settings.flies = shared("Flies", 1.0f, 0.0f, 1.0f);
 		settings.fliesRain = shared("FliesRain", 1.0f, 0.0f, 4.0f);
-		settings.fsr4 = shared("Fsr4", 0.0f, 0.0f, 1.0f) != 0.0f;
+		settings.fsr4 = int(shared("Fsr4", 0.0f, 0.0f, 2.0f));
 		logger::info("[Dovakarn] Upscale: Settle={} SettleSeconds={} Preset={} Mask={} Widen={} Mip={}; FSR: FsrMip={} FsrHdr={} FsrLens={} Flies={} FliesRain={} Fsr4={}", settings.settle,
 			settings.settleSeconds, "0JKLM"[settings.preset], int(settings.mask), int(settings.widen), settings.mip, settings.fsrMip, int(settings.fsrHdr), int(settings.fsrLens),
-			settings.flies, settings.fliesRain, int(settings.fsr4));
+			settings.flies, settings.fliesRain, settings.fsr4);
 		scale = settings.maxScale;
 		DovakarnUpscaleScale = scale;
 		QueryPerformanceFrequency(&qpf);

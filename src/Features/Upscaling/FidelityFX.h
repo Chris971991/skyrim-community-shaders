@@ -86,9 +86,10 @@ private:
 	void* fsrScratchBuffer = nullptr;
 
 	// Dovakarn: what FSR was made for
-	bool madeForHdr = false, madeForDx12 = false;
+	bool madeForHdr = false;
+	int madeForDx12 = 0;  // [Upscale] Fsr4=
 
-	// Dovakarn: AMD's own DLL, [Upscale] Fsr4=1. False: it does not draw, and the FSR 3.1 that is built in has to
+	// Dovakarn: AMD's own DLL, [Upscale] Fsr4=. False: it does not draw, and the FSR 3.1 that is built in has to
 	bool UpscaleByDx12(const FfxFsr3DispatchUpscaleDescription& a_picture, ID3D11ShaderResourceView* a_depth);
 	DovakarnFsr12::Bridge dx12;
 	uint32_t dx12Drawn = 0;  // pictures in a row

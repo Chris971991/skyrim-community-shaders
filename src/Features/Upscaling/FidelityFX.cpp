@@ -312,10 +312,12 @@ void FidelityFX::CreateFSRResources()
 	// Dovakarn: beside it, so that there is always one that can draw
 	madeForDx12 = DovakarnUpscale::settings.fsr4;
 	if (madeForDx12) {
-		if (dx12.Make(globals::d3d::device, L"Data\\Shaders\\Upscaling\\FSR4", displayWidth, displayHeight, renderWidth, renderHeight, madeForHdr))
+		if (dx12.Make(globals::d3d::device, L"Data\\Shaders\\Upscaling\\FSR4", displayWidth, displayHeight, renderWidth, renderHeight, madeForHdr, madeForDx12 == 1 ? DovakarnFsr12::kRadeon : DovakarnFsr12::kAnyCard))
 			logger::info("[Dovakarn] Upscale: AMD's own DLL draws, with FSR {} (for this card it has {}), {} MB of the card's memory", dx12.What(), dx12.Offered(), dx12.Bytes() >> 20);
+		else if (dx12.NotForThisCard())
+			logger::info("[Dovakarn] Upscale: {}: the FSR that is built in draws", dx12.Why());
 		else
-			logger::warn("[Dovakarn] Upscale: Fsr4=1, but AMD's own DLL cannot draw here ({}): the FSR that is built in does", dx12.Why());
+			logger::warn("[Dovakarn] Upscale: Fsr4={}, but AMD's own DLL cannot draw here ({}): the FSR that is built in does", madeForDx12, dx12.Why());
 	}
 }
 

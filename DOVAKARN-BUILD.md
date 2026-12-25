@@ -51,8 +51,8 @@ and `ISHDRLook.hlsl` puts it on. If one of the seven is missing it stays off and
 What FSR is told (2026-12-23): `Look\FliesCS.hlsl` finds embers and flames for it (`src/Dovakarn/Flies.h`). Without that file FSR draws as Community Shaders does it
 and the log says so. `python tools/dovakarn-tests/fsr.py` tests it on Windows' software card, with planted faults.
 
-AMD's own upscaler (2026-12-23, `[Upscale] Fsr4=1`, off): needs `amd_fidelityfx_upscaler_dx12.dll` and `amd_fidelityfx_loader_dx12.dll` from AMD's FidelityFX SDK
-2.4.0 (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, MIT) in `Data\Shaders\Upscaling\FSR4`. They are not in this source and not in what we serve.
+AMD's own upscaler (2026-12-23, `[Upscale] Fsr4=1`, off without that line; since 2026-12-25 only on a Radeon that has FSR 4, `Fsr4=2` for any card): needs `amd_fidelityfx_upscaler_dx12.dll` and `amd_fidelityfx_loader_dx12.dll` from AMD's FidelityFX SDK
+2.4.0 (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, MIT) in `Data\Shaders\Upscaling\FSR4`. They are not in this source; Dovakarn's server hands them, unchanged, to PCs with a Radeon.
 `python tools/dovakarn-tests/fsr12.py` tests the way there and back without them (`CARD=RTX` or `CARD=Radeon` in front: on that card of the PC).
 
 The far lamps (2026-12-24) are two more shaders in that folder and one small file for each outside world, `Data\textures\dovakarn\farshade\<World>.lamps`,

@@ -14,6 +14,7 @@
 #include "FidelityFX-2.4/api/include/ffx_api_loader.h"
 #include "FidelityFX-2.4/upscalers/include/ffx_upscale.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <iterator>
@@ -69,7 +70,7 @@ namespace DovakarnFsr12
 		HMODULE upscaler = nullptr, loader = nullptr;
 		ffxFunctions ffx{};
 		ffxContext context = nullptr;
-		bool ready = false;
+		bool ready = false, notForThisCard = false;
 		double milliseconds = 0;
 		uint64_t bytes = 0;
 		std::string what, why, offered;
@@ -106,6 +107,20 @@ namespace DovakarnFsr12
 			const HRESULT opened = device12->OpenSharedHandle(handle, IID_PPV_ARGS(a_texture.on12.put()));
 			CloseHandle(handle);
 			return !Failed(opened, "opening it in DirectX 12");
+		}
+
+		// The card the game draws on, before anything is made or loaded for it
+		bool MadeBy(ID3D11Device* a_device, uint32_t a_maker)
+		{
+			winrt::com_ptr<IDXGIDevice> dxgi;
+			winrt::com_ptr<IDXGIAdapter> card;
+			DXGI_ADAPTER_DESC desc{};
+			if (Failed(a_device->QueryInterface(IID_PPV_ARGS(dxgi.put())), "DXGI") || Failed(dxgi->GetAdapter(card.put()), "the card") || Failed(card->GetDesc(&desc), "the card's name"))
+				return false;
+			if (desc.VendorId == a_maker)
+				return true;
+			notForThisCard = true;
+			return Fail("the card is no Radeon");
 		}
 
 		bool Device(ID3D11Device* a_device)
@@ -231,20 +246,26 @@ namespace DovakarnFsr12
 	const std::string& Bridge::What() const { return inside->what; }
 	const std::string& Bridge::Why() const { return inside->why; }
 	const std::string& Bridge::Offered() const { return inside->offered; }
+	bool Bridge::NotForThisCard() const { return inside->notForThisCard; }
 	double Bridge::Milliseconds() const { return inside->milliseconds; }
 	uint64_t Bridge::Bytes() const { return inside->bytes; }
 
-	bool Bridge::Make(ID3D11Device* a_device, const wchar_t* a_folder, uint32_t a_width, uint32_t a_height, uint32_t a_mostWidth, uint32_t a_mostHeight, bool a_aboveWhite)
+	bool Bridge::Make(ID3D11Device* a_device, const wchar_t* a_folder, uint32_t a_width, uint32_t a_height, uint32_t a_mostWidth, uint32_t a_mostHeight, bool a_aboveWhite, uint32_t a_maker)
 	{
 		Release();
 		auto& in = *inside;
 		in.width = a_width, in.height = a_height, in.mostWidth = a_mostWidth, in.mostHeight = a_mostHeight;
-		in.ready = in.Device(a_device) && in.Share(in.depth, DXGI_FORMAT_R32_FLOAT) &&
+		in.ready = (a_maker == kAnyCard || in.MadeBy(a_device, a_maker)) && in.Device(a_device) && in.Share(in.depth, DXGI_FORMAT_R32_FLOAT) &&
 		           !in.Failed(in.device11->CreateUnorderedAccessView(in.depth.on11.get(), nullptr, in.depthTo.put()), "the depth's view") && in.Upscaler(a_folder, a_aboveWhite);
+		if (in.ready && a_maker != kAnyCard && std::atoi(in.what.c_str()) < 4) {
+			in.notForThisCard = true;
+			in.Fail(std::format("this Radeon has no FSR 4, only FSR {}", in.what.empty() ? "of an unknown age" : in.what));
+		}
 		if (!in.ready) {
 			const std::string why = in.why;
+			const bool card = in.notForThisCard;
 			Release();
-			inside->why = why;
+			inside->why = why, inside->notForThisCard = card;
 		}
 		return inside->ready;
 	}

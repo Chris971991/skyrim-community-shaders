@@ -119,6 +119,20 @@ int main()
 	const auto saw = reinterpret_cast<bool (*)(int, UINT, UINT, void*, UINT)>(GetProcAddress(fake, "FakeSaw"));
 	const auto number = [&](const char* a_name) { return reinterpret_cast<uint32_t (*)()>(GetProcAddress(fake, a_name))(); };
 
+	// Only a card of one maker, and only for a 4 or later. (Windows' software card is Microsoft's)
+	IDXGIDevice* dxgi = nullptr;
+	IDXGIAdapter* adapter = nullptr;
+	DXGI_ADAPTER_DESC mine{};
+	device->QueryInterface(IID_PPV_ARGS(&dxgi)), dxgi->GetAdapter(&adapter), adapter->GetDesc(&mine);
+	const uint32_t another = mine.VendorId == DovakarnFsr12::kRadeon ? 0x10DE : DovakarnFsr12::kRadeon;
+	Check(!bridge.Make(device, fakes.c_str(), W, H, W, H, true, another) && !bridge.Ready() && bridge.NotForThisCard() && number("FakeMade") == 0, "a card of another maker: nothing of AMD's is made");
+	Check(!bridge.Make(device, none.c_str(), W, H, W, H, true, mine.VendorId) && !bridge.NotForThisCard() && bridge.Why().find("did not load") != std::string::npos, "the right card without the files: that is said, and not the card's fault");
+	fail(4);
+	Check(!bridge.Make(device, fakes.c_str(), W, H, W, H, true, mine.VendorId) && bridge.NotForThisCard() && bridge.Why().find("3.2.1") != std::string::npos && number("FakeAlive") == 0, "the right maker with an old FSR: the built-in one stays, and nothing is left behind");
+	Check(bridge.Make(device, fakes.c_str(), W, H, W, H, true) && bridge.What() == "3.2.1", "a test may have the old one all the same");
+	fail(0);
+	Check(bridge.Make(device, fakes.c_str(), W, H, W, H, true, mine.VendorId) && bridge.Ready() && !bridge.NotForThisCard(), "the right maker with a new one: made");
+
 	fail(1);
 	Check(!bridge.Make(device, fakes.c_str(), W, H, W, H, true) && !bridge.Ready() && !bridge.Why().empty(), "an upscaler that cannot be made is not used");
 	fail(0);
